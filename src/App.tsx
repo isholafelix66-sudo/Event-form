@@ -10,6 +10,7 @@ import { BulkRegistration } from './components/BulkRegistration';
 import { CheckInScanner } from './components/CheckInScanner';
 import { EmailCentre } from './components/EmailCentre';
 import { SettingsView } from './components/SettingsView';
+import { UsersManager } from './components/UsersManager';
 import { PublicForm } from './components/PublicForm';
 import { RegistrationPortal } from './components/RegistrationPortal';
 import { PublicHelpDesk } from './components/PublicHelpDesk';
@@ -189,11 +190,12 @@ function AppContent() {
       hash === '#admin' ||
       hash.startsWith('#admin') ||
       (rawPath === '/' &&
-        (['#overview', '#forms', '#responses', '#bulk', '#checkin', '#helpdesk', '#email', '#settings'].includes(hash) ||
+        (['#overview', '#users', '#forms', '#responses', '#bulk', '#checkin', '#helpdesk', '#email', '#settings'].includes(hash) ||
           hash.startsWith('#email') ||
           hash.startsWith('#forms') ||
           hash.startsWith('#responses') ||
-          hash.startsWith('#helpdesk')));
+          hash.startsWith('#helpdesk') ||
+          hash.startsWith('#users')));
 
     if (isAdminPathOrHash) {
       if (!isAdminSessionUnlocked()) {
@@ -201,6 +203,7 @@ function AppContent() {
       } else {
         setCurrentRole('super_admin');
         if (hash === '#settings') setCurrentTab('settings');
+        else if (hash === '#users') setCurrentTab('users');
         else if (hash === '#helpdesk') setCurrentTab('helpdesk');
         else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
         else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
@@ -375,7 +378,7 @@ function AppContent() {
       <Navbar
         activeTab={currentTab}
         onTabChange={(tab) => {
-          const adminOnlyTabs = ['overview', 'builder', 'email', 'settings', 'helpdesk'];
+          const adminOnlyTabs = ['overview', 'users', 'builder', 'email', 'settings', 'helpdesk'];
           if (adminOnlyTabs.includes(tab) && !isAdminSessionUnlocked()) {
             window.location.hash = 'admin';
             setShowAdminLockModal(true);
@@ -450,6 +453,10 @@ function AppContent() {
                   onViewResponses={handleViewResponsesForForm}
                   siteSettings={siteSettings}
                 />
+              )}
+
+              {currentTab === 'users' && (
+                <UsersManager />
               )}
 
               {currentTab === 'forms' && (

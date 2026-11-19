@@ -55,6 +55,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const allNavItems = [
     { id: 'overview', label: 'Overview', icon: Sparkles, roles: ['super_admin', 'admin'] },
+    { id: 'users', label: 'Users & Accounts', icon: Users, roles: ['super_admin', 'admin'] },
     { id: 'forms', label: 'My Forms', icon: Layers, roles: ['super_admin', 'admin', 'event_officer'] },
     { id: 'builder', label: 'Create Form', icon: Plus, roles: ['super_admin', 'admin'] },
     { id: 'responses', label: 'Responses', icon: Users, roles: ['super_admin', 'admin', 'event_officer', 'agent'] },
