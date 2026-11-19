@@ -45,14 +45,14 @@ export function cleanForFirestore<T>(data: T): T {
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteName: 'EventForm',
-  siteTagline: 'Smart Form Builder & Event Registration Platform',
-  organizationName: 'Global Event Ministries & Conferences',
+  siteName: 'Forgex Network',
+  siteTagline: 'Secure Multi-User Event Management Platform',
+  organizationName: 'Forgex Network Conferences',
   contactEmail: 'isholafelix609@gmail.com',
   accentColor: '#4f46e5',
   allowPublicRegistration: true,
   enableEmailConfirmations: true,
-  footerText: 'Powered by EventForm • Enterprise Event Management Platform',
+  footerText: 'Powered by Forgex Network • Enterprise Event Management Platform',
 };
 
 // No automatic seed forms - strict adherence to user instructions

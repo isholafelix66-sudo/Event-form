@@ -40,7 +40,6 @@ function AppContent() {
   });
 
   const [publicFormSlug, setPublicFormSlug] = useState<string | null>(() => {
-
     if (typeof window === 'undefined') return null;
     const rawHash = window.location.hash;
     const rawPath = window.location.pathname;
@@ -69,6 +68,7 @@ function AppContent() {
     }
     return null;
   });
+
   const [isNotFound, setIsNotFound] = useState<boolean>(false);
   const [editingFormId, setEditingFormId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -96,10 +96,9 @@ function AppContent() {
     const rawPath = window.location.pathname;
     const path = rawPath.toLowerCase();
 
-    // Reset default flags
     setIsNotFound(false);
 
-    // 0. Direct Public Help Desk Link (e.g. #helpdesk=worship-encounter-3 or /helpdesk/worship-encounter-3)
+    // 0. Direct Public Help Desk Link
     if (rawHash.startsWith('#helpdesk=')) {
       const slug = rawHash.replace('#helpdesk=', '').trim().split('&')[0].split('?')[0];
       if (slug) {
@@ -116,12 +115,10 @@ function AppContent() {
     }
     setPublicHelpDeskSlug(null);
 
-    // 1. Direct Public Form Link (e.g. #f=worship-encounter-3&parent=EVT-2026-W301 or /f/worship-encounter-3?parent=EVT-2026-W301)
+    // 1. Direct Public Form Link
     if (rawHash.startsWith('#f=')) {
       const fullQuery = rawHash.replace('#f=', '').trim();
       const slug = fullQuery.split('&')[0].split('?')[0].trim();
-      
-      // Extract parent code if present in hash (e.g. &parent=EVT-2026-XXXX)
       const parentMatch = fullQuery.match(/[?&]parent=([^&]+)/i);
       const extractedParent = parentMatch ? decodeURIComponent(parentMatch[1]).trim().toUpperCase() : null;
 
@@ -146,7 +143,7 @@ function AppContent() {
     setPublicFormSlug(null);
     setParentCode(null);
 
-    // Form builder routing: #builder or #builder&id=...
+    // Form builder routing
     if (hash.startsWith('#builder')) {
       const match = rawHash.match(/id=([^&]+)/);
       const formId = match ? match[1] : sessionStorage.getItem('eventform_editing_form_id');
@@ -162,35 +159,31 @@ function AppContent() {
       return;
     }
 
-    // 2. Role Route: /Agent or #agent -> Registration Agent
+    // Role Routes
     if (path === '/agent' || hash === '#agent') {
       setCurrentRole('agent');
       setCurrentTab('bulk');
       return;
     }
-
-    // 3. Role Route: /Eventofficer or #eventofficer -> Event Officer
     if (path === '/eventofficer' || hash === '#eventofficer') {
       setCurrentRole('event_officer');
       setCurrentTab('forms');
       return;
     }
-
-    // 4. Role Route: /checkiofficer or #checkiofficer -> Check-In Officer
     if (path === '/checkiofficer' || hash === '#checkiofficer') {
       setCurrentRole('checkin_officer');
       setCurrentTab('checkin');
       return;
     }
 
-    // Portal Route: #portal or /portal -> Registrant Portal
+    // Portal Route
     if (path === '/portal' || hash === '#portal') {
       setPublicFormSlug(null);
       setIsNotFound(false);
       return;
     }
 
-    // 5. Admin Dashboard Route: ONLY /admin or #admin or active admin tabs (e.g. #overview, #settings, #helpdesk, #email, #responses)
+    // Admin Dashboard Route: /admin or #admin or admin tabs
     const isAdminPathOrHash =
       path === '/admin' ||
       hash === '#admin' ||
@@ -219,11 +212,9 @@ function AppContent() {
       return;
     }
 
-
-    // 6. Base Root "/" or Unrecognized Path -> Render 404 Invalid Page Screen
-    // Accessing "/" without an event identifier or removing event identifier MUST NEVER expose admin dashboard.
-    setIsNotFound(true);
-    setShowAdminLockModal(false);
+    // Base root "/" without event identifier -> default to admin locked gateway
+    window.location.hash = 'admin';
+    setShowAdminLockModal(true);
   };
 
   useEffect(() => {
@@ -334,17 +325,17 @@ function AppContent() {
     handleRoleChange(role as UserRole);
   };
 
-  // 0. PUBLIC HELP DESK VIEW: Render dedicated public AI chat interface in complete isolation
+  // 0. PUBLIC HELP DESK VIEW
   if (publicHelpDeskSlug) {
     return <PublicHelpDesk slugOrId={publicHelpDeskSlug} />;
   }
 
-  // 1. PUBLIC FORM VIEW: Render public event registration page
+  // 1. PUBLIC FORM VIEW
   if (publicFormSlug) {
     return <PublicForm slugOrId={publicFormSlug} parentCode={parentCode} />;
   }
 
-  // 1.5 REGISTRANT PORTAL VIEW: Render portal if hash is #portal or pathname is /portal
+  // 1.5 REGISTRANT PORTAL VIEW
   if (typeof window !== 'undefined' && (window.location.hash.toLowerCase() === '#portal' || window.location.pathname.toLowerCase() === '/portal')) {
     return (
       <RegistrationPortal
@@ -355,12 +346,11 @@ function AppContent() {
     );
   }
 
-  // 2. 404 PAGE NOT FOUND: Root "/" without event identifier or invalid URLs
+  // 2. 404 PAGE NOT FOUND
   if (isNotFound) {
     return (
       <div className="relative min-h-screen">
         <NotFoundPage />
-        {/* Admin Lock modal is accessible via /admin endpoint only */}
         {showAdminLockModal && (
           <AdminAppLockModal
             isOpen={showAdminLockModal}
@@ -372,19 +362,16 @@ function AppContent() {
     );
   }
 
-  // 3. Tab selection guard based on active role
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
 
   return (
     <div className="min-h-screen bg-slate-50 text-gray-900 flex flex-col font-sans">
-      {/* Admin App Lock Modal */}
       <AdminAppLockModal
         isOpen={showAdminLockModal}
         onSuccess={handleAdminUnlockSuccess}
         onCancelToRole={handleCancelToRole}
       />
 
-      {/* Top Navigation & Mobile Bottom Dock */}
       <Navbar
         activeTab={currentTab}
         onTabChange={(tab) => {
@@ -400,7 +387,6 @@ function AppContent() {
           setCurrentTab(tab);
           window.location.hash = tab === 'overview' ? 'admin' : tab;
         }}
-
         currentRole={currentRole}
         onRoleChange={handleRoleChange}
         userEmail={currentUserEmail}
@@ -415,17 +401,12 @@ function AppContent() {
         }}
       />
 
-      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-28 md:pb-12">
         <ErrorBoundary>
-          {/* Agent Role: Bulk Registration & Attendee Responses */}
           {currentRole === 'agent' && (
             <>
               {currentTab === 'responses' ? (
-                <ResponsesManager
-                  initialFormId={filterResponseFormId}
-                  currentRole={currentRole}
-                />
+                <ResponsesManager initialFormId={filterResponseFormId} currentRole={currentRole} />
               ) : (
                 <BulkRegistration
                   currentAgentName="Registration Agent"
@@ -436,19 +417,14 @@ function AppContent() {
             </>
           )}
 
-          {/* Check-In Officer Role: Dedicated Scanner & Entry Desk Only */}
           {currentRole === 'checkin_officer' && (
             <CheckInScanner currentOfficerName="Check-In Officer" />
           )}
 
-          {/* Event Officer Role: Forms and Responses Only */}
           {currentRole === 'event_officer' && (
             <>
               {currentTab === 'responses' ? (
-                <ResponsesManager
-                  initialFormId={filterResponseFormId}
-                  currentRole={currentRole}
-                />
+                <ResponsesManager initialFormId={filterResponseFormId} currentRole={currentRole} />
               ) : (
                 <FormsList
                   onCreateNew={() => {}}
@@ -461,7 +437,6 @@ function AppContent() {
             </>
           )}
 
-          {/* Administrator Role: All 8 Modules & Full Deletion */}
           {!isRoleRestricted && (
             <>
               {currentTab === 'overview' && (
@@ -501,10 +476,7 @@ function AppContent() {
               )}
 
               {currentTab === 'responses' && (
-                <ResponsesManager
-                  initialFormId={filterResponseFormId}
-                  currentRole={currentRole}
-                />
+                <ResponsesManager initialFormId={filterResponseFormId} currentRole={currentRole} />
               )}
 
               {currentTab === 'bulk' && (
@@ -529,12 +501,8 @@ function AppContent() {
               )}
 
               {currentTab === 'email' && (
-                <EmailCentre
-                  initialFormId={emailInitialFormId}
-                  initialTemplate={emailInitialTemplate}
-                />
+                <EmailCentre initialFormId={emailInitialFormId} initialTemplate={emailInitialTemplate} />
               )}
-
 
               {currentTab === 'settings' && (
                 <SettingsView
@@ -550,7 +518,6 @@ function AppContent() {
         </ErrorBoundary>
       </main>
 
-      {/* Global Footer (Desktop / Laptop) */}
       <footer className="hidden md:block bg-white border-t border-gray-200 py-4 px-6 text-center text-xs text-gray-500">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div>
@@ -558,10 +525,7 @@ function AppContent() {
           </div>
           <div className="flex items-center gap-3 text-gray-400">
             <span>
-              Role:{' '}
-              <strong className="text-indigo-600 capitalize">
-                {currentRole.replace('_', ' ')}
-              </strong>
+              Role: <strong className="text-indigo-600 capitalize">{currentRole.replace('_', ' ')}</strong>
             </span>
           </div>
         </div>
