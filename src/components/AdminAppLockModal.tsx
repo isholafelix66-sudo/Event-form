@@ -12,7 +12,7 @@ import {
   Key,
   ShieldCheck,
 } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useToast } from '../context/ToastContext';
 import { setAdminMemoryToken, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
@@ -308,10 +308,21 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       }
     } catch (err: any) {
       const code = String(err?.code || '');
-      if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+      if (code.includes('popup-blocked')) {
+        try {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({
+            prompt: 'select_account',
+            login_hint: UNIVERSAL_ADMIN_EMAIL,
+          });
+          setServerMessage('Pop-up blocked. Redirecting to Google sign-in...');
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch {
+          setServerMessage('Pop-up blocked by your browser. Please allow pop-ups or enter your passcode.');
+        }
+      } else if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
         setServerMessage('Google sign-in window was closed before completing verification.');
-      } else if (code.includes('popup-blocked')) {
-        setServerMessage('Pop-up blocked by your browser. Please allow pop-ups or use passcode authentication.');
       } else {
         setServerMessage('Unable to verify administrator Google sign-in right now.');
       }
@@ -559,6 +570,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               )}
               <span>Sign In with Administrator Google Account</span>
             </button>
+            <p className="mt-2 text-[11px] text-slate-400 text-center">
+              Once inside Universal Admin, you can update your gateway passcode anytime under Platform Settings.
+            </p>
           </>
         )}
 

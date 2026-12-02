@@ -342,6 +342,35 @@ function AppContent() {
             provider: 'google',
             isLoginEvent: true,
           });
+          if (
+            isUniversalAdminRef.current &&
+            (redirRes.user.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()
+          ) {
+            try {
+              const idToken = await redirRes.user.getIdToken();
+              const res = await fetch('/api/admin/login-google', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${idToken}`,
+                  'X-Requested-With': 'EventForm-Client',
+                },
+                credentials: 'include',
+                body: JSON.stringify({ idToken }),
+              });
+              const data = await res.json();
+              if (res.ok && data?.success && data?.adminToken) {
+                setAdminMemoryToken(data.adminToken);
+                updateAdminUnlocked(true);
+                setShowAdminLockModal(false);
+                setCurrentRole('super_admin');
+                dbService.restoreWorshipEncounterData().catch(() => {});
+                dbService.syncWorkspaceSnapshot().catch(() => {});
+              }
+            } catch {
+              // ignore redirect token exchange errors
+            }
+          }
         }
       })
       .catch(() => {});

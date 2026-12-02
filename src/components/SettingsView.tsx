@@ -4,6 +4,7 @@ import {
   DEFAULT_SMTP_SETTINGS,
   DEFAULT_SITE_SETTINGS,
   hashWorkspacePin,
+  getAdminMemoryToken,
 } from '../services/db';
 import { UserRole, SiteSettings, SMTPSettings, UserAccount } from '../types';
 import {
@@ -95,6 +96,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Admin Data Cleanup inline confirmation state
   const [confirmPurgeResponses, setConfirmPurgeResponses] = useState(false);
   const [confirmClearEmailLogs, setConfirmClearEmailLogs] = useState(false);
+
+  // Universal Admin Gateway Passcode Update State
+  const [adminNewPasscode, setAdminNewPasscode] = useState('');
+  const [adminConfirmPasscode, setAdminConfirmPasscode] = useState('');
+  const [showAdminPasscodeFields, setShowAdminPasscodeFields] = useState(false);
+  const [savingAdminPasscode, setSavingAdminPasscode] = useState(false);
 
   // Dedicated SMTP Configuration module state
   const [smtpSettings, setSmtpSettings] = useState<SMTPSettings>({
@@ -1138,6 +1145,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* UNIVERSAL ADMIN GATEWAY PASSCODE MANAGEMENT */}
+      {isUniversalAdmin && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const trimmed = adminNewPasscode.trim();
+            const confirmTrimmed = adminConfirmPasscode.trim();
+            if (trimmed.length < 8) {
+              showToast('Universal Admin passcode must be at least 8 characters.', 'error');
+              return;
+            }
+            if (trimmed !== confirmTrimmed) {
+              showToast('Passcode and confirmation do not match.', 'error');
+              return;
+            }
+            setSavingAdminPasscode(true);
+            try {
+              const adminToken = getAdminMemoryToken();
+              const res = await fetch('/api/admin/set-passcode', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Requested-With': 'EventForm-Client',
+                  ...(adminToken ? { 'x-admin-token': adminToken } : {}),
+                },
+                credentials: 'include',
+                body: JSON.stringify({ newPasscode: trimmed }),
+              });
+              const data = await res.json();
+              if (!res.ok || !data?.success) {
+                throw new Error(data?.message || 'Unable to update gateway passcode.');
+              }
+              setAdminNewPasscode('');
+              setAdminConfirmPasscode('');
+              showToast('Universal Admin gateway passcode updated and encrypted.', 'success');
+            } catch (err: any) {
+              showToast(err?.message || 'Unable to update gateway passcode.', 'error');
+            } finally {
+              setSavingAdminPasscode(false);
+            }
+          }}
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-indigo-200/80 shadow-xs space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
+            <div>
+              <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-indigo-600" />
+                Universal Admin Gateway Passcode
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Create or update the server-hashed passcode required to unlock the Universal Admin portal.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAdminPasscodeFields((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer self-start"
+            >
+              {showAdminPasscodeFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showAdminPasscodeFields ? 'Hide Passcode' : 'Show Passcode'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                New Admin Passcode (min 8 chars)
+              </label>
+              <input
+                type={showAdminPasscodeFields ? 'text' : 'password'}
+                value={adminNewPasscode}
+                onChange={(e) => setAdminNewPasscode(e.target.value)}
+                placeholder="Enter new admin passcode"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Confirm New Admin Passcode
+              </label>
+              <input
+                type={showAdminPasscodeFields ? 'text' : 'password'}
+                value={adminConfirmPasscode}
+                onChange={(e) => setAdminConfirmPasscode(e.target.value)}
+                placeholder="Re-enter new admin passcode"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingAdminPasscode || !adminNewPasscode.trim()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-2xl text-xs font-bold shadow-sm transition cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              {savingAdminPasscode ? 'Updating...' : 'Save New Admin Passcode'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* SECTION 6: ADMINISTRATIVE DATA CLEANUP (UNIVERSAL ADMIN ONLY) */}
       {isUniversalAdmin && (

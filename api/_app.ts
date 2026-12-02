@@ -902,6 +902,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     return res.status(200).json({
       success: true,
       needsBootstrap: !isAdminPasscodeConfigured(),
+      hasCustomPasscode: Boolean(state.passcodeHash),
       failedAttempts: state.failedAttempts,
       isLocked: locked,
       lockoutRemainingMs,
@@ -1010,10 +1011,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const matchesEnv = Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
-    const matchesStored = verifySecretScrypt(passcode, state.passcodeHash);
+    const isValidPasscode = state.passcodeHash
+      ? verifySecretScrypt(passcode, state.passcodeHash)
+      : Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
 
-    if (matchesEnv || matchesStored) {
+    if (isValidPasscode) {
       state.failedAttempts = 0;
       state.lockoutUntil = null;
       state.isSuspended = false;
@@ -1163,6 +1165,53 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     clearPartitionedCookie(res, 'ef_admin_session');
     return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/admin/set-passcode', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an authenticated Universal Administrator can change the gateway passcode.',
+      });
+    }
+
+    const passcode = typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.trim() : '';
+    if (passcode.length < 8 || passcode.length > 128) {
+      return res.status(400).json({
+        success: false,
+        message: 'Passcode must be between 8 and 128 characters long.',
+      });
+    }
+
+    const state = serverStore.adminAuthState;
+    state.passcodeHash = hashSecretScrypt(passcode);
+    state.failedAttempts = 0;
+    state.lockoutUntil = null;
+    state.isSuspended = false;
+    state.recoveryTokenHash = null;
+    state.recoveryTokenExpires = null;
+    const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
+    state.logs.unshift({ timestamp: new Date().toISOString(), event: 'ADMIN_PASSCODE_UPDATED', ip });
+    serverStore.persistAdminAuthState();
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'ADMIN_PASSCODE_UPDATED',
+      category: 'security',
+      details: 'Universal Administrator updated gateway passcode (scrypt hashed).',
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Universal Administrator passcode updated securely.',
+    });
   });
 
   app.post('/api/admin/recover', adminRateLimit, (req, res) => {
