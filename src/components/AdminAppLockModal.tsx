@@ -12,18 +12,24 @@ import {
   Key,
   ShieldCheck,
   ExternalLink,
+  ArrowLeft,
 } from 'lucide-react';
+import { auth } from '../lib/firebase';
 import { signInWithGoogleSmart, buildTopWindowAuthUrl } from '../lib/googleAuth';
 import { useToast } from '../context/ToastContext';
 import { setAdminMemoryToken, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
 
-async function safeReadJson(res: Response): Promise<Record<string, any>> {
+async function safeReadJson(res: Response): Promise<{ okJson: boolean; data: Record<string, any> }> {
   try {
     const text = await res.text();
-    if (!text) return {};
-    return JSON.parse(text) as Record<string, any>;
+    if (!text) return { okJson: false, data: {} };
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      return { okJson: true, data: parsed as Record<string, any> };
+    }
+    return { okJson: false, data: {} };
   } catch {
-    return {};
+    return { okJson: false, data: {} };
   }
 }
 
@@ -47,6 +53,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   const [serverMessage, setServerMessage] = useState<string | null>(null);
 
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const [isSetPasscodeMode, setIsSetPasscodeMode] = useState(false);
+  const [verifiedGoogleToken, setVerifiedGoogleToken] = useState<string | null>(null);
+  const [pendingAdminToken, setPendingAdminToken] = useState<string | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [lockoutRemainingMs, setLockoutRemainingMs] = useState<number>(0);
   const [isSuspended, setIsSuspended] = useState(false);
@@ -57,11 +66,16 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   const { showToast } = useToast();
 
+  const currentGoogleAdmin =
+    auth.currentUser &&
+    (auth.currentUser.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
+    auth.currentUser.emailVerified;
+
   const fetchSecurityStatus = async () => {
     try {
       const res = await fetch('/api/admin/status', { credentials: 'include' });
-      if (res.ok) {
-        const data = await safeReadJson(res);
+      const { okJson, data } = await safeReadJson(res);
+      if (res.ok && okJson) {
         setNeedsBootstrap(Boolean(data.needsBootstrap));
         setFailedAttempts(data.failedAttempts || 0);
         setIsSuspended(Boolean(data.isSuspended));
@@ -93,8 +107,8 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         credentials: 'include',
         body: JSON.stringify({ token: tokenToUse.trim() }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const { okJson, data } = await safeReadJson(res);
+      if (res.ok && okJson && data.success) {
         showToast('Administrator access restored. You may now sign in.', 'success');
         setIsSuspended(false);
         setIsLocked(false);
@@ -139,6 +153,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       setConfirmPasscode('');
       setServerMessage(null);
       setGoogleTopWindowUrl(null);
+      setIsSetPasscodeMode(false);
+      setVerifiedGoogleToken(null);
+      setPendingAdminToken(null);
       fetchSecurityStatus();
       checkUrlRecoveryToken();
     }
@@ -171,7 +188,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleBootstrap = async (e: React.FormEvent) => {
+  const isCreatingPasscode = needsBootstrap || isSetPasscodeMode;
+
+  const handleSetPasscodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedPass = passcode.trim();
     const trimmedConfirm = confirmPasscode.trim();
@@ -191,28 +210,74 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     setServerMessage(null);
 
     try {
-      const res = await fetch('/api/admin/bootstrap', {
+      if (needsBootstrap && !verifiedGoogleToken) {
+        const res = await fetch('/api/admin/bootstrap', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'EventForm-Client',
+          },
+          credentials: 'include',
+          body: JSON.stringify({ passcode: trimmedPass }),
+        });
+        const { okJson, data } = await safeReadJson(res);
+        if (res.ok && okJson && data.success && data.adminToken) {
+          setAdminMemoryToken(data.adminToken);
+          setNeedsBootstrap(false);
+          setPasscode('');
+          setConfirmPasscode('');
+          showToast('Administrator passcode configured and unlocked.', 'success');
+          onSuccess();
+        } else {
+          setServerMessage(data.message || 'Unable to configure administrator passcode.');
+          if (res.status === 409) {
+            setNeedsBootstrap(false);
+          }
+        }
+        return;
+      }
+
+      let idToken = verifiedGoogleToken;
+      if (!idToken && currentGoogleAdmin && auth.currentUser) {
+        idToken = await auth.currentUser.getIdToken(true);
+      }
+      if (!idToken && !pendingAdminToken) {
+        setServerMessage('Administrator Google verification is required to set a new passcode.');
+        return;
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'EventForm-Client',
+      };
+      if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+      if (pendingAdminToken) headers['x-admin-token'] = pendingAdminToken;
+
+      const res = await fetch('/api/admin/set-passcode', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'EventForm-Client',
-        },
+        headers,
         credentials: 'include',
-        body: JSON.stringify({ passcode: trimmedPass }),
+        body: JSON.stringify({ newPasscode: trimmedPass }),
       });
-      const data = await safeReadJson(res);
-      if (res.ok && data.success && data.adminToken) {
-        setAdminMemoryToken(data.adminToken);
-        setNeedsBootstrap(false);
+      const { okJson, data } = await safeReadJson(res);
+      if (res.ok && okJson && data.success) {
+        if (data.adminToken) {
+          setAdminMemoryToken(data.adminToken);
+        } else if (pendingAdminToken) {
+          setAdminMemoryToken(pendingAdminToken);
+        }
+        setIsSetPasscodeMode(false);
+        setVerifiedGoogleToken(null);
+        setPendingAdminToken(null);
+        setIsSuspended(false);
+        setIsLocked(false);
+        setFailedAttempts(0);
         setPasscode('');
         setConfirmPasscode('');
-        showToast('Administrator passcode configured and unlocked.', 'success');
+        showToast('New administrator passcode saved and gateway unlocked.', 'success');
         onSuccess();
       } else {
-        setServerMessage(data.message || 'Unable to configure administrator passcode.');
-        if (res.status === 409) {
-          setNeedsBootstrap(false);
-        }
+        setServerMessage(data.message || 'Unable to save new administrator passcode.');
       }
     } catch {
       setServerMessage('Unable to reach authentication server. Please retry.');
@@ -223,8 +288,8 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (needsBootstrap) {
-      await handleBootstrap(e);
+    if (isCreatingPasscode) {
+      await handleSetPasscodeSubmit(e);
       return;
     }
     if (isLocked || isSuspended) return;
@@ -247,17 +312,20 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         body: JSON.stringify({ passcode: trimmedPass }),
       });
 
-      const data = await safeReadJson(res);
+      const { okJson, data } = await safeReadJson(res);
 
-      if (res.ok && data.success && data.adminToken) {
+      if (res.ok && okJson && data.success && data.adminToken) {
         setAdminMemoryToken(data.adminToken);
         showToast('Universal Admin session verified and unlocked.', 'success');
         setPasscode('');
         onSuccess();
-      } else if (data?.needsBootstrap) {
+      } else if (okJson && data?.needsBootstrap) {
         setNeedsBootstrap(true);
         setPasscode('');
         setServerMessage('First-time setup: create a secure Universal Administrator passcode.');
+      } else if (!okJson) {
+        setServerMessage('Security gateway could not be reached cleanly. Refresh the page and try again.');
+        showToast('Authentication service returned an unexpected response.', 'error');
       } else {
         setErrorShake(true);
         setTimeout(() => setErrorShake(false), 500);
@@ -286,34 +354,39 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     }
   };
 
-  const handleAdminGoogleSignIn = async () => {
-    if (isSuspended || isLocked) return;
+  const verifyWithGoogle = async (intent: 'unlock' | 'set_passcode') => {
     setIsGoogleLoading(true);
     setServerMessage(null);
     setGoogleTopWindowUrl(null);
     try {
-      const outcome = await signInWithGoogleSmart({
-        route: 'admin',
-        loginHint: UNIVERSAL_ADMIN_EMAIL,
-      });
+      let idToken = '';
 
-      if (outcome.status === 'redirected') {
-        setServerMessage('Redirecting to Google sign-in...');
-        return;
-      }
-      if (outcome.status === 'needs_top_window') {
-        setGoogleTopWindowUrl(buildTopWindowAuthUrl('admin'));
-        setServerMessage(outcome.message);
-        showToast('Tap Open Full Tab below to verify with Google.', 'info');
-        return;
-      }
-      if (outcome.status === 'error') {
-        setServerMessage(outcome.message);
-        showToast(outcome.message, 'error');
-        return;
+      if (currentGoogleAdmin && auth.currentUser) {
+        idToken = await auth.currentUser.getIdToken(true);
+      } else {
+        const outcome = await signInWithGoogleSmart({
+          route: 'admin',
+          loginHint: UNIVERSAL_ADMIN_EMAIL,
+        });
+
+        if (outcome.status === 'redirected') {
+          setServerMessage('Redirecting to Google sign-in...');
+          return;
+        }
+        if (outcome.status === 'needs_top_window') {
+          setGoogleTopWindowUrl(buildTopWindowAuthUrl('admin'));
+          setServerMessage(outcome.message);
+          showToast('Tap Open Full Tab below to verify with Google.', 'info');
+          return;
+        }
+        if (outcome.status === 'error') {
+          setServerMessage(outcome.message);
+          showToast(outcome.message, 'error');
+          return;
+        }
+        idToken = await outcome.user.getIdToken(true);
       }
 
-      const idToken = await outcome.user.getIdToken();
       const res = await fetch('/api/admin/login-google', {
         method: 'POST',
         headers: {
@@ -325,11 +398,23 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         body: JSON.stringify({ idToken }),
       });
 
-      const data = await safeReadJson(res);
-      if (res.ok && data.success && data.adminToken) {
-        setAdminMemoryToken(data.adminToken);
-        showToast('Universal Administrator verified with Google.', 'success');
-        onSuccess();
+      const { okJson, data } = await safeReadJson(res);
+      if (res.ok && okJson && data.success && data.adminToken) {
+        if (intent === 'set_passcode') {
+          setVerifiedGoogleToken(idToken);
+          setPendingAdminToken(data.adminToken);
+          setIsSetPasscodeMode(true);
+          setIsSuspended(false);
+          setIsLocked(false);
+          setPasscode('');
+          setConfirmPasscode('');
+          setServerMessage(null);
+          showToast('Google Administrator verified. Enter your new gateway passcode below.', 'success');
+        } else {
+          setAdminMemoryToken(data.adminToken);
+          showToast('Universal Administrator verified with Google.', 'success');
+          onSuccess();
+        }
       } else {
         setServerMessage(data.message || 'This Google account is not authorized as Universal Administrator.');
         showToast(data.message || 'Administrator verification failed.', 'error');
@@ -358,9 +443,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       >
         <div
           className={`absolute top-0 left-0 right-0 h-2 bg-gradient-to-r ${
-            isSuspended
+            isSuspended && !isSetPasscodeMode
               ? 'from-rose-600 via-rose-500 to-red-600'
-              : isLocked
+              : isLocked && !isSetPasscodeMode
               ? 'from-amber-600 via-amber-500 to-yellow-500'
               : 'from-indigo-600 via-purple-600 to-amber-500'
           }`}
@@ -369,16 +454,16 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         <div className="flex flex-col items-center text-center space-y-3 pt-2">
           <div
             className={`w-16 h-16 rounded-2xl border flex items-center justify-center shadow-inner transition-colors ${
-              isSuspended
+              isSuspended && !isSetPasscodeMode
                 ? 'bg-rose-50 border-rose-200 text-rose-600'
-                : isLocked
+                : isLocked && !isSetPasscodeMode
                 ? 'bg-amber-50 border-amber-200 text-amber-600'
                 : 'bg-indigo-50 border-indigo-100 text-indigo-600'
             }`}
           >
-            {isSuspended ? (
+            {isSuspended && !isSetPasscodeMode ? (
               <ShieldAlert className="w-8 h-8 animate-pulse text-rose-600" />
-            ) : isLocked ? (
+            ) : isLocked && !isSetPasscodeMode ? (
               <AlertTriangle className="w-8 h-8 text-amber-600" />
             ) : (
               <Lock className="w-8 h-8" />
@@ -388,15 +473,17 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           <div>
             <div
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider mb-2 border ${
-                isSuspended
+                isSuspended && !isSetPasscodeMode
                   ? 'bg-rose-50 border-rose-200 text-rose-800'
-                  : isLocked
+                  : isLocked && !isSetPasscodeMode
                   ? 'bg-amber-50 border-amber-200 text-amber-800'
                   : 'bg-indigo-50 border-indigo-200 text-indigo-800'
               }`}
             >
               <KeyRound className="w-3.5 h-3.5" />
-              {isSuspended
+              {isSetPasscodeMode
+                ? 'Set New Admin Passcode'
+                : isSuspended
                 ? 'Gateway Suspended'
                 : isLocked
                 ? 'Security Lockout Active'
@@ -408,10 +495,12 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               Universal Admin Gateway
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-              {isSuspended
-                ? 'Login access has been suspended after repeated invalid attempts. Restore access using your single-use recovery token.'
+              {isSetPasscodeMode
+                ? 'Choose a private passcode for the Universal Admin gateway. It is hashed with salted scrypt on the server and never exposed.'
+                : isSuspended
+                ? 'Passcode login was suspended after repeated invalid attempts. Verify with your Administrator Google Account or recovery token.'
                 : isLocked
-                ? 'Server security protocol engaged due to repeated invalid attempts.'
+                ? 'Server passcode cooldown active due to repeated invalid attempts. You can still verify with Administrator Google Sign-In.'
                 : needsBootstrap
                 ? 'Set the private Universal Administrator passcode stored encrypted on the server.'
                 : 'Server-verified administrator authentication is required before accessing overall management controls.'}
@@ -422,9 +511,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         {serverMessage && (
           <div
             className={`mt-4 p-3.5 rounded-xl border text-xs leading-relaxed space-y-2 ${
-              isSuspended
+              isSuspended && !isSetPasscodeMode
                 ? 'bg-rose-50 border-rose-200 text-rose-900'
-                : isLocked
+                : isLocked && !isSetPasscodeMode
                 ? 'bg-amber-50 border-amber-200 text-amber-900'
                 : 'bg-slate-100 border-slate-200 text-slate-800'
             }`}
@@ -449,25 +538,22 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           </div>
         )}
 
-        {isLocked && lockoutRemainingMs > 0 && (
+        {isLocked && !isSetPasscodeMode && lockoutRemainingMs > 0 && (
           <div className="mt-4 p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-center">
             <p className="text-xs font-bold text-amber-700 uppercase tracking-wider mb-1">
-              Lockout Expires In
+              Passcode Cooldown Expires In
             </p>
             <div className="text-3xl font-mono font-black text-amber-900 tracking-widest">
               {formatCountdown(lockoutRemainingMs)}
             </div>
-            <p className="text-[11px] text-amber-700 mt-1">
-              Server enforced cooldown. Refreshing will not clear the timer.
-            </p>
           </div>
         )}
 
-        {isSuspended && (
+        {isSuspended && !isSetPasscodeMode && (
           <div className="mt-4 p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 space-y-2">
             <div className="flex items-center gap-2 font-bold text-rose-800">
               <Mail className="w-4 h-4 text-rose-600" />
-              <span>Security Recovery Required</span>
+              <span>Recovery Token Option</span>
             </div>
             {showRecoveryForm ? (
               <form
@@ -482,6 +568,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                   value={manualToken}
                   onChange={(e) => setManualToken(e.target.value)}
                   placeholder="Paste single-use recovery token"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   className="w-full px-4 py-2.5 text-xs bg-white border border-slate-300 rounded-xl font-mono tracking-wider text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   required
                 />
@@ -510,9 +599,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                {needsBootstrap ? 'Create Admin Passcode' : 'Administrator Passcode'}
+                {isCreatingPasscode ? 'New Administrator Passcode' : 'Administrator Passcode'}
               </label>
-              {!needsBootstrap && failedAttempts > 0 && !isSuspended && (
+              {!isCreatingPasscode && failedAttempts > 0 && !isSuspended && (
                 <span className="text-[11px] font-semibold text-amber-600 font-mono">
                   Attempt {failedAttempts} of 5
                 </span>
@@ -523,8 +612,12 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 type={showPassword ? 'text' : 'password'}
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
-                placeholder={needsBootstrap ? 'Minimum 8 characters' : 'Enter administrator passcode'}
-                disabled={isSubmitting || isLocked || isSuspended}
+                placeholder={isCreatingPasscode ? 'Minimum 8 characters' : 'Enter administrator passcode'}
+                disabled={isSubmitting || ((isLocked || isSuspended) && !isSetPasscodeMode)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete={isCreatingPasscode ? 'new-password' : 'current-password'}
                 autoFocus
                 className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
                 required
@@ -532,7 +625,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                disabled={isSubmitting || isLocked || isSuspended}
+                disabled={isSubmitting || ((isLocked || isSuspended) && !isSetPasscodeMode)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer disabled:opacity-40"
                 title={showPassword ? 'Hide passcode' : 'Show passcode'}
               >
@@ -541,7 +634,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
             </div>
           </div>
 
-          {needsBootstrap && (
+          {isCreatingPasscode && (
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                 Confirm Admin Passcode
@@ -550,8 +643,12 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 type={showPassword ? 'text' : 'password'}
                 value={confirmPasscode}
                 onChange={(e) => setConfirmPasscode(e.target.value)}
-                placeholder="Re-enter administrator passcode"
+                placeholder="Re-enter new passcode"
                 disabled={isSubmitting}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="new-password"
                 className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900"
                 required
               />
@@ -560,21 +657,39 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
           <button
             type="submit"
-            disabled={isSubmitting || isLocked || isSuspended || !passcode.trim()}
+            disabled={isSubmitting || ((isLocked || isSuspended) && !isSetPasscodeMode) || !passcode.trim()}
             className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
           >
             {isSubmitting ? (
               <RefreshCw className="w-4 h-4 animate-spin" />
             ) : (
               <>
-                <span>{needsBootstrap ? 'Set Passcode & Enter' : 'Verify & Unlock Gateway'}</span>
+                <span>{isCreatingPasscode ? 'Save Passcode & Unlock' : 'Verify & Unlock Gateway'}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
           </button>
+
+          {isSetPasscodeMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsSetPasscodeMode(false);
+                setVerifiedGoogleToken(null);
+                setPendingAdminToken(null);
+                setPasscode('');
+                setConfirmPasscode('');
+                setServerMessage(null);
+              }}
+              className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Passcode Login</span>
+            </button>
+          )}
         </form>
 
-        {!needsBootstrap && !isSuspended && !isLocked && (
+        {!isCreatingPasscode && (
           <>
             <div className="my-4 flex items-center gap-3 text-[11px] text-slate-400 font-semibold">
               <div className="flex-1 h-px bg-slate-200" />
@@ -582,22 +697,39 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               <div className="flex-1 h-px bg-slate-200" />
             </div>
 
-            <button
-              type="button"
-              onClick={handleAdminGoogleSignIn}
-              disabled={isGoogleLoading || isSubmitting}
-              className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
-            >
-              {isGoogleLoading ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : (
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              )}
-              <span>Sign In with Administrator Google Account</span>
-            </button>
-            <p className="mt-2 text-[11px] text-slate-400 text-center">
-              Once inside Universal Admin, you can update your gateway passcode anytime under Platform Settings.
-            </p>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => verifyWithGoogle('unlock')}
+                disabled={isGoogleLoading || isSubmitting}
+                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                {isGoogleLoading ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                )}
+                <span>
+                  {currentGoogleAdmin
+                    ? 'Unlock Instantly with Verified Google'
+                    : 'Sign In with Administrator Google Account'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => verifyWithGoogle('set_passcode')}
+                disabled={isGoogleLoading || isSubmitting}
+                className="w-full py-2 px-4 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 disabled:opacity-50 text-indigo-800 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>
+                  {currentGoogleAdmin
+                    ? 'Set New Gateway Passcode (Google Verified)'
+                    : 'Verify Google & Set New Passcode'}
+                </span>
+              </button>
+            </div>
           </>
         )}
 

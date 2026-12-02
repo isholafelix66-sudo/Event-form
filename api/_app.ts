@@ -27,6 +27,10 @@ const ENV_ADMIN_PASSCODE = (process.env.UNIVERSAL_ADMIN_PASSCODE || '').trim();
 interface FirebaseAppletConfig {
   projectId: string;
   appId?: string;
+  apiKey?: string;
+  authDomain?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
   firestoreDatabaseId?: string;
   oAuthClientId?: string;
 }
@@ -802,6 +806,20 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
 
+  // Serve /__/firebase/init.json locally so same-origin Firebase auth helpers never hit a 404
+  app.get('/__/firebase/init.json', (req, res) => {
+    const hostHeader = ((req.headers['x-forwarded-host'] as string) || req.headers.host || '').split(',')[0].trim();
+    return res.status(200).json({
+      apiKey: firebaseConfig.apiKey || '',
+      authDomain: hostHeader || firebaseConfig.authDomain || `${firebaseConfig.projectId}.firebaseapp.com`,
+      databaseURL: '',
+      projectId: firebaseConfig.projectId,
+      storageBucket: firebaseConfig.storageBucket || `${firebaseConfig.projectId}.firebasestorage.app`,
+      messagingSenderId: firebaseConfig.messagingSenderId || '',
+      appId: firebaseConfig.appId || '',
+    });
+  });
+
   // Same-Origin Firebase Auth & Hosting Helper Proxy (/__/auth/* and /__/firebase/*)
   // Resolves third-party storage partitioning and iframe popup/redirect failures across Chrome, Safari, and tablets.
   const firebaseAuthOrigin = `https://${firebaseConfig.projectId}.firebaseapp.com`;
@@ -1176,8 +1194,11 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const matchesScrypt = state.passcodeHash ? verifySecretScrypt(passcode, state.passcodeHash) : false;
-    const matchesEnv =
-      !state.customPasscodeUpdated && Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
+    const matchesEnv = Boolean(
+      !state.customPasscodeUpdated &&
+        ENV_ADMIN_PASSCODE &&
+        timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE)
+    );
     const isValidPasscode = matchesScrypt || matchesEnv;
 
     if (isValidPasscode) {
@@ -1269,15 +1290,6 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const state = serverStore.adminAuthState;
-    if (state.isSuspended) {
-      return res.status(403).json({
-        success: false,
-        status: 'suspended',
-        isSuspended: true,
-        message: 'Admin login is currently suspended. Please restore access with your recovery token.',
-      });
-    }
-
     try {
       const decoded = await verifyIdTokenWithFallback(idToken);
       if (!decoded) {
@@ -1302,6 +1314,9 @@ If the question is outside this knowledge base, respond politely and include [FA
 
       state.failedAttempts = 0;
       state.lockoutUntil = null;
+      state.isSuspended = false;
+      state.recoveryTokenHash = null;
+      state.recoveryTokenExpires = null;
       serverStore.persistAdminAuthState();
 
       serverStore.recordActivity({
@@ -1377,8 +1392,12 @@ If the question is outside this knowledge base, respond politely and include [FA
       details: 'Universal Administrator updated gateway passcode (scrypt hashed).',
     });
 
+    const adminToken = signAdminSessionToken();
+    setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+
     return res.status(200).json({
       success: true,
+      adminToken,
       message: 'Universal Administrator passcode updated securely.',
     });
   });

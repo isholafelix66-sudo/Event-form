@@ -5,7 +5,7 @@ import {
   signInWithCredential,
   User,
 } from 'firebase/auth';
-import { auth, FIREBASE_OAUTH_CLIENT_ID } from './firebase';
+import { auth, getSameOriginRedirectAuth, FIREBASE_OAUTH_CLIENT_ID } from './firebase';
 
 export type OAuthReturnRoute = 'signin' | 'signup' | 'admin';
 
@@ -184,10 +184,11 @@ export async function signInWithGoogleSmart(options?: {
         if (shouldRedirect) {
           try {
             savePendingOAuthRoute(route);
-            await signInWithRedirect(auth, provider);
+            const redirectAuth = getSameOriginRedirectAuth();
+            await signInWithRedirect(redirectAuth, provider);
             return { status: 'redirected' };
           } catch {
-            // Fall through to helpful error below
+            // Fall through to GIS or helpful error below
           }
         }
         if (/popup-closed-by-user|cancelled-popup-request/i.test(code)) {
@@ -197,13 +198,15 @@ export async function signInWithGoogleSmart(options?: {
             message: 'Google sign-in window was closed before completion. Please click Continue with Google again.',
           };
         }
-      } else {
-        // Inside an embedded iframe: never call signInWithRedirect (accounts.google.com blocks framing with X-Frame-Options).
-        // Attempt in-page GIS FedCM credential first, then prompt clean top-window tab launch if blocked.
-        const gsiUser = await tryGoogleIdentityServicesCredential(options?.loginHint);
-        if (gsiUser) {
-          return { status: 'success', user: gsiUser };
-        }
+      }
+
+      // Try Google Identity Services FedCM prompt in-page (works in frames & browsers supporting FedCM)
+      const gsiUser = await tryGoogleIdentityServicesCredential(options?.loginHint);
+      if (gsiUser) {
+        return { status: 'success', user: gsiUser };
+      }
+
+      if (inIframe) {
         return {
           status: 'needs_top_window',
           code,
@@ -214,12 +217,16 @@ export async function signInWithGoogleSmart(options?: {
     }
 
     if (/unauthorized-domain|operation-not-allowed/i.test(code)) {
+      const gsiUser = await tryGoogleIdentityServicesCredential(options?.loginHint);
+      if (gsiUser) {
+        return { status: 'success', user: gsiUser };
+      }
       return {
         status: inIframe ? 'needs_top_window' : 'error',
         code,
         message: inIframe
           ? 'Google sign-in requires opening in a full browser tab on this device.'
-          : 'Google sign-in is not authorized on this domain yet. Please use Email & Password.',
+          : 'Google sign-in is not authorized for this domain yet. Please use Email & Password or open the main app URL.',
       };
     }
 

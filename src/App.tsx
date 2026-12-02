@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
-import { onAuthStateChanged, signOut, getRedirectResult, User } from 'firebase/auth';
-import { auth, testConnection } from './lib/firebase';
+import { onAuthStateChanged, signOut, getRedirectResult, GoogleAuthProvider, signInWithCredential, User } from 'firebase/auth';
+import { auth, getSameOriginRedirectAuth, testConnection } from './lib/firebase';
 import { consumePendingOAuthRoute, signInWithGoogleSmart } from './lib/googleAuth';
 import { UserRole, SiteSettings, UserAccount, WebsiteVisitEntry } from './types';
 import {
@@ -349,7 +349,24 @@ function AppContent() {
       setUnauthView(pendingOAuthRoute);
     }
 
-    getRedirectResult(auth)
+    const redirectAuth = getSameOriginRedirectAuth();
+    const resolveRedirectResults = async () => {
+      let redirRes = await getRedirectResult(auth).catch(() => null);
+      if (!redirRes && redirectAuth !== auth) {
+        const sameOriginRes = await getRedirectResult(redirectAuth).catch(() => null);
+        if (sameOriginRes?.user) {
+          const cred = GoogleAuthProvider.credentialFromResult(sameOriginRes);
+          if (cred) {
+            redirRes = await signInWithCredential(auth, cred).catch(() => sameOriginRes);
+          } else {
+            redirRes = sameOriginRes;
+          }
+        }
+      }
+      return redirRes;
+    };
+
+    resolveRedirectResults()
       .then(async (redirRes) => {
         if (redirRes?.user) {
           await dbService.syncUserProfile(redirRes.user, redirRes.user.displayName || undefined, {
@@ -1069,7 +1086,7 @@ function AppContent() {
         isAdminLocked={!isAdminUnlocked}
         onLockAdmin={handleLockAdmin}
         onRequestAdminUnlock={() => {
-          setIsUniversalAdminRoute(true);
+          updateUniversalAdminRoute(true);
           window.location.hash = 'admin';
           setShowAdminLockModal(true);
         }}
