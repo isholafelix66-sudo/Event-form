@@ -11,11 +11,21 @@ import {
   Mail,
   Key,
   ShieldCheck,
+  ExternalLink,
 } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup, signInWithRedirect } from 'firebase/auth';
-import { auth } from '../lib/firebase';
+import { signInWithGoogleSmart, buildTopWindowAuthUrl } from '../lib/googleAuth';
 import { useToast } from '../context/ToastContext';
 import { setAdminMemoryToken, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
+
+async function safeReadJson(res: Response): Promise<Record<string, any>> {
+  try {
+    const text = await res.text();
+    if (!text) return {};
+    return JSON.parse(text) as Record<string, any>;
+  } catch {
+    return {};
+  }
+}
 
 interface AdminAppLockModalProps {
   isOpen: boolean;
@@ -43,6 +53,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   const [failedAttempts, setFailedAttempts] = useState<number>(0);
   const [showRecoveryForm, setShowRecoveryForm] = useState(false);
   const [manualToken, setManualToken] = useState('');
+  const [googleTopWindowUrl, setGoogleTopWindowUrl] = useState<string | null>(null);
 
   const { showToast } = useToast();
 
@@ -50,7 +61,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     try {
       const res = await fetch('/api/admin/status', { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
+        const data = await safeReadJson(res);
         setNeedsBootstrap(Boolean(data.needsBootstrap));
         setFailedAttempts(data.failedAttempts || 0);
         setIsSuspended(Boolean(data.isSuspended));
@@ -127,6 +138,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       setPasscode('');
       setConfirmPasscode('');
       setServerMessage(null);
+      setGoogleTopWindowUrl(null);
       fetchSecurityStatus();
       checkUrlRecoveryToken();
     }
@@ -188,7 +200,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         credentials: 'include',
         body: JSON.stringify({ passcode: trimmedPass }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (res.ok && data.success && data.adminToken) {
         setAdminMemoryToken(data.adminToken);
         setNeedsBootstrap(false);
@@ -222,6 +234,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
     setIsSubmitting(true);
     setServerMessage(null);
+    setGoogleTopWindowUrl(null);
 
     try {
       const res = await fetch('/api/admin/login', {
@@ -234,7 +247,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         body: JSON.stringify({ passcode: trimmedPass }),
       });
 
-      const data = await res.json();
+      const data = await safeReadJson(res);
 
       if (res.ok && data.success && data.adminToken) {
         setAdminMemoryToken(data.adminToken);
@@ -277,15 +290,30 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     if (isSuspended || isLocked) return;
     setIsGoogleLoading(true);
     setServerMessage(null);
+    setGoogleTopWindowUrl(null);
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({
-        prompt: 'select_account',
-        login_hint: UNIVERSAL_ADMIN_EMAIL,
+      const outcome = await signInWithGoogleSmart({
+        route: 'admin',
+        loginHint: UNIVERSAL_ADMIN_EMAIL,
       });
-      const cred = await signInWithPopup(auth, provider);
-      const idToken = await cred.user.getIdToken();
 
+      if (outcome.status === 'redirected') {
+        setServerMessage('Redirecting to Google sign-in...');
+        return;
+      }
+      if (outcome.status === 'needs_top_window') {
+        setGoogleTopWindowUrl(buildTopWindowAuthUrl('admin'));
+        setServerMessage(outcome.message);
+        showToast('Tap Open Full Tab below to verify with Google.', 'info');
+        return;
+      }
+      if (outcome.status === 'error') {
+        setServerMessage(outcome.message);
+        showToast(outcome.message, 'error');
+        return;
+      }
+
+      const idToken = await outcome.user.getIdToken();
       const res = await fetch('/api/admin/login-google', {
         method: 'POST',
         headers: {
@@ -297,7 +325,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         body: JSON.stringify({ idToken }),
       });
 
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (res.ok && data.success && data.adminToken) {
         setAdminMemoryToken(data.adminToken);
         showToast('Universal Administrator verified with Google.', 'success');
@@ -306,26 +334,8 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         setServerMessage(data.message || 'This Google account is not authorized as Universal Administrator.');
         showToast(data.message || 'Administrator verification failed.', 'error');
       }
-    } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code.includes('popup-blocked')) {
-        try {
-          const provider = new GoogleAuthProvider();
-          provider.setCustomParameters({
-            prompt: 'select_account',
-            login_hint: UNIVERSAL_ADMIN_EMAIL,
-          });
-          setServerMessage('Pop-up blocked. Redirecting to Google sign-in...');
-          await signInWithRedirect(auth, provider);
-          return;
-        } catch {
-          setServerMessage('Pop-up blocked by your browser. Please allow pop-ups or enter your passcode.');
-        }
-      } else if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
-        setServerMessage('Google sign-in window was closed before completing verification.');
-      } else {
-        setServerMessage('Unable to verify administrator Google sign-in right now.');
-      }
+    } catch {
+      setServerMessage('Unable to verify administrator Google sign-in right now.');
       showToast('Google verification was not completed.', 'error');
     } finally {
       setIsGoogleLoading(false);
@@ -340,9 +350,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200">
       <div
-        className={`bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 relative overflow-hidden transition-all ${
+        className={`bg-white rounded-3xl max-w-md w-full my-auto p-6 sm:p-8 shadow-2xl border border-slate-100 relative overflow-hidden transition-all ${
           errorShake ? 'animate-shake ring-2 ring-rose-500' : ''
         }`}
       >
@@ -411,7 +421,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
         {serverMessage && (
           <div
-            className={`mt-4 p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
+            className={`mt-4 p-3.5 rounded-xl border text-xs leading-relaxed space-y-2 ${
               isSuspended
                 ? 'bg-rose-50 border-rose-200 text-rose-900'
                 : isLocked
@@ -419,8 +429,23 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 : 'bg-slate-100 border-slate-200 text-slate-800'
             }`}
           >
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div className="flex-1 font-medium">{serverMessage}</div>
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="flex-1 font-medium">{serverMessage}</div>
+            </div>
+            {googleTopWindowUrl && (
+              <div>
+                <a
+                  href={googleTopWindowUrl}
+                  target="_top"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition shadow-sm"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open Full Tab to Verify with Google</span>
+                </a>
+              </div>
+            )}
           </div>
         )}
 

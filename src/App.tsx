@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
-import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, getRedirectResult, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, getRedirectResult, User } from 'firebase/auth';
 import { auth, testConnection } from './lib/firebase';
+import { consumePendingOAuthRoute, signInWithGoogleSmart } from './lib/googleAuth';
 import { UserRole, SiteSettings, UserAccount, WebsiteVisitEntry } from './types';
 import {
   dbService,
@@ -63,6 +64,7 @@ function AppContent() {
   const initialMasterRoute =
     typeof window !== 'undefined' &&
     (window.location.pathname.toLowerCase() === '/admin' ||
+      window.location.pathname.toLowerCase().startsWith('/admin/') ||
       window.location.hash.toLowerCase() === '#admin' ||
       window.location.hash.toLowerCase().startsWith('#admin') ||
       window.location.hash.toLowerCase() === '#users');
@@ -235,6 +237,7 @@ function AppContent() {
     // 3. Universal Admin Route (/admin or #admin or #users)
     const isMasterAdminUrl =
       path === '/admin' ||
+      path.startsWith('/admin/') ||
       hash === '#admin' ||
       hash.startsWith('#admin') ||
       hash === '#users';
@@ -267,7 +270,10 @@ function AppContent() {
     }
 
     // Standard account workspace routes on normal URL "/"
-    const stayUniversal = path === '/admin' || (isUniversalAdminRef.current && isAdminUnlockedRef.current);
+    const stayUniversal =
+      path === '/admin' ||
+      path.startsWith('/admin/') ||
+      (isUniversalAdminRef.current && isAdminUnlockedRef.current);
     if (!stayUniversal) {
       updateUniversalAdminRoute(false);
       setShowAdminLockModal(false);
@@ -334,7 +340,15 @@ function AppContent() {
       }
     })();
 
-    // Complete Google redirect sign-in if returning from redirect flow
+    // Complete Google redirect sign-in if returning from redirect flow (and restore lost hash route)
+    const pendingOAuthRoute = consumePendingOAuthRoute();
+    if (pendingOAuthRoute === 'admin' && !isUniversalAdminRef.current) {
+      updateUniversalAdminRoute(true);
+      window.location.hash = 'admin';
+    } else if (pendingOAuthRoute === 'signin' || pendingOAuthRoute === 'signup') {
+      setUnauthView(pendingOAuthRoute);
+    }
+
     getRedirectResult(auth)
       .then(async (redirRes) => {
         if (redirRes?.user) {
@@ -343,7 +357,7 @@ function AppContent() {
             isLoginEvent: true,
           });
           if (
-            isUniversalAdminRef.current &&
+            (isUniversalAdminRef.current || pendingOAuthRoute === 'admin') &&
             (redirRes.user.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()
           ) {
             try {
@@ -361,19 +375,28 @@ function AppContent() {
               const data = await res.json();
               if (res.ok && data?.success && data?.adminToken) {
                 setAdminMemoryToken(data.adminToken);
+                updateUniversalAdminRoute(true);
                 updateAdminUnlocked(true);
                 setShowAdminLockModal(false);
                 setCurrentRole('super_admin');
                 dbService.restoreWorshipEncounterData().catch(() => {});
                 dbService.syncWorkspaceSnapshot().catch(() => {});
+                showToast('Universal Administrator verified with Google.', 'success');
               }
             } catch {
-              // ignore redirect token exchange errors
+              showToast('Could not complete Universal Admin Google verification.', 'error');
             }
+          } else {
+            showToast('Signed in with Google successfully!', 'success');
           }
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        const msg = String(err?.code || err?.message || '');
+        if (msg && !/null|no-auth-event/i.test(msg)) {
+          showToast('Google sign-in redirect did not complete. Please try again.', 'error');
+        }
+      });
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (user) {
@@ -797,17 +820,18 @@ function AppContent() {
   };
 
   const handleLinkUniversalGoogle = async () => {
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ login_hint: UNIVERSAL_ADMIN_EMAIL });
-      const res = await signInWithPopup(auth, provider);
-      if (res.user.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+    const outcome = await signInWithGoogleSmart({
+      route: 'admin',
+      loginHint: UNIVERSAL_ADMIN_EMAIL,
+    });
+    if (outcome.status === 'success') {
+      if (outcome.user.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
         showToast('Administrator Google account linked successfully!', 'success');
       } else {
-        showToast(`Signed in as ${res.user.email}.`, 'info');
+        showToast(`Signed in as ${outcome.user.email}.`, 'info');
       }
-    } catch {
-      showToast('Google sign-in window was closed. Please try again.', 'error');
+    } else if (outcome.status === 'needs_top_window' || outcome.status === 'error') {
+      showToast(outcome.message, 'error');
     }
   };
 

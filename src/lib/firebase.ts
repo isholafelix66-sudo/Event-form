@@ -3,9 +3,30 @@ import { getAuth } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+function resolveEffectiveAuthDomain(): string {
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    const hostname = window.location.hostname.toLowerCase();
+    if (
+      hostname.endsWith('.run.app') ||
+      hostname.endsWith('.web.app') ||
+      hostname.endsWith('.firebaseapp.com') ||
+      hostname.endsWith('.vercel.app')
+    ) {
+      return window.location.host;
+    }
+  }
+  return firebaseConfig.authDomain;
+}
+
+const effectiveFirebaseConfig = {
+  ...firebaseConfig,
+  authDomain: resolveEffectiveAuthDomain(),
+};
+
+const app = initializeApp(effectiveFirebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const FIREBASE_OAUTH_CLIENT_ID = (firebaseConfig as any).oAuthClientId || '';
 
 export enum OperationType {
   CREATE = 'create',

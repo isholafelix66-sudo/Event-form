@@ -4,13 +4,11 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   updateProfile,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { auth } from '../lib/firebase';
+import { signInWithGoogleSmart, buildTopWindowAuthUrl } from '../lib/googleAuth';
 import { dbService, setUserMemoryToken, scrubLegacyCredentialStorage } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import { WalkthroughVideoPlayer } from './WalkthroughVideoPlayer';
@@ -27,6 +25,7 @@ import {
   Check,
   Clock,
   RefreshCw,
+  ExternalLink,
 } from 'lucide-react';
 
 interface AuthScreenProps {
@@ -92,6 +91,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [isQueuing, setIsQueuing] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(suspendedMessage);
+  const [googleTopWindowUrl, setGoogleTopWindowUrl] = useState<string | null>(null);
   const { showToast } = useToast();
 
   // Failed Attempts & 5-Minute Lockout State
@@ -162,6 +162,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorBanner(null);
+    setGoogleTopWindowUrl(null);
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
@@ -456,34 +457,39 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleGoogleSignIn = async () => {
     setErrorBanner(null);
+    setGoogleTopWindowUrl(null);
     setLoading(true);
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const result = await signInWithPopup(auth, provider);
-      const ok = await finalizeSignedInUser(result.user, result.user.displayName || undefined, 'google');
+      const targetRoute = isSignUp ? 'signup' : 'signin';
+      const outcome = await signInWithGoogleSmart({ route: targetRoute });
+      if (outcome.status === 'redirected') {
+        return;
+      }
+      if (outcome.status === 'needs_top_window') {
+        setGoogleTopWindowUrl(buildTopWindowAuthUrl(targetRoute));
+        setErrorBanner(outcome.message);
+        showToast('Tap Open Full Tab for Google Sign-In to continue.', 'info');
+        return;
+      }
+      if (outcome.status === 'error') {
+        setErrorBanner(outcome.message);
+        showToast(outcome.message, 'error');
+        return;
+      }
+
+      const ok = await finalizeSignedInUser(
+        outcome.user,
+        outcome.user.displayName || undefined,
+        'google'
+      );
       if (ok) {
         showToast('Signed in with Google successfully!', 'success');
-        onSuccess(result.user);
+        onSuccess(outcome.user);
       }
     } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-blocked') {
-        try {
-          const provider = new GoogleAuthProvider();
-          provider.setCustomParameters({ prompt: 'select_account' });
-          await signInWithRedirect(auth, provider);
-          return;
-        } catch (redirErr) {
-          const msg = formatAuthErrorMessage(redirErr, false);
-          setErrorBanner(msg);
-          showToast(msg, 'error');
-        }
-      } else {
-        const msg = formatAuthErrorMessage(err, false);
-        setErrorBanner(msg);
-        showToast(msg, 'error');
-      }
+      const msg = formatAuthErrorMessage(err, false);
+      setErrorBanner(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -661,11 +667,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       transition={{ duration: 0.22 }}
                       className="overflow-hidden"
                     >
-                      <div className="p-3.5 rounded-xl bg-rose-950/75 border border-rose-500/40 text-rose-200 text-xs space-y-2 leading-relaxed">
+                      <div className="p-3.5 rounded-xl bg-rose-950/75 border border-rose-500/40 text-rose-200 text-xs space-y-2.5 leading-relaxed">
                         <div className="flex items-start gap-2.5">
                           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                           <span>{errorBanner}</span>
                         </div>
+                        {googleTopWindowUrl && (
+                          <div className="pt-0.5">
+                            <a
+                              href={googleTopWindowUrl}
+                              target="_top"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white text-slate-950 font-bold text-xs hover:bg-slate-200 transition shadow-sm"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                              <span>Open Full Tab for Google Sign-In</span>
+                            </a>
+                          </div>
+                        )}
                       </div>
                     </motion.div>
                   )}

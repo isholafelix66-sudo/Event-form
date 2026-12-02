@@ -28,6 +28,7 @@ interface FirebaseAppletConfig {
   projectId: string;
   appId?: string;
   firestoreDatabaseId?: string;
+  oAuthClientId?: string;
 }
 
 function loadFirebaseConfig(): FirebaseAppletConfig {
@@ -59,6 +60,101 @@ try {
   adminAuth = getAuth(adminApp);
 } catch (e) {
   console.warn('Firebase Admin init warning (falling back safely):', e);
+}
+
+// Cached Google public certificates for pure-Node RS256 ID token verification fallback
+const certCache: Record<string, { certs: Record<string, string>; expiresAt: number }> = {};
+
+async function fetchGooglePublicCerts(url: string): Promise<Record<string, string>> {
+  const cached = certCache[url];
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.certs;
+  }
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch public certificates (${resp.status})`);
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600_000;
+  const certs = (await resp.json()) as Record<string, string>;
+  certCache[url] = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+async function verifyIdTokenWithFallback(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  email_verified: boolean;
+  name?: string;
+  picture?: string;
+  firebase?: { sign_in_provider?: string };
+} | null> {
+  if (!idToken) return null;
+
+  if (adminAuth) {
+    try {
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      return {
+        uid: decoded.uid,
+        email: (decoded.email || '').toLowerCase(),
+        email_verified: Boolean(decoded.email_verified),
+        name: decoded.name,
+        picture: decoded.picture,
+        firebase: decoded.firebase,
+      };
+    } catch {
+      // Fall through to pure-Node certificate verification
+    }
+  }
+
+  try {
+    const parts = idToken.split('.');
+    if (parts.length !== 3) return null;
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (header?.alg !== 'RS256' || !header?.kid) return null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 60) return null;
+    if (typeof payload.iat === 'number' && payload.iat > nowSec + 300) return null;
+
+    const expectedFirebaseIss = `https://securetoken.google.com/${firebaseConfig.projectId}`;
+    const isFirebaseJwt =
+      payload.iss === expectedFirebaseIss && payload.aud === firebaseConfig.projectId && typeof payload.sub === 'string' && payload.sub.length > 0;
+    const isGoogleOAuthJwt =
+      (payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com') &&
+      firebaseConfig.oAuthClientId &&
+      payload.aud === firebaseConfig.oAuthClientId &&
+      typeof payload.sub === 'string';
+
+    if (!isFirebaseJwt && !isGoogleOAuthJwt) return null;
+
+    const certUrl = isFirebaseJwt
+      ? 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+      : 'https://www.googleapis.com/oauth2/v1/certs';
+    const certs = await fetchGooglePublicCerts(certUrl);
+    const pem = certs[header.kid];
+    if (!pem) return null;
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const isValid = verifier.verify(pem, Buffer.from(sigB64, 'base64url'));
+    if (!isValid) return null;
+
+    return {
+      uid: payload.user_id || payload.sub,
+      email: String(payload.email || '').toLowerCase(),
+      email_verified: Boolean(payload.email_verified),
+      name: payload.name,
+      picture: payload.picture,
+      firebase: payload.firebase || { sign_in_provider: isGoogleOAuthJwt ? 'google.com' : undefined },
+    };
+  } catch {
+    return null;
+  }
 }
 
 // Encryption key for server-side encrypted vaults + random-fallback session signing key
@@ -417,22 +513,19 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
           isUniversalAdmin: false,
         };
       }
-      // Check Firebase ID token
-      if (adminAuth) {
-        try {
-          const decoded = await adminAuth.verifyIdToken(token);
-          const email = (decoded.email || '').toLowerCase();
-          const isUniversalAdmin =
-            email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
-          return {
-            uid: decoded.uid,
-            email: decoded.email || '',
-            isUniversalAdmin,
-          };
-        } catch {
-          return null;
-        }
+      // Check Firebase / Google ID token (Admin SDK + pure-Node RSA fallback)
+      const decoded = await verifyIdTokenWithFallback(token);
+      if (decoded) {
+        const email = (decoded.email || '').toLowerCase();
+        const isUniversalAdmin =
+          email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
+        return {
+          uid: decoded.uid,
+          email: decoded.email || '',
+          isUniversalAdmin,
+        };
       }
+      return null;
     }
   }
 
@@ -708,6 +801,76 @@ async function sendRecoveryEmail(token: string, req: express.Request) {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Same-Origin Firebase Auth & Hosting Helper Proxy (/__/auth/* and /__/firebase/*)
+  // Resolves third-party storage partitioning and iframe popup/redirect failures across Chrome, Safari, and tablets.
+  const firebaseAuthOrigin = `https://${firebaseConfig.projectId}.firebaseapp.com`;
+  app.use(['/__/auth', '/__/firebase'], express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
+    try {
+      const targetPath = req.originalUrl || '';
+      if (!targetPath.startsWith('/__/auth') && !targetPath.startsWith('/__/firebase')) {
+        return res.status(400).send('Invalid auth proxy path.');
+      }
+
+      const upstreamUrl = new URL(targetPath, firebaseAuthOrigin);
+      const forwardHeaders: Record<string, string> = {};
+      for (const h of ['accept', 'accept-language', 'content-type', 'cookie', 'user-agent']) {
+        const val = req.headers[h];
+        if (typeof val === 'string' && val) {
+          forwardHeaders[h] = val;
+        }
+      }
+
+      const method = req.method.toUpperCase();
+      const hasBody = method !== 'GET' && method !== 'HEAD' && Buffer.isBuffer(req.body) && req.body.length > 0;
+      const upstreamRes = await fetch(upstreamUrl.toString(), {
+        method,
+        headers: forwardHeaders,
+        body: hasBody ? req.body : undefined,
+        redirect: 'manual',
+      });
+
+      const hostHeader = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
+      const protoHeader = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+      const selfOrigin = hostHeader ? `${protoHeader.split(',')[0].trim()}://${hostHeader.split(',')[0].trim()}` : '';
+
+      const location = upstreamRes.headers.get('location');
+      if (location) {
+        const rewrittenLocation =
+          selfOrigin && location.startsWith(`${firebaseAuthOrigin}/__/`)
+            ? `${selfOrigin}${location.slice(firebaseAuthOrigin.length)}`
+            : location;
+        res.setHeader('Location', rewrittenLocation);
+      }
+
+      const contentType = upstreamRes.headers.get('content-type');
+      if (contentType) res.setHeader('Content-Type', contentType);
+      const cacheControl = upstreamRes.headers.get('cache-control');
+      if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+
+      const getSetCookieFn = (upstreamRes.headers as any).getSetCookie;
+      const setCookies: string[] = typeof getSetCookieFn === 'function' ? getSetCookieFn.call(upstreamRes.headers) : [];
+      if (setCookies.length > 0) {
+        const rewrittenCookies = setCookies.map((c) => {
+          let cleaned = c.replace(/;\s*Domain=[^;]+/gi, '');
+          if (protoHeader.includes('https')) {
+            if (!/;\s*SameSite=/i.test(cleaned)) cleaned += '; SameSite=None';
+            if (!/;\s*Secure/i.test(cleaned)) cleaned += '; Secure';
+            if (!/;\s*Partitioned/i.test(cleaned)) cleaned += '; Partitioned';
+          }
+          return cleaned;
+        });
+        res.setHeader('Set-Cookie', rewrittenCookies);
+      }
+
+      const arrayBuf = await upstreamRes.arrayBuffer();
+      return res.status(upstreamRes.status).send(Buffer.from(arrayBuf));
+    } catch (proxyErr) {
+      console.error('Firebase same-origin auth proxy error:', proxyErr);
+      return res.status(502).send('Authentication helper proxy unavailable.');
+    }
+  });
+
   app.use(express.json({ limit: '5mb' }));
 
   // 1. Private-Link Event Help Desk AI Endpoint
@@ -948,6 +1111,7 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
     serverStore.adminAuthState.passcodeHash = hashSecretScrypt(passcode);
+    serverStore.adminAuthState.customPasscodeUpdated = true;
     serverStore.adminAuthState.failedAttempts = 0;
     serverStore.adminAuthState.lockoutUntil = null;
     serverStore.adminAuthState.isSuspended = false;
@@ -1011,9 +1175,10 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const isValidPasscode = state.passcodeHash
-      ? verifySecretScrypt(passcode, state.passcodeHash)
-      : Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
+    const matchesScrypt = state.passcodeHash ? verifySecretScrypt(passcode, state.passcodeHash) : false;
+    const matchesEnv =
+      !state.customPasscodeUpdated && Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
+    const isValidPasscode = matchesScrypt || matchesEnv;
 
     if (isValidPasscode) {
       state.failedAttempts = 0;
@@ -1099,7 +1264,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     const authHeader = req.headers.authorization || '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const idToken = bearerToken || (typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '');
-    if (!idToken || !adminAuth) {
+    if (!idToken) {
       return res.status(401).json({ success: false, message: 'Verified Google credential is required.' });
     }
 
@@ -1114,7 +1279,10 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     try {
-      const decoded = await adminAuth.verifyIdToken(idToken);
+      const decoded = await verifyIdTokenWithFallback(idToken);
+      if (!decoded) {
+        return res.status(401).json({ success: false, message: 'Unable to verify Google identity token.' });
+      }
       const email = (decoded.email || '').toLowerCase();
       if (email !== UNIVERSAL_ADMIN_EMAIL.toLowerCase() || decoded.email_verified !== true) {
         serverStore.recordActivity({
@@ -1189,6 +1357,7 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     const state = serverStore.adminAuthState;
     state.passcodeHash = hashSecretScrypt(passcode);
+    state.customPasscodeUpdated = true;
     state.failedAttempts = 0;
     state.lockoutUntil = null;
     state.isSuspended = false;
@@ -1391,10 +1560,10 @@ If the question is outside this knowledge base, respond politely and include [FA
     let emailVerified = false;
     let authProvider: 'google' | 'email' = req.body?.provider === 'google' ? 'google' : 'email';
 
-    // 1. Prefer verified Firebase ID Token
-    if (bearer && adminAuth) {
-      try {
-        const decoded = await adminAuth.verifyIdToken(bearer);
+    // 1. Prefer verified Firebase / Google ID Token
+    if (bearer) {
+      const decoded = await verifyIdTokenWithFallback(bearer);
+      if (decoded) {
         verifiedUid = decoded.uid;
         verifiedEmail = (decoded.email || '').toLowerCase();
         verifiedName = verifiedName || decoded.name || verifiedEmail.split('@')[0];
@@ -1402,8 +1571,6 @@ If the question is outside this knowledge base, respond politely and include [FA
         emailVerified = Boolean(decoded.email_verified);
         const signInProv = decoded.firebase?.sign_in_provider || '';
         authProvider = signInProv.includes('google') ? 'google' : authProvider;
-      } catch {
-        // Check server-issued user token below
       }
     }
 

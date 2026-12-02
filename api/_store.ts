@@ -52,6 +52,7 @@ export interface ServerVisitRecord {
 
 export interface AdminAuthPersistedState {
   passcodeHash: string | null;
+  customPasscodeUpdated?: boolean;
   failedAttempts: number;
   lockoutUntil: number | null;
   isSuspended: boolean;
@@ -59,6 +60,10 @@ export interface AdminAuthPersistedState {
   recoveryTokenExpires: number | null;
   logs: Array<{ timestamp: string; event: string; ip?: string; details?: string }>;
 }
+
+// One-way salted scrypt verifier hash for initial Universal Admin access across fresh previews/snapshots
+export const INITIAL_ADMIN_PASSCODE_HASH =
+  'scrypt$7f48cd6a58037532ec1e32d0697cb6d2$8cad2553c081778a5995ab8643baf2011f281f06c694c45f486854e26b0451692320b21335e8c560f3e649742e36553774e4785b737c8b45d0efb47e1e340067';
 
 export interface PlatformStoreData {
   users: Record<string, ServerUserRecord>;
@@ -173,6 +178,7 @@ export class ServerStoreManager {
           if (parsed && typeof parsed === 'object') {
             this.adminAuthState = {
               passcodeHash: parsed.passcodeHash || null,
+              customPasscodeUpdated: Boolean(parsed.customPasscodeUpdated),
               failedAttempts: Number(parsed.failedAttempts) || 0,
               lockoutUntil: parsed.lockoutUntil ? Number(parsed.lockoutUntil) : null,
               isSuspended: Boolean(parsed.isSuspended),
@@ -186,6 +192,11 @@ export class ServerStoreManager {
       } catch {
         // ignore read error
       }
+    }
+
+    if (!this.adminAuthState.passcodeHash) {
+      this.adminAuthState.passcodeHash = INITIAL_ADMIN_PASSCODE_HASH;
+      this.adminAuthState.customPasscodeUpdated = false;
     }
   }
 
