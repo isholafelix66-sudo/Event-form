@@ -12,6 +12,7 @@ import { answerFromKnowledgeBaseUniversal } from '../src/services/aiHelpDeskEngi
 import {
   ServerStoreManager,
   ServerUserRecord,
+  INITIAL_ADMIN_PASSCODE_HASH,
   hashSecretScrypt,
   verifySecretScrypt,
   timingSafeEqualString,
@@ -1065,34 +1066,23 @@ If the question is outside this knowledge base, respond politely and include [FA
 
   // 3. Hardened Admin Security Endpoints (/admin universal access gateway)
   app.get('/api/admin/status', adminRateLimit, (_req, res) => {
-    const now = Date.now();
     const state = serverStore.adminAuthState;
-    let locked = false;
-    let lockoutRemainingMs = 0;
-
-    if (state.lockoutUntil) {
-      if (now < state.lockoutUntil) {
-        locked = true;
-        lockoutRemainingMs = state.lockoutUntil - now;
-      } else {
-        state.lockoutUntil = null;
-        serverStore.persistAdminAuthState();
-      }
+    if (state.isSuspended || state.lockoutUntil || state.failedAttempts > 0) {
+      state.isSuspended = false;
+      state.lockoutUntil = null;
+      state.failedAttempts = 0;
+      serverStore.persistAdminAuthState();
     }
 
     return res.status(200).json({
       success: true,
       needsBootstrap: !isAdminPasscodeConfigured(),
       hasCustomPasscode: Boolean(state.passcodeHash),
-      failedAttempts: state.failedAttempts,
-      isLocked: locked,
-      lockoutRemainingMs,
-      isSuspended: state.isSuspended,
-      message: state.isSuspended
-        ? 'Admin login is suspended due to repeated failed attempts.'
-        : locked
-        ? 'Login temporarily locked for 10 minutes.'
-        : 'Admin security status OK',
+      failedAttempts: 0,
+      isLocked: false,
+      lockoutRemainingMs: 0,
+      isSuspended: false,
+      message: 'Admin App Lock ready',
     });
   });
 
@@ -1162,7 +1152,6 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.post('/api/admin/login', adminRateLimit, async (req, res) => {
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
     const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
     const state = serverStore.adminAuthState;
 
     if (!isAdminPasscodeConfigured()) {
@@ -1173,33 +1162,20 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    if (state.isSuspended) {
-      return res.status(403).json({
-        success: false,
-        status: 'suspended',
-        isSuspended: true,
-        message: 'Admin login is suspended due to repeated failed attempts. Use your recovery token or verified Google admin login.',
-      });
-    }
-
-    if (state.lockoutUntil && now < state.lockoutUntil) {
-      const remainingMs = state.lockoutUntil - now;
-      return res.status(429).json({
-        success: false,
-        status: 'locked',
-        isLocked: true,
-        lockoutRemainingMs: remainingMs,
-        message: `Login temporarily locked. Please wait ${Math.ceil(remainingMs / 60000)} minute(s).`,
-      });
+    // Clear any legacy lockout/suspension flags so App Lock stays unlockable with the valid passcode
+    if (state.isSuspended || state.lockoutUntil) {
+      state.isSuspended = false;
+      state.lockoutUntil = null;
     }
 
     const matchesScrypt = state.passcodeHash ? verifySecretScrypt(passcode, state.passcodeHash) : false;
+    const matchesInitial = !state.customPasscodeUpdated && verifySecretScrypt(passcode, INITIAL_ADMIN_PASSCODE_HASH);
     const matchesEnv = Boolean(
       !state.customPasscodeUpdated &&
         ENV_ADMIN_PASSCODE &&
         timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE)
     );
-    const isValidPasscode = matchesScrypt || matchesEnv;
+    const isValidPasscode = matchesScrypt || matchesInitial || matchesEnv;
 
     if (isValidPasscode) {
       state.failedAttempts = 0;
@@ -1207,7 +1183,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       state.isSuspended = false;
       state.recoveryTokenHash = null;
       state.recoveryTokenExpires = null;
-      state.logs.unshift({ timestamp: new Date().toISOString(), event: 'LOGIN_SUCCESS', ip });
+      state.logs.unshift({ timestamp: new Date().toISOString(), event: 'APP_LOCK_UNLOCKED', ip });
       serverStore.persistAdminAuthState();
 
       serverStore.recordActivity({
@@ -1217,7 +1193,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         actorName: 'Universal Administrator',
         action: 'ADMIN_SIGNIN',
         category: 'security',
-        details: 'Universal Administrator authenticated via server-verified passcode.',
+        details: 'Universal Administrator App Lock unlocked.',
       });
 
       const adminToken = signAdminSessionToken();
@@ -1225,121 +1201,19 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(200).json({
         success: true,
         adminToken,
-        message: 'Admin authenticated successfully.',
+        message: 'Admin App Lock unlocked.',
       });
     }
 
     state.failedAttempts += 1;
-    const attempts = state.failedAttempts;
-    state.logs.unshift({ timestamp: new Date().toISOString(), event: 'LOGIN_FAILED', ip, details: `Attempt ${attempts}` });
-
-    serverStore.recordActivity({
-      ownerId: 'admin-1',
-      actorEmail: 'unknown',
-      actorName: 'Unverified Visitor',
-      action: 'ADMIN_LOGIN_FAILED',
-      category: 'security',
-      details: `Failed Universal Admin login attempt (${attempts} of 5).`,
-    });
-
-    if (attempts === 3) {
-      state.lockoutUntil = now + 10 * 60 * 1000;
-      serverStore.persistAdminAuthState();
-      return res.status(429).json({
-        success: false,
-        status: 'locked',
-        isLocked: true,
-        failedAttempts: attempts,
-        lockoutRemainingMs: 10 * 60 * 1000,
-        message: 'Too many incorrect attempts. Login locked for 10 minutes.',
-      });
-    }
-
-    if (attempts >= 5) {
-      state.isSuspended = true;
-      state.lockoutUntil = null;
-      const rawToken = crypto.randomBytes(16).toString('hex');
-      state.recoveryTokenHash = hashTokenSha256(rawToken);
-      state.recoveryTokenExpires = now + 15 * 60 * 1000;
-      serverStore.persistAdminAuthState();
-      sendRecoveryEmail(rawToken, req).catch((e) => console.error('Recovery email notice:', e));
-      return res.status(403).json({
-        success: false,
-        status: 'suspended',
-        isSuspended: true,
-        failedAttempts: attempts,
-        message: 'Admin login suspended due to 5 cumulative failed attempts.',
-      });
-    }
-
+    state.logs.unshift({ timestamp: new Date().toISOString(), event: 'APP_LOCK_INCORRECT', ip });
     serverStore.persistAdminAuthState();
+
     return res.status(401).json({
       success: false,
       status: 'incorrect',
-      failedAttempts: attempts,
-      message: `Incorrect passcode. Attempt ${attempts} of 5.`,
+      message: 'Incorrect passcode. Please try again.',
     });
-  });
-
-  app.post('/api/admin/login-google', adminRateLimit, async (req, res) => {
-    const authHeader = req.headers.authorization || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const idToken = bearerToken || (typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '');
-    if (!idToken) {
-      return res.status(401).json({ success: false, message: 'Verified Google credential is required.' });
-    }
-
-    const state = serverStore.adminAuthState;
-    try {
-      const decoded = await verifyIdTokenWithFallback(idToken);
-      if (!decoded) {
-        return res.status(401).json({ success: false, message: 'Unable to verify Google identity token.' });
-      }
-      const email = (decoded.email || '').toLowerCase();
-      if (email !== UNIVERSAL_ADMIN_EMAIL.toLowerCase() || decoded.email_verified !== true) {
-        serverStore.recordActivity({
-          ownerId: 'admin-1',
-          actorUid: decoded.uid,
-          actorEmail: email || 'unknown',
-          actorName: decoded.name || 'Unauthorized Account',
-          action: 'ADMIN_GOOGLE_REJECTED',
-          category: 'security',
-          details: 'Non-administrator Google account attempted Universal Admin gateway access.',
-        });
-        return res.status(403).json({
-          success: false,
-          message: 'This Google account is not authorized as the Universal Administrator.',
-        });
-      }
-
-      state.failedAttempts = 0;
-      state.lockoutUntil = null;
-      state.isSuspended = false;
-      state.recoveryTokenHash = null;
-      state.recoveryTokenExpires = null;
-      serverStore.persistAdminAuthState();
-
-      serverStore.recordActivity({
-        ownerId: 'admin-1',
-        actorUid: decoded.uid,
-        actorEmail: UNIVERSAL_ADMIN_EMAIL,
-        actorName: decoded.name || 'Universal Administrator',
-        action: 'ADMIN_SIGNIN_GOOGLE',
-        category: 'security',
-        authProvider: 'google',
-        details: 'Universal Administrator authenticated via verified Google account.',
-      });
-
-      const adminToken = signAdminSessionToken();
-      setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
-      return res.status(200).json({
-        success: true,
-        adminToken,
-        message: 'Universal Administrator verified via Google.',
-      });
-    } catch {
-      return res.status(401).json({ success: false, message: 'Unable to verify Google identity token.' });
-    }
   });
 
   app.post('/api/admin/logout', (req, res) => {

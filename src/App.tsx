@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
 import { onAuthStateChanged, signOut, getRedirectResult, GoogleAuthProvider, signInWithCredential, User } from 'firebase/auth';
 import { auth, getSameOriginRedirectAuth, testConnection } from './lib/firebase';
-import { consumePendingOAuthRoute, signInWithGoogleSmart } from './lib/googleAuth';
+import { consumePendingOAuthRoute } from './lib/googleAuth';
 import { UserRole, SiteSettings, UserAccount, WebsiteVisitEntry } from './types';
 import {
   dbService,
@@ -39,7 +39,7 @@ import { UserWorkspaceLockModal } from './components/UserWorkspaceLockModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { AdminAppLockModal } from './components/AdminAppLockModal';
-import { ShieldAlert, LogOut, ShieldCheck } from 'lucide-react';
+import { ShieldAlert, LogOut } from 'lucide-react';
 
 type UnauthView = 'home' | 'signin' | 'signup';
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -342,10 +342,7 @@ function AppContent() {
 
     // Complete Google redirect sign-in if returning from redirect flow (and restore lost hash route)
     const pendingOAuthRoute = consumePendingOAuthRoute();
-    if (pendingOAuthRoute === 'admin' && !isUniversalAdminRef.current) {
-      updateUniversalAdminRoute(true);
-      window.location.hash = 'admin';
-    } else if (pendingOAuthRoute === 'signin' || pendingOAuthRoute === 'signup') {
+    if (pendingOAuthRoute === 'signin' || pendingOAuthRoute === 'signup') {
       setUnauthView(pendingOAuthRoute);
     }
 
@@ -373,39 +370,7 @@ function AppContent() {
             provider: 'google',
             isLoginEvent: true,
           });
-          if (
-            (isUniversalAdminRef.current || pendingOAuthRoute === 'admin') &&
-            (redirRes.user.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()
-          ) {
-            try {
-              const idToken = await redirRes.user.getIdToken();
-              const res = await fetch('/api/admin/login-google', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${idToken}`,
-                  'X-Requested-With': 'EventForm-Client',
-                },
-                credentials: 'include',
-                body: JSON.stringify({ idToken }),
-              });
-              const data = await res.json();
-              if (res.ok && data?.success && data?.adminToken) {
-                setAdminMemoryToken(data.adminToken);
-                updateUniversalAdminRoute(true);
-                updateAdminUnlocked(true);
-                setShowAdminLockModal(false);
-                setCurrentRole('super_admin');
-                dbService.restoreWorshipEncounterData().catch(() => {});
-                dbService.syncWorkspaceSnapshot().catch(() => {});
-                showToast('Universal Administrator verified with Google.', 'success');
-              }
-            } catch {
-              showToast('Could not complete Universal Admin Google verification.', 'error');
-            }
-          } else {
-            showToast('Signed in with Google successfully!', 'success');
-          }
+          showToast('Signed in with Google successfully!', 'success');
         }
       })
       .catch((err) => {
@@ -836,22 +801,6 @@ function AppContent() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleLinkUniversalGoogle = async () => {
-    const outcome = await signInWithGoogleSmart({
-      route: 'admin',
-      loginHint: UNIVERSAL_ADMIN_EMAIL,
-    });
-    if (outcome.status === 'success') {
-      if (outcome.user.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
-        showToast('Administrator Google account linked successfully!', 'success');
-      } else {
-        showToast(`Signed in as ${outcome.user.email}.`, 'info');
-      }
-    } else if (outcome.status === 'needs_top_window' || outcome.status === 'error') {
-      showToast(outcome.message, 'error');
-    }
-  };
-
   // =========================================================================
   // 0. PUBLIC ROUTES (STRICTLY ISOLATED - NO ADMIN CHROME OR SIDEBAR)
   // =========================================================================
@@ -1033,9 +982,6 @@ function AppContent() {
   // 3. DASHBOARD VIEW (Universal Admin OR Scoped User Workspace)
   // =========================================================================
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
-  const needsUniversalCloudSync =
-    isUniversalAdmin &&
-    (!authUser || authUser.email?.toLowerCase() !== UNIVERSAL_ADMIN_EMAIL.toLowerCase());
 
   return (
     <div className="min-h-screen bg-slate-50 text-gray-900 flex flex-col font-sans">
@@ -1096,27 +1042,6 @@ function AppContent() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-12">
-        {needsUniversalCloudSync && (
-          <div className="mb-6 bg-indigo-950 text-white rounded-2xl p-4 border border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-            <div className="flex items-start sm:items-center gap-3">
-              <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
-              <div className="text-xs leading-relaxed">
-                <strong className="font-bold text-white">Cloud Sync Recommended:</strong>{' '}
-                <span className="text-indigo-200">
-                  Link your verified administrator Google session to enable live cross-workspace inspection and deletion.
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLinkUniversalGoogle}
-              className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs transition shrink-0 cursor-pointer"
-            >
-              Link Google Cloud Session
-            </button>
-          </div>
-        )}
-
         <ErrorBoundary>
           {currentRole === 'agent' && (
             <>
