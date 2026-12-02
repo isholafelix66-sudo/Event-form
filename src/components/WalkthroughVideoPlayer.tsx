@@ -24,6 +24,7 @@ import {
   Copy,
   Music,
 } from 'lucide-react';
+import videoCoverImg from '../assets/images/walkthrough_video_cover_1796206701717.jpg';
 
 export interface WalkthroughChapter {
   id: string;
@@ -684,26 +685,34 @@ export const WalkthroughVideoPlayer: React.FC = () => {
               )}
             </AnimatePresence>
 
-            {/* Classical Center Play Overlay on initial idle state */}
+            {/* Professional Video Cover Poster & Play Overlay on initial idle state */}
             {!isPlaying && currentTime === 0 && (
-              <button
-                type="button"
-                onClick={handleTogglePlay}
-                aria-label="Play complete platform walkthrough video"
-                className="absolute inset-0 z-20 bg-slate-950/60 hover:bg-slate-950/45 transition-colors flex flex-col items-center justify-center gap-3 p-4 cursor-pointer group text-center"
-              >
-                <span className="w-16 h-16 rounded-full bg-indigo-600 group-hover:bg-indigo-500 text-white shadow-xl shadow-indigo-600/35 flex items-center justify-center transition-transform group-hover:scale-105">
-                  <Play className="w-7 h-7 ml-0.5 fill-current" />
-                </span>
-                <div>
-                  <div className="text-sm sm:text-base font-extrabold text-white tracking-tight">
-                    Play Full Walkthrough Video
+              <div className="absolute inset-0 z-20 bg-slate-950 overflow-hidden">
+                <img
+                  src={videoCoverImg}
+                  alt="Walkthrough Video Cover"
+                  className="w-full h-full object-cover filter brightness-95 scale-100 select-none opacity-95"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/70 to-slate-950/50" />
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  aria-label="Play complete platform walkthrough video"
+                  className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3.5 p-4 cursor-pointer group text-center bg-slate-950/30 hover:bg-slate-950/20 transition-colors"
+                >
+                  <span className="w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-indigo-600 group-hover:bg-indigo-500 text-white shadow-2xl shadow-indigo-600/70 flex items-center justify-center transition-transform group-hover:scale-110 border-2 border-white/30">
+                    <Play className="w-8 h-8 ml-1 fill-current" />
+                  </span>
+                  <div>
+                    <div className="text-base sm:text-lg font-extrabold text-white tracking-tight drop-shadow-md">
+                      Play Full Walkthrough Video
+                    </div>
+                    <div className="text-xs text-slate-200 mt-0.5 drop-shadow">
+                      Demo account, dashboard tour, Google SMTP App Password & PIN security
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-300 mt-0.5">
-                    Demo account, dashboard tour, Google SMTP App Password & PIN security
-                  </div>
-                </div>
-              </button>
+                </button>
+              </div>
             )}
           </div>
 

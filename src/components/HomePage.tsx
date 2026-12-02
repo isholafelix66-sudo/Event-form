@@ -152,7 +152,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       setSupportSubject('');
       setSupportDescription('');
       setActiveModal(null);
-      showToast('Support ticket dispatched! Universal Administrator (isholafelix609@gmail.com) has received your request and will review it.', 'success');
+      showToast('Support ticket dispatched! The platform support team has received your request and will review it.', 'success');
     } catch {
       showToast('Failed to submit ticket. Please check connection.', 'error');
     } finally {
@@ -256,80 +256,151 @@ export const HomePage: React.FC<HomePageProps> = ({
       <main id="top" className="relative z-10 flex-1">
         {/* Classical Hero Section */}
         <section className="max-w-6xl mx-auto px-4 sm:px-8 pt-12 pb-12 sm:pt-20 sm:pb-16">
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
-            className="max-w-4xl space-y-6"
-          >
-            <p className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.22em] text-indigo-400">
-              EventForm · Powered by Forgex Network
-            </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            {/* Left Column: Homepage Content */}
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+              className="lg:col-span-7 space-y-6"
+            >
+              <p className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.22em] text-indigo-400">
+                EventForm · Powered by Forgex Network
+              </p>
 
-            <h1 className="text-[clamp(2rem,5vw,3.75rem)] font-extrabold tracking-tight leading-[1.07] text-white text-balance">
-              Event registration, digital passes, and private email delivery—in one classical workspace.
-            </h1>
+              <h1 className="text-[clamp(2rem,5vw,3.75rem)] font-extrabold tracking-tight leading-[1.07] text-white text-balance">
+                Event registration, digital passes, and private email delivery—in one classical workspace.
+              </h1>
 
-            <p className="text-sm sm:text-base text-slate-400 leading-relaxed max-w-2xl">
-              Launch public event forms in minutes, verify attendees with instant QR passes, and deliver reminders directly from your own Google SMTP credentials—kept strictly isolated per organizer.
-            </p>
+              <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
+                Launch public event forms in minutes, verify attendees with instant QR passes, and deliver reminders directly from your own Google SMTP credentials—kept strictly isolated per organizer.
+              </p>
 
-            {/* Primary CTA Cluster */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2">
-              <motion.button
-                type="button"
-                onClick={onCreateAccount}
-                whileHover={{ y: -1.5 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.15 }}
-                className="min-h-[48px] px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-xl shadow-indigo-600/30 transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <UserPlus className="w-4 h-4 shrink-0" />
-                <span>Create Free Account</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </motion.button>
+              {/* Primary CTA Cluster */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2">
+                <motion.button
+                  type="button"
+                  onClick={onCreateAccount}
+                  whileHover={{ y: -1.5 }}
+                  whileTap={{ scale: 0.985 }}
+                  transition={{ duration: 0.15 }}
+                  className="min-h-[48px] px-6 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-xl shadow-indigo-600/30 transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>Create Free Account</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </motion.button>
 
-              <motion.button
-                type="button"
-                onClick={onSignIn}
-                whileHover={{ y: -1.5 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.15 }}
-                className="min-h-[48px] px-6 py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-sm font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <span>Sign In to Workspace</span>
-              </motion.button>
+                <motion.button
+                  type="button"
+                  onClick={onSignIn}
+                  whileHover={{ y: -1.5 }}
+                  whileTap={{ scale: 0.985 }}
+                  transition={{ duration: 0.15 }}
+                  className="min-h-[48px] px-6 py-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-sm font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Sign In to Workspace</span>
+                </motion.button>
 
-              <button
-                type="button"
-                onClick={() => scrollToSection('walkthrough-video')}
-                className="min-h-[48px] px-4 py-3 text-xs sm:text-sm font-semibold text-indigo-300 hover:text-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <span>Watch Full Walkthrough</span>
-                <ArrowDown className="w-4 h-4 shrink-0" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('walkthrough-video')}
+                  className="min-h-[48px] px-4 py-3 text-xs sm:text-sm font-semibold text-indigo-300 hover:text-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Watch Full Walkthrough</span>
+                  <ArrowDown className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
 
-            {/* Quiet Unboxed Editorial Proof Strip */}
-            <div className="pt-4 border-t border-slate-800/70 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400 font-medium">
-              <span className="inline-flex items-center gap-1.5 text-slate-300">
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                Isolated Per-Organizer Data
-              </span>
-              <span className="text-slate-700">·</span>
-              <span>Zero Attendee Account Required</span>
-              <span className="text-slate-700">·</span>
-              <span>AES-256 Encrypted Gmail SMTP</span>
-              <span className="text-slate-700">·</span>
-              <button
-                type="button"
-                onClick={onOpenPortal}
-                className="text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
-              >
-                Lookup Attendee Pass →
-              </button>
-            </div>
-          </motion.div>
+              {/* Quiet Unboxed Editorial Proof Strip */}
+              <div className="pt-4 border-t border-slate-800/70 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400 font-medium">
+                <span className="inline-flex items-center gap-1.5 text-slate-300">
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  Isolated Per-Organizer Data
+                </span>
+                <span className="text-slate-700">·</span>
+                <span>Zero Attendee Account Required</span>
+                <span className="text-slate-700">·</span>
+                <span>AES-256 Encrypted Gmail SMTP</span>
+                <span className="text-slate-700">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenPortal}
+                  className="text-indigo-300 hover:text-indigo-200 underline underline-offset-4 cursor-pointer"
+                >
+                  Lookup Attendee Pass →
+                </button>
+              </div>
+            </motion.div>
+
+            {/* Right Column: Floating Interactive Form Preview (Desktop Only) */}
+            <motion.div
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.6, delay: 0.2, ease: EASE_OUT_EXPO }}
+              className="hidden lg:flex lg:col-span-5 flex-col bg-slate-900/90 border border-slate-700/80 rounded-3xl p-6 shadow-2xl shadow-indigo-950/40 relative backdrop-blur-xl space-y-4"
+            >
+              <div className="absolute -top-3 right-6 px-3 py-1 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-widest shadow-md">
+                Live Form Preview
+              </div>
+
+              <div className="space-y-1 pt-1">
+                <div className="text-xs font-bold text-indigo-400 uppercase tracking-wider">Public Registration Demo</div>
+                <h3 className="text-lg font-extrabold text-white">Annual Tech Summit 2026</h3>
+                <p className="text-xs text-slate-400">Attendees register instantly with zero account login required.</p>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                    Your Full Name <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Jordan Lee"
+                    readOnly
+                    value="Jordan Lee (Sample)"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs cursor-default"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                    Email Address <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="jordan@company.com"
+                    readOnly
+                    value="jordan@company.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-200 text-xs cursor-default"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">
+                    Ticket Category
+                  </label>
+                  <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-emerald-400 font-semibold flex items-center justify-between">
+                    <span>VIP Keynote Attendee Pass</span>
+                    <span className="font-mono text-white">Free</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => showToast('Sample pass generated: EVT-2026-9A2F. Ready to launch your own forms!', 'success')}
+                  className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 cursor-pointer mt-2"
+                >
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>Test Pass Generation & QR Code</span>
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+                <span>Instant Pass Code Delivery</span>
+                <span className="text-emerald-400 font-mono">EVT-2026-XXXX</span>
+              </div>
+            </motion.div>
+          </div>
 
           {/* Jotform-Style Classical Dashboard Showcase with Motion & Floating Badges */}
           <motion.div
@@ -693,18 +764,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                 Dynamic event forms, automated QR verification passes, and encrypted Google SMTP delivery—built with strict per-organizer workspace isolation.
               </p>
               <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-400">
-                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block shrink-0" />
                   Operational 2026
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-                  Powered by <strong className="text-white">Forgex Network</strong>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 whitespace-nowrap">
+                  Powered by <strong className="text-white">Forgex</strong>
                 </span>
               </div>
             </div>
 
-            {/* Col 2: Platform Features */}
-            <div className="lg:col-span-2 space-y-3">
+            {/* Col 2: Platform Features (Hidden on mobile footer) */}
+            <div className="hidden sm:block lg:col-span-2 space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-white">Platform</p>
               <ul className="space-y-2 text-xs">
                 <li>
@@ -764,21 +835,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </button>
                 </li>
                 <li className="text-slate-400 text-[11px] leading-relaxed">
-                  Universal Admin reviews all inquiries:
-                  <span className="block font-mono text-indigo-300 text-[11px] mt-0.5 truncate">
-                    isholafelix609@gmail.com
-                  </span>
-                </li>
-                <li>
-                  <a
-                    href="https://myaccount.google.com/security"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:text-indigo-300 transition-colors inline-flex items-center gap-1"
-                  >
-                    <span>Google Security Console</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                  </a>
+                  Support team reviews all inquiries securely.
                 </li>
               </ul>
             </div>
@@ -834,15 +891,17 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {/* Bottom Bar: Copyright & Security Note */}
-          <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 text-center sm:text-left">
-            <div>
-              <span>© 2026 EventForm. All rights reserved.</span>
-              <span className="mx-2 text-slate-700 hidden sm:inline">·</span>
-              <span>Powered by <strong className="text-slate-300">Forgex Network</strong></span>
+          <div className="pt-6 border-t border-slate-800/60 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400 text-center sm:text-left">
+            <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2">
+              <span className="text-slate-400">© 2026 EventForm. All rights reserved.</span>
+              <span className="hidden sm:inline text-slate-600">·</span>
+              <span className="text-slate-300 font-medium">
+                Powered by <strong className="text-white">Forgex Network</strong>
+              </span>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 flex-wrap">
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              <span>SHA-256 Workspace Locks · AES-256 Encrypted SMTP Vault</span>
+              <span>Secure Workspace Encryption</span>
             </div>
           </div>
         </div>
@@ -870,7 +929,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       Platform Support Desk
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      Direct escalation to Universal Administrator (isholafelix609@gmail.com)
+                      Direct escalation to Platform Support Desk
                     </p>
                   </div>
                 </div>
@@ -981,7 +1040,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="p-3 rounded-xl bg-indigo-950/30 border border-indigo-900/50 flex items-start gap-2.5 text-xs text-indigo-300">
                   <AlertCircle className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
                   <p className="leading-relaxed text-[11px]">
-                    Your inquiry is saved to platform tickets in Firestore and dispatched directly to Universal Administrator <strong className="text-white">isholafelix609@gmail.com</strong> for review and resolution.
+                    Your inquiry is securely saved to platform tickets and dispatched directly to the Platform Support Team for review and resolution.
                   </p>
                 </div>
 
