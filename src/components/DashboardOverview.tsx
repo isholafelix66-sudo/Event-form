@@ -19,7 +19,8 @@ import {
   UserCheck,
   Send,
   Zap,
-  ShieldCheck
+  ShieldCheck,
+  LifeBuoy
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { DaysToEventCounter } from './DaysToEventCounter';
@@ -30,6 +31,8 @@ interface DashboardOverviewProps {
   onOpenPublicLink: (slug: string) => void;
   onViewResponses: (formId: string) => void;
   siteSettings: SiteSettings;
+  ownerId?: string;
+  isUniversalAdmin?: boolean;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -38,6 +41,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onOpenPublicLink,
   onViewResponses,
   siteSettings,
+  ownerId,
+  isUniversalAdmin = false,
 }) => {
   const { showToast } = useToast();
   const [forms, setForms] = useState<EventForm[]>([]);
@@ -52,21 +57,24 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return (match?.[1] as string) || 'Attendee';
   };
 
+  const [updates, setUpdates] = useState<any[]>([]);
+
   useEffect(() => {
     setLoading(true);
+    dbService.getPlatformUpdates().then((res) => setUpdates(res)).catch(() => {});
     const unsubForms = dbService.subscribeForms((f) => {
       setForms(f);
-    });
+    }, ownerId);
     const unsubResponses = dbService.subscribeResponses((r) => {
       setResponses(r);
       setLoading(false);
-    });
+    }, undefined, ownerId);
 
     return () => {
       unsubForms();
       unsubResponses();
     };
-  }, []);
+  }, [ownerId]);
 
   const totalForms = forms.length;
   const publishedForms = forms.filter((f) => f.status === 'published').length;
@@ -129,6 +137,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               >
                 <UserCheck className="w-4 h-4 text-amber-400" />
                 Bulk Reg
+              </button>
+
+              <button
+                onClick={() => onNavigateTab('support')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white backdrop-blur-md rounded-2xl text-xs font-bold border border-white/10 transition cursor-pointer"
+              >
+                <LifeBuoy className="w-4 h-4 text-sky-400" />
+                Support Desk
               </button>
             </div>
           </div>
@@ -302,7 +318,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         </span>
                         <span>{f.questions.length} questions</span>
                       </div>
-                      {f.eventDate && new Date(f.eventDate).getTime() > Date.now() && (
+                      {isUniversalAdmin && f.eventDate && new Date(f.eventDate).getTime() > Date.now() && (
                         <div className="pt-1">
                           <DaysToEventCounter eventDate={f.eventDate} compact={true} />
                         </div>
@@ -338,23 +354,50 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Live Registrant Stream (1 Column) */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between px-1">
-            <div>
-              <h2 className="text-lg font-black text-gray-900 tracking-tight">
-                Live Activity Stream
-              </h2>
-              <p className="text-xs text-gray-500">Recent participant submissions</p>
+        {/* Right Column: What's New & Live Activity Stream */}
+        <div className="space-y-6">
+          {/* What's New Feed Card */}
+          <div className="bg-gradient-to-br from-indigo-900 to-slate-900 rounded-3xl p-5 text-white shadow-lg border border-indigo-800/50 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-indigo-300">
+                <Sparkles className="w-4 h-4 text-amber-400" />
+                <span>What's New in EventForm</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/10 text-white">
+                {updates[0]?.version || 'v2.6.0'}
+              </span>
             </div>
-
-            <button
-              onClick={() => onNavigateTab('responses')}
-              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
-            >
-              All
-            </button>
+            <div className="space-y-2.5 pt-1">
+              {updates.slice(0, 2).map((up) => (
+                <div key={up.id} className="p-3 bg-white/10 backdrop-blur-md rounded-2xl border border-white/10 space-y-1">
+                  <div className="font-bold text-xs text-white flex items-center justify-between">
+                    <span className="truncate">{up.title}</span>
+                    <span className="text-[10px] text-indigo-200 shrink-0">{up.date}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed line-clamp-2">
+                    {up.description}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
+
+          <div className="space-y-4">
+            <div className="flex items-center justify-between px-1">
+              <div>
+                <h2 className="text-lg font-black text-gray-900 tracking-tight">
+                  Live Activity Stream
+                </h2>
+                <p className="text-xs text-gray-500">Recent participant submissions</p>
+              </div>
+
+              <button
+                onClick={() => onNavigateTab('responses')}
+                className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+              >
+                All
+              </button>
+            </div>
 
           <div className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200/90 shadow-xs space-y-3">
             {recentResponses.length === 0 ? (
@@ -408,5 +451,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
       </div>
     </div>
+  </div>
   );
 };

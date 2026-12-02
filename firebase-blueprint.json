@@ -1,79 +1,332 @@
 {
   "entities": {
-    "Form": {
-      "title": "Form",
-      "description": "Represents an event registration form with questions, styling, and event configuration.",
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Independent Forgex Network workspace owner account profile.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "slug": { "type": "string" },
-        "title": { "type": "string" },
-        "description": { "type": "string" },
-        "status": { "type": "string", "enum": ["draft", "published", "closed", "archived"] },
-        "eventDate": { "type": "string" },
-        "eventLocation": { "type": "string" },
-        "coverImage": { "type": "string" },
-        "themeColor": { "type": "string" },
-        "accentColor": { "type": "string" },
-        "fontFamily": { "type": "string" },
-        "confirmationMessage": { "type": "string" },
-        "ownerId": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" },
-        "questions": { "type": "array" }
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "organizationName": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "role": { "type": "string", "enum": ["user", "universal_admin"] },
+        "smtpConfigured": { "type": "boolean" },
+        "lockEnabled": { "type": "boolean" },
+        "lockPinHash": { "type": "string", "maxLength": 128 },
+        "lockAutoMinutes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "lastLogin": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
-      "required": ["id", "title", "slug", "status"]
+      "required": ["uid", "email", "status", "createdAt"]
+    },
+    "Form": {
+      "title": "Form",
+      "description": "Event registration form owned by a workspace account or universal admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["draft", "published", "closed", "archived"] },
+        "eventDate": { "type": "string", "maxLength": 64 },
+        "eventLocation": { "type": "string", "maxLength": 500 },
+        "coverImage": { "type": "string", "maxLength": 1000000 },
+        "themeColor": { "type": "string", "maxLength": 32 },
+        "accentColor": { "type": "string", "maxLength": 32 },
+        "fontFamily": { "type": "string", "maxLength": 64 },
+        "confirmationMessage": { "type": "string", "maxLength": 2000 },
+        "questions": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "responseCount": { "type": "number" },
+        "maxAttendees": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "title", "slug", "status", "ownerId"]
     },
     "Response": {
       "title": "Response",
-      "description": "Represents a registrant submission to an event form.",
+      "description": "Private attendee registration record isolated to the parent form owner.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "formId": { "type": "string" },
-        "formTitle": { "type": "string" },
-        "reference": { "type": "string" },
-        "fullName": { "type": "string" },
-        "email": { "type": "string" },
-        "phone": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "formId": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 300 },
+        "formSlug": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "reference": { "type": "string", "maxLength": 64 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 64 },
         "answers": { "type": "object" },
         "checkedIn": { "type": "boolean" },
-        "checkedInAt": { "type": "string" },
-        "checkedInBy": { "type": "string" },
-        "agentId": { "type": "string" },
-        "agentName": { "type": "string" },
+        "checkedInAt": { "type": "string", "maxLength": 64 },
+        "checkedInBy": { "type": "string", "maxLength": 160 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 160 },
         "status": { "type": "string", "enum": ["confirmed", "pending", "attended", "cancelled"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "parent_registration_id": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
-      "required": ["id", "formId", "reference", "createdAt"]
+      "required": ["id", "formId", "reference", "ownerId", "status", "checkedIn", "createdAt"]
+    },
+    "PassLookup": {
+      "title": "PassLookup",
+      "description": "Non-PII ticket pass lookup document keyed by registration reference for public portal access.",
+      "type": "object",
+      "properties": {
+        "reference": { "type": "string", "maxLength": 64 },
+        "responseId": { "type": "string", "maxLength": 128 },
+        "formId": { "type": "string", "maxLength": 128 },
+        "formSlug": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "parent_registration_id": { "type": "string", "maxLength": 64 },
+        "childReferences": { "type": "array" },
+        "status": { "type": "string", "enum": ["confirmed", "pending", "attended", "cancelled"] },
+        "checkedIn": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["reference", "responseId", "formId", "ownerId", "fullName", "status", "checkedIn", "createdAt"]
     },
     "EmailLog": {
       "title": "EmailLog",
-      "description": "Records dispatched or simulated announcement and ticket emails.",
+      "description": "Account-isolated email delivery audit log.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "subject": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 400 },
         "recipientsCount": { "type": "number" },
-        "formId": { "type": "string" },
-        "status": { "type": "string" },
-        "timestamp": { "type": "string" }
+        "successCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "formId": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["sent", "failed", "queued", "simulated"] },
+        "recipientType": { "type": "string", "enum": ["all", "form_specific", "unattended", "single"] },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "errorMessage": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "sender": { "type": "string", "maxLength": 254 }
       },
-      "required": ["id", "subject", "status"]
+      "required": ["id", "ownerId", "subject", "status", "timestamp"]
+    },
+    "SmtpConfig": {
+      "title": "SmtpConfig",
+      "description": "Account-isolated SMTP metadata and server-encrypted password record (never stores plaintext pass).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "host": { "type": "string", "maxLength": 255 },
+        "port": { "type": "number" },
+        "user": { "type": "string", "maxLength": 254 },
+        "passEncrypted": { "type": "string", "maxLength": 1024 },
+        "fromName": { "type": "string", "maxLength": 200 },
+        "fromEmail": { "type": "string", "maxLength": 254 },
+        "enabled": { "type": "boolean" },
+        "hasPassword": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["ownerId", "host", "port", "enabled"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Workspace branding and registration preference configuration.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "siteName": { "type": "string", "maxLength": 160 },
+        "siteTagline": { "type": "string", "maxLength": 240 },
+        "organizationName": { "type": "string", "maxLength": 200 },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "accentColor": { "type": "string", "maxLength": 32 },
+        "allowPublicRegistration": { "type": "boolean" },
+        "enableEmailConfirmations": { "type": "boolean" },
+        "footerText": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["siteName", "organizationName"]
+    },
+    "EventKnowledgeBase": {
+      "title": "EventKnowledgeBase",
+      "description": "Public help desk FAQ and concierge knowledge base tied to an event form.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventSlug": { "type": "string", "maxLength": 128 },
+        "eventTitle": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "overview": { "type": "string", "maxLength": 5000 },
+        "venueDetails": { "type": "string", "maxLength": 3000 },
+        "scheduleDetails": { "type": "string", "maxLength": 3000 },
+        "dressCode": { "type": "string", "maxLength": 1000 },
+        "venueImage": { "type": "string", "maxLength": 500000 },
+        "galleryImages": { "type": "array" },
+        "contactPhone": { "type": "string", "maxLength": 64 },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "whatsappLink": { "type": "string", "maxLength": 500 },
+        "socialLink": { "type": "string", "maxLength": 500 },
+        "fallbackMessage": { "type": "string", "maxLength": 1000 },
+        "fallbackLink": { "type": "string", "maxLength": 500 },
+        "sections": { "type": "array" },
+        "contacts": { "type": "array" },
+        "faqs": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["eventId", "eventTitle", "ownerId", "faqs", "updatedAt"]
+    },
+    "HelpDeskAnalytics": {
+      "title": "HelpDeskAnalytics",
+      "description": "Event help desk usage counters.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "uniqueUsers": { "type": "number" },
+        "responsesDelivered": { "type": "number" }
+      },
+      "required": ["uniqueUsers", "responsesDelivered"]
+    },
+    "HelpDeskInteraction": {
+      "title": "HelpDeskInteraction",
+      "description": "Individual question and answer audit entry for an event help desk.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "question": { "type": "string", "maxLength": 2000 },
+        "answer": { "type": "string", "maxLength": 6000 },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "question", "answer", "timestamp"]
+    },
+    "SupportRequest": {
+      "title": "SupportRequest",
+      "description": "Attendee concierge escalation inquiry submitted from a public event help desk.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 254 },
+        "query": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["pending", "replied"] },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "eventId", "name", "email", "query", "status", "timestamp"]
+    },
+    "PlatformSupportTicket": {
+      "title": "PlatformSupportTicket",
+      "description": "Problem report and support ticket submitted by a workspace owner and resolved by the Universal Administrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "ownerName": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["smtp_email", "form_builder", "account_security", "checkin_passes", "bug_other"] },
+        "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+        "description": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "adminResponse": { "type": "string", "maxLength": 4000 },
+        "resolvedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "ownerEmail", "subject", "category", "priority", "description", "status", "createdAt"]
+    },
+    "PlatformUpdate": {
+      "title": "PlatformUpdate",
+      "description": "Platform release notes and What's New feed visible on every user dashboard.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "version": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 200 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["feature", "security", "improvement", "fix"] },
+        "published": { "type": "boolean" },
+        "publishedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "version", "title", "summary", "category", "published", "publishedAt"]
+    },
+    "HealthCheck": {
+      "title": "HealthCheck",
+      "description": "Connectivity verification document.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserAccount" },
+      "description": "Workspace user account profiles and suspension statuses."
+    },
     "/forms/{formId}": {
       "schema": { "$ref": "Form" },
-      "description": "Event registration forms configuration."
+      "description": "Event registration forms owned by workspace users."
+    },
+    "/forms/{formId}/responses/{responseId}": {
+      "schema": { "$ref": "Response" },
+      "description": "Form-nested attendee registration records."
+    },
+    "/forms/{formId}/support_requests/{requestId}": {
+      "schema": { "$ref": "SupportRequest" },
+      "description": "Attendee support escalations tied to an event form."
     },
     "/responses/{responseId}": {
       "schema": { "$ref": "Response" },
-      "description": "Registrant submission records across all forms."
+      "description": "Top-level attendee registration records isolated by ownerId."
+    },
+    "/pass_lookups/{reference}": {
+      "schema": { "$ref": "PassLookup" },
+      "description": "Non-PII digital pass lookup records keyed by pass reference."
     },
     "/email_logs/{logId}": {
       "schema": { "$ref": "EmailLog" },
-      "description": "Email campaign delivery logs."
+      "description": "Owner-isolated outgoing email delivery logs."
+    },
+    "/smtp_configs/{ownerId}": {
+      "schema": { "$ref": "SmtpConfig" },
+      "description": "Owner-isolated SMTP metadata and server-encrypted credentials."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "SiteSettings" },
+      "description": "Workspace site branding and notification preferences."
+    },
+    "/knowledge_bases/{kbId}": {
+      "schema": { "$ref": "EventKnowledgeBase" },
+      "description": "Event help desk knowledge bases."
+    },
+    "/helpdesk_analytics/{eventId}": {
+      "schema": { "$ref": "HelpDeskAnalytics" },
+      "description": "Event help desk usage metrics."
+    },
+    "/helpdesk_analytics/{eventId}/interactions/{interactionId}": {
+      "schema": { "$ref": "HelpDeskInteraction" },
+      "description": "Event help desk Q&A audit entries."
+    },
+    "/platform_support_tickets/{ticketId}": {
+      "schema": { "$ref": "PlatformSupportTicket" },
+      "description": "Workspace owner problem reports managed with the Universal Administrator."
+    },
+    "/platform_updates/{updateId}": {
+      "schema": { "$ref": "PlatformUpdate" },
+      "description": "Product release notes and What's New announcements."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "HealthCheck" },
+      "description": "Firestore connectivity verification endpoint."
     }
   }
 }

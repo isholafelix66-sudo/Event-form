@@ -1,26 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import { UserRole, SiteSettings } from '../types';
-import { AnimatedBottomNav } from './AnimatedBottomNav';
 import {
-  FileText,
   Users,
   QrCode,
   Mail,
   Settings,
   Plus,
   ExternalLink,
-  Shield,
   Layers,
   Sparkles,
   ChevronDown,
   UserCheck,
   Check,
+  Lock,
+  HelpCircle,
+  LogOut,
+  User as UserIcon,
   Menu,
   X,
-  Lock,
-  Unlock,
-  ShieldAlert,
-  HelpCircle,
+  LifeBuoy,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -29,12 +28,17 @@ interface NavbarProps {
   currentRole: UserRole;
   onRoleChange: (role: UserRole) => void;
   userEmail: string;
+  userDisplayName?: string;
   onOpenPublicLink: (slug: string) => void;
   forms: { id: string; slug: string; title: string }[];
   siteSettings: SiteSettings;
+  isUniversalAdmin?: boolean;
   isAdminLocked?: boolean;
   onLockAdmin?: () => void;
   onRequestAdminUnlock?: () => void;
+  hasUserLockPin?: boolean;
+  onLockWorkspace?: () => void;
+  onSignOut?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -43,280 +47,443 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentRole,
   onRoleChange,
   userEmail,
+  userDisplayName,
   onOpenPublicLink,
   forms,
   siteSettings,
-  isAdminLocked = false,
+  isUniversalAdmin = false,
   onLockAdmin,
   onRequestAdminUnlock,
+  hasUserLockPin = false,
+  onLockWorkspace,
+  onSignOut,
 }) => {
-  const [showRoleMenu, setShowRoleMenu] = useState(false);
-  const [showPublicMenu, setShowPublicMenu] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [publicFormsExpanded, setPublicFormsExpanded] = useState(false);
+  const [rolesExpanded, setRolesExpanded] = useState(false);
 
   const allNavItems = [
-    { id: 'overview', label: 'Overview', icon: Sparkles, roles: ['super_admin', 'admin'] },
-    { id: 'users', label: 'Users & Accounts', icon: Users, roles: ['super_admin', 'admin'] },
-    { id: 'forms', label: 'My Forms', icon: Layers, roles: ['super_admin', 'admin', 'event_officer'] },
-    { id: 'builder', label: 'Create Form', icon: Plus, roles: ['super_admin', 'admin'] },
-    { id: 'responses', label: 'Responses', icon: Users, roles: ['super_admin', 'admin', 'event_officer', 'agent'] },
-    { id: 'bulk', label: 'Bulk Reg', icon: UserCheck, roles: ['super_admin', 'admin', 'agent'] },
-    { id: 'checkin', label: 'Check-In', icon: QrCode, roles: ['super_admin', 'admin', 'checkin_officer'] },
-    { id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle, roles: ['super_admin', 'admin'] },
-    { id: 'email', label: 'Email Centre', icon: Mail, roles: ['super_admin', 'admin'] },
-    { id: 'settings', label: 'Settings', icon: Settings, roles: ['super_admin', 'admin'] },
+    { id: 'overview', label: 'Overview', icon: Sparkles, roles: ['super_admin', 'admin'], universalOnly: false },
+    { id: 'users', label: 'Users & Accounts', icon: Users, roles: ['super_admin'], universalOnly: true },
+    { id: 'forms', label: 'My Forms', icon: Layers, roles: ['super_admin', 'admin', 'event_officer'], universalOnly: false },
+    { id: 'builder', label: 'Create Form', icon: Plus, roles: ['super_admin', 'admin'], universalOnly: false },
+    { id: 'responses', label: 'Responses', icon: Users, roles: ['super_admin', 'admin', 'event_officer', 'agent'], universalOnly: false },
+    { id: 'bulk', label: 'Bulk Reg', icon: UserCheck, roles: ['super_admin', 'admin', 'agent'], universalOnly: false },
+    { id: 'checkin', label: 'Check-In', icon: QrCode, roles: ['super_admin', 'admin', 'checkin_officer'], universalOnly: false },
+    { id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle, roles: ['super_admin'], universalOnly: true },
+    { id: 'email', label: 'Email Centre', icon: Mail, roles: ['super_admin', 'admin'], universalOnly: false },
+    { id: 'support', label: 'Support & Bug Reports', icon: LifeBuoy, roles: ['super_admin', 'admin', 'event_officer', 'agent', 'checkin_officer'], universalOnly: false },
+    { id: 'settings', label: isUniversalAdmin ? 'Platform Settings' : 'Account Settings', icon: Settings, roles: ['super_admin', 'admin'], universalOnly: false },
   ];
 
-
-  // Restrict navigation items strictly to current role permissions
-  const availableNavItems = allNavItems.filter((item) =>
-    item.roles.includes(currentRole)
+  const availableNavItems = allNavItems.filter(
+    (item) => item.roles.includes(currentRole) && (!item.universalOnly || isUniversalAdmin)
   );
 
   const roleLabels: Record<UserRole, { title: string; color: string; path: string }> = {
-    super_admin: { title: 'Administrator', color: 'bg-indigo-600 text-white', path: '/admin' },
-    admin: { title: 'Administrator', color: 'bg-indigo-600 text-white', path: '/admin' },
+    super_admin: { title: 'Universal Admin', color: 'bg-indigo-600 text-white', path: '/admin' },
+    admin: { title: 'Workspace Owner', color: 'bg-indigo-600 text-white', path: '/' },
     agent: { title: 'Registration Agent', color: 'bg-emerald-600 text-white', path: '/Agent' },
     event_officer: { title: 'Event Officer', color: 'bg-sky-600 text-white', path: '/Eventofficer' },
     checkin_officer: { title: 'Check-In Officer', color: 'bg-amber-600 text-white', path: '/checkiofficer' },
   };
 
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
+  const activeNavItem = availableNavItems.find((i) => i.id === activeTab) || availableNavItems[0];
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [menuOpen]);
+
+  const handleSelectTab = (tabId: string) => {
+    onTabChange(tabId);
+    setMenuOpen(false);
+  };
 
   return (
     <>
-      {/* Top Header for Desktop, Laptop & Mobile Top Strip */}
       <header className="bg-white/95 backdrop-blur-md border-b border-gray-200/90 sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
-          <div className="flex items-center justify-between h-16">
-            {/* Logo and Custom Site Name */}
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => {
-                  if (availableNavItems.length > 0) {
-                    onTabChange(availableNavItems[0].id);
-                  }
-                }}
-                className="flex items-center gap-2.5 text-left cursor-pointer group"
+          <div className="flex items-center justify-between h-16 gap-3">
+            {/* Brand Logo */}
+            <button
+              type="button"
+              onClick={() => {
+                if (availableNavItems.length > 0) {
+                  handleSelectTab(availableNavItems[0].id);
+                }
+              }}
+              className="flex items-center gap-2.5 text-left cursor-pointer group min-w-0"
+            >
+              <div
+                className="w-10 h-10 rounded-2xl flex items-center justify-center font-black text-white text-sm shadow-sm group-hover:scale-105 transition shrink-0"
+                style={{ backgroundColor: siteSettings.accentColor || '#4f46e5' }}
               >
-                <div
-                  className="w-10 h-10 rounded-2xl flex items-center justify-center font-black text-white text-sm shadow-sm group-hover:scale-105 transition"
-                  style={{ backgroundColor: siteSettings.accentColor || '#4f46e5' }}
-                >
-                  {siteSettings.siteName.slice(0, 2).toUpperCase()}
-                </div>
-                <div>
-                  <div className="font-black text-base sm:text-lg tracking-tight text-gray-900 flex items-center gap-1.5 leading-none">
-                    {siteSettings.siteName}
-                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 tracking-wider">
-                      {isRoleRestricted ? roleLabels[currentRole].title.toUpperCase() : 'PRO'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-gray-500 font-medium truncate max-w-[180px] sm:max-w-xs mt-0.5">
-                    {isRoleRestricted
-                      ? `Dedicated Portal: ${roleLabels[currentRole].path}`
-                      : siteSettings.siteTagline}
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            {/* Right Controls: Role & Public Links */}
-            <div className="flex items-center gap-2 sm:gap-3">
-              {/* Public Forms Quick Preview Dropdown (for testing links) */}
-              <div className="relative">
-                <button
-                  onClick={() => setShowPublicMenu(!showPublicMenu)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 text-indigo-600" />
-                  <span className="hidden sm:inline">Public Forms</span>
-                  <ChevronDown className="w-3 h-3 text-gray-400" />
-                </button>
-
-                {showPublicMenu && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-gray-100 p-2 z-50 animate-in fade-in zoom-in-95">
-                    <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 py-1 mb-1">
-                      Open Live Public Registration Form:
-                    </div>
-                    <div className="space-y-1 max-h-60 overflow-y-auto">
-                      {forms.map((f) => (
-                        <button
-                          key={f.id}
-                          onClick={() => {
-                            onOpenPublicLink(f.slug);
-                            setShowPublicMenu(false);
-                          }}
-                          className="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-indigo-50 hover:text-indigo-700 transition flex items-center justify-between group cursor-pointer"
-                        >
-                          <span className="font-bold text-gray-800 truncate">{f.title}</span>
-                          <span className="text-[10px] text-gray-400 font-mono">/f/{f.slug}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {siteSettings.siteName.slice(0, 2).toUpperCase()}
               </div>
+              <div className="min-w-0">
+                <div className="font-black text-base sm:text-lg tracking-tight text-gray-900 flex items-center gap-1.5 leading-none">
+                  <span className="truncate">{siteSettings.siteName}</span>
+                  <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 tracking-wider shrink-0">
+                    {isRoleRestricted
+                      ? roleLabels[currentRole].title.toUpperCase()
+                      : isUniversalAdmin
+                      ? 'MASTER'
+                      : 'FORGEX'}
+                  </span>
+                </div>
+                <div className="text-[11px] text-gray-500 font-medium truncate max-w-[175px] sm:max-w-xs mt-0.5">
+                  {isRoleRestricted
+                    ? `Portal: ${roleLabels[currentRole].path}`
+                    : `Powered by Forgex Network • ${siteSettings.siteTagline}`}
+                </div>
+              </div>
+            </button>
 
-              {/* Admin Lock / Unlock Indicator */}
-              {(currentRole === 'super_admin' || currentRole === 'admin') && (
+            {/* Classical Three-Bar Navigation Control & Quick Mobile Actions */}
+            <div className="flex items-center gap-2 shrink-0">
+              {activeNavItem && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold border border-slate-200/80">
+                  <activeNavItem.icon className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>{activeNavItem.label}</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onTabChange('support')}
+                title="Support & Bug Reports"
+                className="h-10 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <LifeBuoy className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline">Support</span>
+              </button>
+
+              {!isUniversalAdmin && !isRoleRestricted && onSignOut && (
                 <button
-                  onClick={onLockAdmin}
-                  title="Lock admin session"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                  type="button"
+                  onClick={onSignOut}
+                  title="Sign Out"
+                  className="h-10 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Lock className="w-3.5 h-3.5 text-amber-600" />
-                  <span className="hidden md:inline">Lock Admin</span>
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span className="hidden md:inline">Sign Out</span>
                 </button>
               )}
 
-              {/* Role Switcher Pill with direct URL routes */}
-              <div className="relative">
-                <button
-                  onClick={() => setShowRoleMenu(!showRoleMenu)}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold hover:bg-gray-100 transition cursor-pointer"
-                >
-                  <span className={`w-2 h-2 rounded-full ${roleLabels[currentRole].color.split(' ')[0]}`} />
-                  <span className="text-gray-900 hidden sm:inline">{roleLabels[currentRole].title}</span>
-                  <ChevronDown className="w-3 h-3 text-gray-400" />
-                </button>
-
-                {showRoleMenu && (
-                  <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-gray-100 p-2 z-50 animate-in fade-in zoom-in-95">
-                    <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-2 py-1 mb-1">
-                      Role Portals & URLs:
-                    </div>
-
-                    {/* Admin role */}
-                    <button
-                      onClick={() => {
-                        setShowRoleMenu(false);
-                        if (currentRole !== 'super_admin' && currentRole !== 'admin') {
-                          if (onRequestAdminUnlock) {
-                            onRequestAdminUnlock();
-                          } else {
-                            onRoleChange('super_admin');
-                          }
-                        }
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                        currentRole === 'super_admin' || currentRole === 'admin'
-                          ? 'bg-indigo-50 text-indigo-900 font-bold'
-                          : 'text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5 text-indigo-600" />
-                        <div>
-                          <div className="font-bold">Administrator</div>
-                          <div className="text-[10px] text-gray-400">Protected • /admin</div>
-                        </div>
-                      </div>
-                      {(currentRole === 'super_admin' || currentRole === 'admin') && (
-                        <Check className="w-3.5 h-3.5 text-indigo-600" />
-                      )}
-                    </button>
-
-                    {/* Agent Role */}
-                    <button
-                      onClick={() => {
-                        window.location.hash = 'agent';
-                        onRoleChange('agent');
-                        setShowRoleMenu(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                        currentRole === 'agent'
-                          ? 'bg-emerald-50 text-emerald-900 font-bold'
-                          : 'text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold">Registration Agent</div>
-                        <div className="text-[10px] text-gray-400">URL: /Agent • Bulk Entry Only</div>
-                      </div>
-                      {currentRole === 'agent' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                    </button>
-
-                    {/* Event Officer Role */}
-                    <button
-                      onClick={() => {
-                        window.location.hash = 'eventofficer';
-                        onRoleChange('event_officer');
-                        setShowRoleMenu(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                        currentRole === 'event_officer'
-                          ? 'bg-sky-50 text-sky-900 font-bold'
-                          : 'text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold">Event Officer</div>
-                        <div className="text-[10px] text-gray-400">URL: /Eventofficer • Forms & Responses</div>
-                      </div>
-                      {currentRole === 'event_officer' && <Check className="w-3.5 h-3.5 text-sky-600" />}
-                    </button>
-
-                    {/* Check-In Officer Role */}
-                    <button
-                      onClick={() => {
-                        window.location.hash = 'checkiofficer';
-                        onRoleChange('checkin_officer');
-                        setShowRoleMenu(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
-                        currentRole === 'checkin_officer'
-                          ? 'bg-amber-50 text-amber-900 font-bold'
-                          : 'text-gray-700 hover:bg-gray-50 font-medium'
-                      }`}
-                    >
-                      <div>
-                        <div className="font-bold">Check-In Officer</div>
-                        <div className="text-[10px] text-gray-400">URL: /checkiofficer • Fast Scanner</div>
-                      </div>
-                      {currentRole === 'checkin_officer' && (
-                        <Check className="w-3.5 h-3.5 text-amber-600" />
-                      )}
-                    </button>
-
-                    <div className="border-t border-gray-100 mt-1 pt-1.5 px-2 text-[10px] text-gray-400">
-                      User: <span className="font-mono text-gray-600">{userEmail}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-expanded={menuOpen}
+                aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                className={`inline-flex items-center justify-center gap-2 px-3.5 h-10 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  menuOpen
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-white hover:bg-gray-50 text-gray-800 border-gray-200 shadow-2xs'
+                }`}
+              >
+                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                <span className="hidden sm:inline">Menu</span>
+              </button>
             </div>
           </div>
-
-          {/* Desktop & Laptop Horizontal Tab Navigation */}
-          <nav className="hidden md:flex space-x-1 py-2 border-t border-gray-100 overflow-x-auto">
-            {availableNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => onTabChange(item.id)}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-2xs'
-                      : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-gray-500'}`} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
         </div>
       </header>
 
-      {/* MOBILE BOTTOM NAVIGATION DOCK (Direct 1-tap access to all 8 modules for Admin) */}
-      <AnimatedBottomNav
-        activeTab={activeTab}
-        onTabChange={onTabChange}
-        currentRole={currentRole}
-      />
+      {/* Classical Slide-Over Navigation Drawer (Mobile & Desktop) */}
+      <AnimatePresence>
+        {menuOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setMenuOpen(false)}
+              className="fixed inset-0 bg-slate-950/40 backdrop-blur-[2px] z-50"
+            />
+
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+              className="fixed top-0 right-0 bottom-0 w-full max-w-xs sm:max-w-sm bg-white border-l border-gray-200 shadow-2xl z-50 flex flex-col"
+            >
+              {/* Drawer Header */}
+              <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                    <UserIcon className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-gray-900 truncate">
+                      {userDisplayName || userEmail || 'Workspace Navigation'}
+                    </div>
+                    <div className="text-[11px] text-gray-500 truncate">
+                      {isUniversalAdmin ? 'Universal Admin (/admin)' : userEmail}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Drawer Scrollable Links */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                {/* Main Workspace Links */}
+                <div>
+                  <div className="px-2 mb-2 text-[10px] font-extrabold uppercase tracking-wider text-gray-400">
+                    Navigation
+                  </div>
+                  <nav className="space-y-1">
+                    {availableNavItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectTab(item.id)}
+                          className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                            isActive
+                              ? 'bg-indigo-600 text-white shadow-sm'
+                              : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-gray-500'}`} />
+                            <span>{item.label}</span>
+                          </div>
+                          {isActive && <Check className="w-3.5 h-3.5 text-white" />}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </div>
+
+                {/* Live Public Registration Links */}
+                <div className="pt-4 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setPublicFormsExpanded((prev) => !prev)}
+                    className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-gray-700 hover:text-indigo-600 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ExternalLink className="w-3.5 h-3.5 text-indigo-600" />
+                      Live Public Forms ({forms.length})
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-gray-400 transition-transform ${
+                        publicFormsExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {publicFormsExpanded && (
+                    <div className="mt-2 space-y-1 max-h-48 overflow-y-auto pl-1">
+                      {forms.length === 0 ? (
+                        <div className="px-3 py-2 text-xs text-gray-400">No forms created yet.</div>
+                      ) : (
+                        forms.map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              onOpenPublicLink(f.slug);
+                              setMenuOpen(false);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-indigo-50 hover:text-indigo-700 transition flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-semibold text-gray-800 truncate">{f.title}</span>
+                            <span className="text-[10px] text-gray-400 font-mono shrink-0">/f/{f.slug}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Universal Admin Role Portals */}
+                {isUniversalAdmin && (
+                  <div className="pt-4 border-t border-gray-100">
+                    <button
+                      type="button"
+                      onClick={() => setRolesExpanded((prev) => !prev)}
+                      className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-gray-700 hover:text-indigo-600 transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5 text-indigo-600" />
+                        Role Portals ({roleLabels[currentRole].title})
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-gray-400 transition-transform ${
+                          rolesExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {rolesExpanded && (
+                      <div className="mt-2 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            if (currentRole !== 'super_admin' && currentRole !== 'admin') {
+                              if (onRequestAdminUnlock) {
+                                onRequestAdminUnlock();
+                              } else {
+                                onRoleChange('super_admin');
+                              }
+                            }
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
+                            currentRole === 'super_admin' || currentRole === 'admin'
+                              ? 'bg-indigo-50 text-indigo-900 font-bold'
+                              : 'text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold">Universal Admin</div>
+                            <div className="text-[10px] text-gray-400">Protected • /admin</div>
+                          </div>
+                          {(currentRole === 'super_admin' || currentRole === 'admin') && (
+                            <Check className="w-3.5 h-3.5 text-indigo-600" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.hash = 'agent';
+                            onRoleChange('agent');
+                            setMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
+                            currentRole === 'agent'
+                              ? 'bg-emerald-50 text-emerald-900 font-bold'
+                              : 'text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold">Registration Agent</div>
+                            <div className="text-[10px] text-gray-400">URL: /Agent • Bulk Entry</div>
+                          </div>
+                          {currentRole === 'agent' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.hash = 'eventofficer';
+                            onRoleChange('event_officer');
+                            setMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
+                            currentRole === 'event_officer'
+                              ? 'bg-sky-50 text-sky-900 font-bold'
+                              : 'text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold">Event Officer</div>
+                            <div className="text-[10px] text-gray-400">URL: /Eventofficer • Forms</div>
+                          </div>
+                          {currentRole === 'event_officer' && <Check className="w-3.5 h-3.5 text-sky-600" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.hash = 'checkiofficer';
+                            onRoleChange('checkin_officer');
+                            setMenuOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
+                            currentRole === 'checkin_officer'
+                              ? 'bg-amber-50 text-amber-900 font-bold'
+                              : 'text-gray-700 hover:bg-gray-50 font-medium'
+                          }`}
+                        >
+                          <div>
+                            <div className="font-bold">Check-In Officer</div>
+                            <div className="text-[10px] text-gray-400">URL: /checkiofficer • Scanner</div>
+                          </div>
+                          {currentRole === 'checkin_officer' && (
+                            <Check className="w-3.5 h-3.5 text-amber-600" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Drawer Footer Actions */}
+              <div className="p-4 border-t border-gray-100 bg-gray-50/80 space-y-2">
+                {isUniversalAdmin && (currentRole === 'super_admin' || currentRole === 'admin') && onLockAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLockAdmin();
+                    }}
+                    className="w-full py-2.5 px-4 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    Lock Universal Admin Session
+                  </button>
+                )}
+
+                {!isUniversalAdmin && !isRoleRestricted && hasUserLockPin && onLockWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLockWorkspace();
+                    }}
+                    className="w-full py-2.5 px-4 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    Lock Workspace
+                  </button>
+                )}
+
+                {!isUniversalAdmin && !isRoleRestricted && onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="w-full py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out
+                  </button>
+                )}
+
+                <div className="text-[10px] text-center text-gray-400 pt-1">
+                  Powered by <strong className="text-gray-600">Forgex Network</strong>
+                </div>
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </>
   );
 };

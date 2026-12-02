@@ -40,10 +40,16 @@ import { useToast } from '../context/ToastContext';
 import { answerFromKnowledgeBaseUniversal } from '../services/aiHelpDeskEngine';
 
 interface HelpDeskAdminProps {
+  ownerId?: string;
+  ownerEmail?: string;
   onOpenPublicHelpDesk?: (slug: string) => void;
 }
 
-export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDesk }) => {
+export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
+  ownerId,
+  ownerEmail,
+  onOpenPublicHelpDesk,
+}) => {
   const { showToast } = useToast();
   const [forms, setForms] = useState<EventForm[]>([]);
   const [selectedFormId, setSelectedFormId] = useState<string>('');
@@ -90,10 +96,12 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
     async function loadForms() {
       setLoading(true);
       try {
-        await dbService.seedRemoteIfEmpty();
-        let list = await dbService.getForms();
-        if (list.length === 0) {
-          // Create default Worship Encounter 3.0 form if none exist
+        if (!ownerId) {
+          await dbService.seedRemoteIfEmpty();
+        }
+        let list = await dbService.getForms(ownerId);
+        if (list.length === 0 && !ownerId) {
+          // Create default Worship Encounter 3.0 form only for Universal Admin if none exist
           const defaultForm: EventForm = {
             id: 'form-worship-encounter-3',
             slug: 'worship-encounter-3',
@@ -108,7 +116,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
             fontFamily: 'sans',
             confirmationMessage: 'Your registration for Worship Encounter 3.0 is confirmed!',
             ownerId: 'admin-1',
-            ownerEmail: 'isholafelix609@gmail.com',
+            ownerEmail: ownerEmail || 'isholafelix609@gmail.com',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             maxAttendees: 1000,
@@ -125,6 +133,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
           setForms(list);
           if (list.length > 0) {
             setSelectedFormId(list[0].id);
+          } else {
+            setSelectedFormId('');
+            setKb(null);
           }
         }
       } catch (err) {
@@ -137,7 +148,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [ownerId, ownerEmail]);
 
   useEffect(() => {
     if (!selectedFormId) return;
@@ -148,8 +159,8 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
         const [fetched, stats, interactions, supportRequests] = await Promise.all([
           dbService.getKnowledgeBase(selectedFormId),
           dbService.getHelpDeskStats(selectedFormId),
-          dbService.getHelpDeskInteractions(selectedFormId),
-          dbService.getSupportRequests(selectedFormId),
+          dbService.getHelpDeskInteractions(selectedFormId, ownerId),
+          dbService.getSupportRequests(selectedFormId, ownerId),
         ]);
         if (isMounted) {
           setKb(fetched);
@@ -170,7 +181,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
     return () => {
       isMounted = false;
     };
-  }, [selectedFormId]);
+  }, [selectedFormId, ownerId]);
 
   const handleSaveKb = async (targetKb?: EventKnowledgeBase) => {
     const kbToSave = targetKb || kb;
@@ -469,14 +480,28 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({ onOpenPublicHelpDe
             onChange={(e) => setSelectedFormId(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-lg p-2 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
           >
-            {forms.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.title} ({f.slug})
-              </option>
-            ))}
+            {forms.length === 0 ? (
+              <option value="">No events created yet</option>
+            ) : (
+              forms.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.title} ({f.slug})
+                </option>
+              ))
+            )}
           </select>
         </div>
       </div>
+
+      {!loading && forms.length === 0 && (
+        <div className="bg-white rounded-3xl p-10 text-center border border-gray-200 shadow-xs space-y-2">
+          <HelpCircle className="w-10 h-10 text-indigo-400 mx-auto" />
+          <h3 className="text-base font-black text-gray-900">No Event Knowledge Base Yet</h3>
+          <p className="text-xs text-gray-500 max-w-md mx-auto">
+            Create an event form first in your workspace to configure its AI Help Desk Concierge, venue instructions, FAQs, and organizer contacts.
+          </p>
+        </div>
+      )}
 
       {kb && (
         <>

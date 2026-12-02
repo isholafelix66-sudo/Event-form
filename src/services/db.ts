@@ -7,31 +7,107 @@ import {
   updateDoc,
   deleteDoc,
   onSnapshot,
+  query,
+  where,
+  arrayUnion,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { EventForm, FormResponse, EmailLog, SMTPSettings, SiteSettings, FormStatus, EventKnowledgeBase } from '../types';
+import { User } from 'firebase/auth';
+import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  EventForm,
+  FormResponse,
+  EmailLog,
+  SMTPSettings,
+  SiteSettings,
+  FormStatus,
+  EventKnowledgeBase,
+  UserAccount,
+  PassLookup,
+} from '../types';
 
-const LOCAL_FORMS_KEY = 'eventform_local_forms';
-const LOCAL_RESPONSES_KEY = 'eventform_local_responses';
-const LOCAL_EMAIL_LOGS_KEY = 'eventform_local_email_logs';
-const LOCAL_SMTP_KEY = 'eventform_local_smtp_settings';
-const LOCAL_SITE_SETTINGS_KEY = 'eventform_local_site_settings';
+const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
+const LOCAL_RESPONSES_PREFIX = 'eventform_local_responses_';
+const LOCAL_EMAIL_LOGS_PREFIX = 'eventform_local_email_logs_';
+const LOCAL_SITE_SETTINGS_PREFIX = 'eventform_local_site_settings_';
 const LOCAL_SUBMISSION_QUEUE_KEY = 'eventform_submission_queue';
-const LOCAL_KNOWLEDGE_BASES_KEY = 'eventform_local_knowledge_bases';
+const LOCAL_USER_LOCK_CFG_PREFIX = 'eventform_user_lock_cfg_';
+const SESSION_USER_LOCKED_PREFIX = 'eventform_user_locked_';
+const SESSION_USER_ACTIVITY_PREFIX = 'eventform_user_last_activity_';
+export const ADMIN_TOKEN_SESSION_KEY = 'eventform_admin_token';
 
+export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
+
+export async function hashWorkspacePin(uid: string, pin: string): Promise<string> {
+  const cleanPin = pin.trim();
+  const payload = `${uid}:forgex-workspace-pin-v1:${cleanPin}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const encoded = new TextEncoder().encode(payload);
+    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Fallback deterministic digest if subtle crypto unavailable in non-secure test host
+  let hash = 2166136261;
+  for (let i = 0; i < payload.length; i++) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function getUserWorkspaceLockedFlag(uid?: string | null): boolean {
+  if (!uid) return false;
+  try {
+    return sessionStorage.getItem(`${SESSION_USER_LOCKED_PREFIX}${uid}`) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setUserWorkspaceLockedFlag(uid: string | undefined | null, locked: boolean): void {
+  if (!uid) return;
+  try {
+    if (locked) {
+      sessionStorage.setItem(`${SESSION_USER_LOCKED_PREFIX}${uid}`, 'true');
+    } else {
+      sessionStorage.removeItem(`${SESSION_USER_LOCKED_PREFIX}${uid}`);
+      localStorage.setItem(`${SESSION_USER_ACTIVITY_PREFIX}${uid}`, String(Date.now()));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function touchUserWorkspaceActivity(uid?: string | null): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${SESSION_USER_ACTIVITY_PREFIX}${uid}`, String(Date.now()));
+  } catch {
+    // ignore
+  }
+}
+
+export function getUserWorkspaceLastActivity(uid?: string | null): number {
+  if (!uid) return Date.now();
+  try {
+    const raw = localStorage.getItem(`${SESSION_USER_ACTIVITY_PREFIX}${uid}`);
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : Date.now();
+  } catch {
+    return Date.now();
+  }
+}
 
 export interface QueuedSubmission {
   id: string;
   formId: string;
   response: FormResponse;
+  passLookup?: PassLookup;
   attempts: number;
   queuedAt: string;
 }
 
-/**
- * Recursively cleans any object for Cloud Firestore by stripping or nulling undefined values
- * Prevents "Function setDoc() called with invalid data. Unsupported field value: undefined"
- */
 export function cleanForFirestore<T>(data: T): T {
   if (data === undefined || data === null) return data;
   return JSON.parse(
@@ -45,341 +121,172 @@ export function cleanForFirestore<T>(data: T): T {
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
-  siteName: 'Forgex Network',
-  siteTagline: 'Secure Multi-User Event Management Platform',
+  siteName: 'EventForm',
+  siteTagline: 'Multi-User Event Registration Platform',
   organizationName: 'Forgex Network Conferences',
-  contactEmail: 'isholafelix609@gmail.com',
+  contactEmail: UNIVERSAL_ADMIN_EMAIL,
   accentColor: '#4f46e5',
   allowPublicRegistration: true,
   enableEmailConfirmations: true,
-  footerText: 'Powered by Forgex Network • Enterprise Event Management Platform',
+  footerText: 'Powered by Forgex Network • Multi-Tenant Event Platform',
 };
 
-// No automatic seed forms - strict adherence to user instructions
-const INITIAL_SEED_FORMS: EventForm[] = [];
-/*
-  {
-    id: 'form-worship-encounter-3',
-    slug: 'worship-encounter-3',
-    title: 'Worship Encounter 3',
-    description: 'An evening of transformative worship, deep spiritual fellowship, and prayer. Open to all worshippers, choir delegates, and youth ministries.',
-    status: 'published',
-    eventDate: '2026-11-28T18:00',
-    eventLocation: 'Grace Cathedral Auditorium, 120 Glory Way, London & Online Stream',
-    coverImage: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=1600&q=80',
-    themeColor: '#4f46e5', // Indigo
-    accentColor: '#fbbf24', // Amber
-    fontFamily: 'sans',
-    confirmationMessage: 'Praise God! Your registration for Worship Encounter 3 is confirmed. Please present your digital QR pass at the entrance.',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    updatedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    maxAttendees: 500,
-    questions: [
-      {
-        id: 'q-name',
-        type: 'short_answer',
-        title: 'Full Name',
-        placeholder: 'e.g. Samuel Adebayo',
-        required: true,
-      },
-      {
-        id: 'q-email',
-        type: 'email',
-        title: 'Email Address',
-        placeholder: 'you@example.com',
-        required: true,
-      },
-      {
-        id: 'q-phone',
-        type: 'phone',
-        title: 'Phone / WhatsApp Number',
-        placeholder: '+44 7911 123456',
-        required: true,
-      },
-      {
-        id: 'q-attendance',
-        type: 'multiple_choice',
-        title: 'Attendance Mode',
-        required: true,
-        options: ['In-Person at Cathedral Hall', 'Online via Live Interactive Stream'],
-      },
-      {
-        id: 'q-ministry',
-        type: 'dropdown',
-        title: 'Home Church or Ministry Affiliation',
-        required: false,
-        options: ['Grace Chapel', 'Christ Embassy', 'RCCG', 'Kingsway', 'Independent / Guest', 'Other'],
-      },
-      {
-        id: 'q-volunteering',
-        type: 'yes_no',
-        title: 'Would you like to volunteer for the Ushering or Welcome Team?',
-        required: true,
-      },
-      {
-        id: 'q-prayer',
-        type: 'paragraph',
-        title: 'Specific Prayer Request or Worship Expectation',
-        placeholder: 'Share anything you are believing God for...',
-        required: false,
-      },
-    ],
-  },
-  {
-    id: 'form-kingdom-career-conference',
-    slug: 'kingdom-career-conference',
-    title: 'Kingdom Career Conference 2026',
-    description: 'Empowering Christian professionals, entrepreneurs, and tech innovators with marketplace excellence, mentorship, and faith-driven vision.',
-    status: 'published',
-    eventDate: '2026-12-05T09:30',
-    eventLocation: 'Queen Elizabeth II Centre, Westminster, London',
-    coverImage: 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1600&q=80',
-    themeColor: '#059669', // Emerald
-    accentColor: '#10b981',
-    fontFamily: 'sans',
-    confirmationMessage: 'Welcome aboard! Your delegate pass for Kingdom Career Conference 2026 has been generated. Network with purpose!',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    createdAt: new Date(Date.now() - 86400000 * 4).toISOString(),
-    updatedAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-    maxAttendees: 350,
-    questions: [
-      {
-        id: 'qc-name',
-        type: 'short_answer',
-        title: 'Delegate Full Name',
-        placeholder: 'e.g. Dr. Catherine Moore',
-        required: true,
-      },
-      {
-        id: 'qc-email',
-        type: 'email',
-        title: 'Work or Personal Email',
-        placeholder: 'catherine@techgrowth.io',
-        required: true,
-      },
-      {
-        id: 'qc-phone',
-        type: 'phone',
-        title: 'Contact Phone Number',
-        placeholder: '+44 20 7946 0912',
-        required: true,
-      },
-      {
-        id: 'qc-industry',
-        type: 'dropdown',
-        title: 'Primary Professional Field',
-        required: true,
-        options: ['Technology & Software', 'Finance & Banking', 'Healthcare & Medicine', 'Creative & Media', 'Law & Governance', 'Education', 'Business Entrepreneur'],
-      },
-      {
-        id: 'qc-track',
-        type: 'multiple_choice',
-        title: 'Select Breakout Workshop Track',
-        required: true,
-        options: [
-          'Track A: Navigating Executive Leadership & Faith',
-          'Track B: Tech Entrepreneurship & Venture Capital',
-          'Track C: Early Career Acceleration & Mentorship',
-        ],
-      },
-      {
-        id: 'qc-dietary',
-        type: 'checkboxes',
-        title: 'Networking Lunch Dietary Needs',
-        required: false,
-        options: ['Vegetarian', 'Vegan', 'Halal', 'Gluten-Free', 'Nut Allergy', 'No Restrictions'],
-      },
-    ],
-  },
-  {
-    id: 'form-youth-retreat-2026',
-    slug: 'youth-retreat-2026',
-    title: 'Youth Leadership Retreat 2026',
-    description: 'A 3-day immersive mountain retreat for young adults (ages 18-35). Campfire sessions, team building, leadership labs, and vision boarding.',
-    status: 'published',
-    eventDate: '2026-12-18T14:00',
-    eventLocation: 'Pine Valley Retreat Campgrounds, Surrey Hills',
-    coverImage: 'https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=1600&q=80',
-    themeColor: '#ea580c', // Orange
-    accentColor: '#f97316',
-    fontFamily: 'sans',
-    confirmationMessage: 'Get ready for an adventure! Your spot at Youth Retreat 2026 is confirmed. A packing list will be emailed shortly.',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    updatedAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-    maxAttendees: 150,
-    questions: [
-      {
-        id: 'yr-name',
-        type: 'short_answer',
-        title: 'Full Name',
-        placeholder: 'e.g. Jordan Mitchell',
-        required: true,
-      },
-      {
-        id: 'yr-email',
-        type: 'email',
-        title: 'Email Address',
-        placeholder: 'jordan@gmail.com',
-        required: true,
-      },
-      {
-        id: 'yr-age',
-        type: 'number',
-        title: 'Age',
-        placeholder: 'e.g. 24',
-        required: true,
-      },
-      {
-        id: 'yr-emergency',
-        type: 'short_answer',
-        title: 'Emergency Contact (Name & Phone)',
-        placeholder: 'e.g. Mary Mitchell (+44 7700 900123)',
-        required: true,
-      },
-      {
-        id: 'yr-cabin',
-        type: 'dropdown',
-        title: 'Cabin Allocation Preference',
-        required: true,
-        options: ['Male Dorm Cabin', 'Female Dorm Cabin', 'Commuter (No Overnight)'],
-      },
-    ],
-  },
-];
-*/
+export const DEFAULT_SMTP_SETTINGS: SMTPSettings = {
+  host: 'smtp.gmail.com',
+  port: 587,
+  user: '',
+  pass: '',
+  fromName: 'Event Notifications',
+  fromEmail: '',
+  enabled: true,
+  hasPassword: false,
+};
 
-// No automatic seed responses - strict adherence to user instructions
-const INITIAL_SEED_RESPONSES: FormResponse[] = [];
-/*
-  {
-    id: 'resp-1',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3',
-    formSlug: 'worship-encounter-3',
-    reference: 'EVT-2026-W301',
-    fullName: 'Felix Ishola',
-    email: 'isholafelix609@gmail.com',
-    phone: '+44 7911 234567',
-    checkedIn: true,
-    checkedInAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-    checkedInBy: 'Officer Davis',
-    status: 'attended',
-    createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    answers: {
-      'q-name': 'Felix Ishola',
-      'q-email': 'isholafelix609@gmail.com',
-      'q-phone': '+44 7911 234567',
-      'q-attendance': 'In-Person at Cathedral Hall',
-      'q-ministry': 'Grace Chapel',
-      'q-volunteering': 'Yes',
-      'q-prayer': 'For spiritual revival across universities.',
-    },
-  },
-  {
-    id: 'resp-2',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3',
-    formSlug: 'worship-encounter-3',
-    reference: 'EVT-2026-W302',
-    fullName: 'Hannah Sterling',
-    email: 'hannah.s@outlook.com',
-    phone: '+44 7820 445566',
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-    answers: {
-      'q-name': 'Hannah Sterling',
-      'q-email': 'hannah.s@outlook.com',
-      'q-phone': '+44 7820 445566',
-      'q-attendance': 'In-Person at Cathedral Hall',
-      'q-ministry': 'Kingsway',
-      'q-volunteering': 'No',
-    },
-  },
-  {
-    id: 'resp-3',
-    formId: 'form-kingdom-career-conference',
-    formTitle: 'Kingdom Career Conference 2026',
-    formSlug: 'kingdom-career-conference',
-    reference: 'EVT-2026-KC82',
-    fullName: 'David K. Mensah',
-    email: 'david.mensah@techcorp.co.uk',
-    phone: '+44 20 8900 1122',
-    checkedIn: true,
-    checkedInAt: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
-    checkedInBy: 'Agent Sarah',
-    status: 'attended',
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    answers: {
-      'qc-name': 'David K. Mensah',
-      'qc-email': 'david.mensah@techcorp.co.uk',
-      'qc-phone': '+44 20 8900 1122',
-      'qc-industry': 'Technology & Software',
-      'qc-track': 'Track B: Tech Entrepreneurship & Venture Capital',
-      'qc-dietary': ['No Restrictions'],
-    },
-  },
-  {
-    id: 'resp-4',
-    formId: 'form-kingdom-career-conference',
-    formTitle: 'Kingdom Career Conference 2026',
-    formSlug: 'kingdom-career-conference',
-    reference: 'EVT-2026-KC83',
-    fullName: 'Priscilla Davies',
-    email: 'priscilla.d@financelaw.com',
-    phone: '+44 7712 349988',
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: new Date(Date.now() - 86400000 * 1.5).toISOString(),
-    answers: {
-      'qc-name': 'Priscilla Davies',
-      'qc-email': 'priscilla.d@financelaw.com',
-      'qc-phone': '+44 7712 349988',
-      'qc-industry': 'Finance & Banking',
-      'qc-track': 'Track A: Navigating Executive Leadership & Faith',
-      'qc-dietary': ['Gluten-Free', 'Vegetarian'],
-    },
-  },
-  {
-    id: 'resp-5',
-    formId: 'form-youth-retreat-2026',
-    formTitle: 'Youth Leadership Retreat 2026',
-    formSlug: 'youth-retreat-2026',
-    reference: 'EVT-2026-YR19',
-    fullName: 'Michael O’Connor',
-    email: 'm.oconnor@uni.ac.uk',
-    phone: '+44 7500 889900',
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: new Date(Date.now() - 86400000 * 0.5).toISOString(),
-    answers: {
-      'yr-name': 'Michael O’Connor',
-      'yr-email': 'm.oconnor@uni.ac.uk',
-      'yr-age': 22,
-      'yr-emergency': 'Rachel O’Connor (+44 7500 112233)',
-      'yr-cabin': 'Male Dorm Cabin',
-    },
-  },
-];
-*/
+function getScopeKey(ownerId?: string): string {
+  return ownerId && ownerId.trim() ? ownerId.trim() : 'universal_admin';
+}
+
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  try {
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+    }
+  } catch {
+    // ignore token fetch failures
+  }
+  try {
+    const adminToken = sessionStorage.getItem(ADMIN_TOKEN_SESSION_KEY);
+    if (adminToken) {
+      headers['x-admin-token'] = adminToken;
+    }
+  } catch {
+    // ignore sessionStorage failures
+  }
+  return headers;
+}
 
 class DatabaseService {
-  private localForms: EventForm[] = [];
-  private localResponses: FormResponse[] = [];
-  private localEmailLogs: EmailLog[] = [];
-  private siteSettings: SiteSettings = DEFAULT_SITE_SETTINGS;
-  private initialized = false;
+  private formsByScope = new Map<string, EventForm[]>();
+  private responsesByScope = new Map<string, FormResponse[]>();
+  private emailLogsByScope = new Map<string, EmailLog[]>();
+  private siteSettingsByScope = new Map<string, SiteSettings>();
+  private pendingUserSync = new Map<string, Promise<UserAccount>>();
+  private pendingSignupDisplayName: string | null = null;
   private submissionQueue: QueuedSubmission[] = [];
   private isProcessingQueue = false;
 
   constructor() {
-    this.initLocalCache();
     this.initQueue();
+  }
+
+  setPendingSignupDisplayName(name: string | null) {
+    this.pendingSignupDisplayName = name?.trim() || null;
+  }
+
+  private getScopedForms(ownerId?: string): EventForm[] {
+    const scope = getScopeKey(ownerId);
+    if (!this.formsByScope.has(scope)) {
+      try {
+        const stored = localStorage.getItem(`${LOCAL_FORMS_PREFIX}${scope}`);
+        this.formsByScope.set(scope, stored ? JSON.parse(stored) : []);
+      } catch {
+        this.formsByScope.set(scope, []);
+      }
+    }
+    return this.formsByScope.get(scope) || [];
+  }
+
+  private setScopedForms(forms: EventForm[], ownerId?: string) {
+    const scope = getScopeKey(ownerId);
+    this.formsByScope.set(scope, forms);
+    try {
+      localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(forms));
+    } catch {
+      // quota fallback
+    }
+  }
+
+  private getScopedResponses(ownerId?: string): FormResponse[] {
+    const scope = getScopeKey(ownerId);
+    if (!this.responsesByScope.has(scope)) {
+      try {
+        const stored = localStorage.getItem(`${LOCAL_RESPONSES_PREFIX}${scope}`);
+        this.responsesByScope.set(scope, stored ? JSON.parse(stored) : []);
+      } catch {
+        this.responsesByScope.set(scope, []);
+      }
+    }
+    return this.responsesByScope.get(scope) || [];
+  }
+
+  private setScopedResponses(responses: FormResponse[], ownerId?: string) {
+    const scope = getScopeKey(ownerId);
+    this.responsesByScope.set(scope, responses);
+    try {
+      localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(responses));
+    } catch {
+      // quota fallback
+    }
+  }
+
+  private getScopedEmailLogs(ownerId?: string): EmailLog[] {
+    const scope = getScopeKey(ownerId);
+    if (!this.emailLogsByScope.has(scope)) {
+      try {
+        const stored = localStorage.getItem(`${LOCAL_EMAIL_LOGS_PREFIX}${scope}`);
+        this.emailLogsByScope.set(scope, stored ? JSON.parse(stored) : []);
+      } catch {
+        this.emailLogsByScope.set(scope, []);
+      }
+    }
+    return this.emailLogsByScope.get(scope) || [];
+  }
+
+  private setScopedEmailLogs(logs: EmailLog[], ownerId?: string) {
+    const scope = getScopeKey(ownerId);
+    this.emailLogsByScope.set(scope, logs);
+    try {
+      localStorage.setItem(`${LOCAL_EMAIL_LOGS_PREFIX}${scope}`, JSON.stringify(logs));
+    } catch {
+      // quota fallback
+    }
+  }
+
+  private getScopedSiteSettings(ownerId?: string): SiteSettings {
+    const scope = getScopeKey(ownerId);
+    if (!this.siteSettingsByScope.has(scope)) {
+      try {
+        const stored = localStorage.getItem(`${LOCAL_SITE_SETTINGS_PREFIX}${scope}`);
+        const base = stored ? { ...DEFAULT_SITE_SETTINGS, ...JSON.parse(stored) } : { ...DEFAULT_SITE_SETTINGS };
+        this.siteSettingsByScope.set(scope, base);
+      } catch {
+        this.siteSettingsByScope.set(scope, { ...DEFAULT_SITE_SETTINGS });
+      }
+    }
+    return this.siteSettingsByScope.get(scope) || { ...DEFAULT_SITE_SETTINGS };
+  }
+
+  private setScopedSiteSettings(settings: SiteSettings, ownerId?: string) {
+    const scope = getScopeKey(ownerId);
+    this.siteSettingsByScope.set(scope, settings);
+    try {
+      localStorage.setItem(`${LOCAL_SITE_SETTINGS_PREFIX}${scope}`, JSON.stringify(settings));
+    } catch {
+      // quota fallback
+    }
+  }
+
+  clearClientSessionCaches() {
+    this.formsByScope.clear();
+    this.responsesByScope.clear();
+    this.emailLogsByScope.clear();
+    this.siteSettingsByScope.clear();
   }
 
   private initQueue() {
@@ -388,7 +295,7 @@ class DatabaseService {
       if (stored) {
         this.submissionQueue = JSON.parse(stored);
       }
-    } catch (e) {
+    } catch {
       this.submissionQueue = [];
     }
 
@@ -396,7 +303,6 @@ class DatabaseService {
       window.addEventListener('online', () => {
         this.flushQueue().catch(() => {});
       });
-      // Background worker to flush queued registrations every 12 seconds
       setInterval(() => {
         if (this.submissionQueue.length > 0) {
           this.flushQueue().catch(() => {});
@@ -411,7 +317,11 @@ class DatabaseService {
 
   private enqueueSubmission(item: QueuedSubmission) {
     this.submissionQueue.push(item);
-    localStorage.setItem(LOCAL_SUBMISSION_QUEUE_KEY, JSON.stringify(this.submissionQueue));
+    try {
+      localStorage.setItem(LOCAL_SUBMISSION_QUEUE_KEY, JSON.stringify(this.submissionQueue));
+    } catch {
+      // ignore storage failure
+    }
     this.flushQueue().catch(() => {});
   }
 
@@ -425,204 +335,724 @@ class DatabaseService {
         try {
           const cleaned = cleanForFirestore(item.response);
           await setDoc(doc(db, 'responses', item.response.id), cleaned);
-          await setDoc(doc(db, 'forms', item.formId, 'responses', item.response.id), cleaned);
+          await setDoc(doc(db, 'forms', item.formId, 'responses', item.response.id), cleaned).catch(() => {});
+          if (item.passLookup) {
+            await setDoc(doc(db, 'pass_lookups', item.passLookup.reference), cleanForFirestore(item.passLookup)).catch(() => {});
+            if (item.passLookup.parent_registration_id) {
+              await updateDoc(doc(db, 'pass_lookups', item.passLookup.parent_registration_id), {
+                childReferences: arrayUnion(item.passLookup.reference),
+              }).catch(() => {});
+            }
+          }
         } catch (err) {
           console.warn('Queue flush item retry notice:', err);
           item.attempts += 1;
-          remaining.push(item);
+          if (item.attempts < 20) {
+            remaining.push(item);
+          }
         }
       }
       this.submissionQueue = remaining;
-      localStorage.setItem(LOCAL_SUBMISSION_QUEUE_KEY, JSON.stringify(this.submissionQueue));
+      try {
+        localStorage.setItem(LOCAL_SUBMISSION_QUEUE_KEY, JSON.stringify(this.submissionQueue));
+      } catch {
+        // ignore
+      }
     } finally {
       this.isProcessingQueue = false;
     }
   }
 
-  private initLocalCache() {
+  // =========================================================================
+  // USER ACCOUNTS & WORKSPACE INITIALIZATION
+  // =========================================================================
+
+  async syncUserProfile(firebaseUser: User, displayNameOverride?: string): Promise<UserAccount> {
+    const effectiveOverride = displayNameOverride?.trim() || this.pendingSignupDisplayName || undefined;
+    if (effectiveOverride && effectiveOverride === this.pendingSignupDisplayName) {
+      this.pendingSignupDisplayName = null;
+    }
+
+    const inFlight = this.pendingUserSync.get(firebaseUser.uid);
+    if (inFlight && !displayNameOverride?.trim()) {
+      return inFlight;
+    }
+
+    const runSync = async (): Promise<UserAccount> => {
+      const ref = doc(db, 'users', firebaseUser.uid);
+      const now = new Date().toISOString();
+      let existing: UserAccount | null = null;
+
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          existing = snap.data() as UserAccount;
+        }
+      } catch {
+        // ignore read failure; attempt creation
+      }
+
+      const isUniversal = (firebaseUser.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+
+      if (existing) {
+        const updated: UserAccount = {
+          ...existing,
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || existing.email || '',
+          displayName:
+            effectiveOverride ||
+            firebaseUser.displayName ||
+            existing.displayName ||
+            (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Workspace User'),
+          organizationName:
+            (effectiveOverride && (!existing.organizationName || existing.organizationName === 'Forgex Network Workspace'))
+              ? effectiveOverride
+              : existing.organizationName,
+          lastLogin: now,
+          updatedAt: now,
+        };
+        try {
+          await updateDoc(ref, cleanForFirestore({
+            email: updated.email,
+            displayName: updated.displayName,
+            ...(updated.organizationName ? { organizationName: updated.organizationName } : {}),
+            lastLogin: now,
+            updatedAt: now,
+          }));
+        } catch {
+          // Suspended or restricted updates stay read-only; caller handles suspended status
+        }
+        return updated;
+      }
+
+      const created: UserAccount = {
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || '',
+        displayName:
+          effectiveOverride ||
+          firebaseUser.displayName ||
+          (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Workspace User'),
+        organizationName: effectiveOverride || 'Forgex Network Workspace',
+        status: 'active',
+        role: isUniversal ? 'universal_admin' : 'user',
+        createdAt: now,
+        lastLogin: now,
+        updatedAt: now,
+      };
+
+      try {
+        await setDoc(ref, cleanForFirestore(created));
+        const siteRef = doc(db, 'settings', `site_${firebaseUser.uid}`);
+        const siteSnap = await getDoc(siteRef);
+        if (!siteSnap.exists()) {
+          await setDoc(
+            siteRef,
+            cleanForFirestore({
+              ...DEFAULT_SITE_SETTINGS,
+              ownerId: firebaseUser.uid,
+              organizationName: created.organizationName || DEFAULT_SITE_SETTINGS.organizationName,
+              contactEmail: created.email || DEFAULT_SITE_SETTINGS.contactEmail,
+            })
+          );
+        }
+      } catch (e) {
+        console.warn('Could not persist initial user workspace in Firestore:', e);
+      }
+
+      return created;
+    };
+
+    const promise = runSync().finally(() => {
+      this.pendingUserSync.delete(firebaseUser.uid);
+    });
+    this.pendingUserSync.set(firebaseUser.uid, promise);
+    return promise;
+  }
+
+  async getUserProfile(uid: string): Promise<UserAccount | null> {
+    if (!uid) return null;
     try {
-      const storedSettings = localStorage.getItem(LOCAL_SITE_SETTINGS_KEY);
-      if (storedSettings) {
-        this.siteSettings = { ...DEFAULT_SITE_SETTINGS, ...JSON.parse(storedSettings) };
-      } else {
-        this.siteSettings = { ...DEFAULT_SITE_SETTINGS };
+      const snap = await getDoc(doc(db, 'users', uid));
+      if (snap.exists()) {
+        return snap.data() as UserAccount;
       }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
 
-      const storedForms = localStorage.getItem(LOCAL_FORMS_KEY);
-      if (storedForms !== null) {
-        try {
-          this.localForms = JSON.parse(storedForms);
-        } catch {
-          this.localForms = [];
+  subscribeUserProfile(uid: string, callback: (profile: UserAccount | null) => void): () => void {
+    if (!uid) return () => {};
+    try {
+      return onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (snap.exists()) {
+            const remote = snap.data() as UserAccount;
+            try {
+              const cachedRaw = localStorage.getItem(`${LOCAL_USER_LOCK_CFG_PREFIX}${uid}`);
+              if (cachedRaw && remote.lockPinHash === undefined) {
+                const cachedLock = JSON.parse(cachedRaw);
+                callback({ ...remote, ...cachedLock });
+                return;
+              }
+            } catch {
+              // ignore cache merge
+            }
+            callback(remote);
+          } else {
+            callback(null);
+          }
+        },
+        () => {
+          callback(null);
         }
-      } else {
-        // Strictly adhere to: NEVER create forms without user permission
-        this.localForms = [];
-      }
-
-      const storedResponses = localStorage.getItem(LOCAL_RESPONSES_KEY);
-      if (storedResponses !== null) {
-        try {
-          this.localResponses = JSON.parse(storedResponses);
-        } catch {
-          this.localResponses = [];
-        }
-      } else {
-        // Strictly adhere to: NEVER create responses without user permission
-        this.localResponses = [];
-      }
-
-      const storedEmailLogs = localStorage.getItem(LOCAL_EMAIL_LOGS_KEY);
-      if (storedEmailLogs) {
-        this.localEmailLogs = JSON.parse(storedEmailLogs);
-      } else {
-        this.localEmailLogs = [];
-      }
-    } catch (e) {
-      this.localForms = [];
-      this.localResponses = [];
-      this.siteSettings = { ...DEFAULT_SITE_SETTINGS };
+      );
+    } catch {
+      return () => {};
     }
   }
 
-  // Hydrate from remote DB if exists, NEVER auto-create forms or responses without user permission
-  async seedRemoteIfEmpty() {
-    if (this.initialized) return;
-    this.initialized = true;
+  async saveUserLockSettings(
+    uid: string,
+    config: { lockEnabled: boolean; lockPinHash: string | null; lockAutoMinutes: number }
+  ): Promise<void> {
+    if (!uid) return;
+    const now = new Date().toISOString();
+    const safeMinutes = Math.max(0, Math.min(1440, Math.round(Number(config.lockAutoMinutes) || 0)));
+    const payload = cleanForFirestore({
+      lockEnabled: Boolean(config.lockEnabled && config.lockPinHash),
+      lockPinHash: config.lockPinHash || null,
+      lockAutoMinutes: safeMinutes,
+      updatedAt: now,
+    });
+
     try {
-      const snap = await getDocs(collection(db, 'forms'));
-      if (!snap.empty) {
-        const remoteForms = snap.docs.map((d) => d.data() as EventForm);
-        this.localForms = remoteForms;
-        localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
-      } else {
-        this.localForms = [];
-        localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify([]));
-      }
+      localStorage.setItem(`${LOCAL_USER_LOCK_CFG_PREFIX}${uid}`, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
 
-      const respSnap = await getDocs(collection(db, 'responses'));
-      if (!respSnap.empty) {
-        this.localResponses = respSnap.docs.map((d) => d.data() as FormResponse);
-        localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
-      } else {
-        this.localResponses = [];
-        localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify([]));
-      }
-
-      // Check site settings from Firestore
-      const siteSnap = await getDoc(doc(db, 'settings', 'site'));
-      if (siteSnap.exists()) {
-        this.siteSettings = { ...DEFAULT_SITE_SETTINGS, ...(siteSnap.data() as SiteSettings) };
-        localStorage.setItem(LOCAL_SITE_SETTINGS_KEY, JSON.stringify(this.siteSettings));
-      }
+    try {
+      await updateDoc(doc(db, 'users', uid), payload);
     } catch (err) {
-      console.warn('Firestore hydration notice (using persistent cache):', err);
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
     }
   }
 
-  // Site Settings
-  async getSiteSettings(): Promise<SiteSettings> {
-    await this.seedRemoteIfEmpty();
-    return this.siteSettings;
-  }
-
-  async saveSiteSettings(settings: SiteSettings): Promise<SiteSettings> {
-    this.siteSettings = { ...settings };
-    localStorage.setItem(LOCAL_SITE_SETTINGS_KEY, JSON.stringify(this.siteSettings));
+  async updateUserAccountProfile(
+    uid: string,
+    updates: { displayName?: string; organizationName?: string }
+  ): Promise<void> {
+    if (!uid) return;
+    const now = new Date().toISOString();
+    const payload = cleanForFirestore({
+      ...(updates.displayName !== undefined ? { displayName: updates.displayName.trim().slice(0, 160) } : {}),
+      ...(updates.organizationName !== undefined
+        ? { organizationName: updates.organizationName.trim().slice(0, 200) }
+        : {}),
+      updatedAt: now,
+    });
 
     try {
-      await setDoc(doc(db, 'settings', 'site'), cleanForFirestore(settings));
+      await updateDoc(doc(db, 'users', uid), payload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
+  }
+
+  async getAllUsers(): Promise<UserAccount[]> {
+    const userMap = new Map<string, UserAccount>();
+
+    // Always try server Universal Admin endpoint first if available
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/admin/users', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.iamAvailable && Array.isArray(data.users)) {
+          data.users.forEach((u: UserAccount) => {
+            if (u.uid || u.email) {
+              userMap.set((u.email || u.uid || '').toLowerCase(), u);
+            }
+          });
+        }
+      }
+    } catch {
+      // fallback to client SDK
+    }
+
+    try {
+      const snap = await getDocs(collection(db, 'users'));
+      snap.docs.forEach((d) => {
+        const data = d.data() as UserAccount;
+        const key = (data.email || d.id).toLowerCase();
+        userMap.set(key, {
+          ...data,
+          uid: data.uid || d.id,
+          email: data.email || d.id,
+          displayName: data.displayName || 'Workspace User',
+          status: data.status || 'active',
+          createdAt: data.createdAt || new Date().toISOString(),
+        });
+      });
+    } catch {
+      // ignore if restricted
+    }
+
+    // Ensure Universal Admin appears
+    if (!userMap.has(UNIVERSAL_ADMIN_EMAIL.toLowerCase())) {
+      userMap.set(UNIVERSAL_ADMIN_EMAIL.toLowerCase(), {
+        uid: 'admin-1',
+        email: UNIVERSAL_ADMIN_EMAIL,
+        displayName: 'Universal Administrator',
+        organizationName: 'Forgex Network Master',
+        status: 'active',
+        role: 'universal_admin',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    // Aggregate form owners not yet in users collection
+    try {
+      const allForms = await this.getForms();
+      allForms.forEach((f) => {
+        const email = (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).toLowerCase();
+        if (!userMap.has(email)) {
+          userMap.set(email, {
+            uid: f.ownerId || `user-${email}`,
+            email: f.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
+            displayName: (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).split('@')[0],
+            status: 'active',
+            role: 'user',
+            createdAt: f.createdAt || new Date().toISOString(),
+          });
+        }
+      });
+    } catch {
+      // ignore
+    }
+
+    return Array.from(userMap.values());
+  }
+
+  async updateUserStatus(uid: string, status: 'active' | 'suspended'): Promise<void> {
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/admin/users/${encodeURIComponent(uid)}/status`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ status }),
+      });
+    } catch {
+      // proceed with client SDK
+    }
+
+    try {
+      await setDoc(
+        doc(db, 'users', uid),
+        cleanForFirestore({ status, updatedAt: new Date().toISOString() }),
+        { merge: true }
+      );
+    } catch (e) {
+      handleFirestoreError(e, OperationType.UPDATE, `users/${uid}`);
+    }
+  }
+
+  async deleteUserAccountWorkspace(user: UserAccount): Promise<void> {
+    // 1. Delete via server API (clears SMTP vault + Auth + Firestore if IAM permits)
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}`, {
+        method: 'DELETE',
+        headers,
+      });
+    } catch {
+      // continue with client SDK cleanup
+    }
+
+    // 2. Delete user forms, responses, and settings via client SDK
+    const allForms = await this.getForms();
+    const userForms = allForms.filter(
+      (f) => f.ownerId === user.uid || (user.email && f.ownerEmail?.toLowerCase() === user.email.toLowerCase())
+    );
+    for (const f of userForms) {
+      await this.deleteForm(f.id, true);
+    }
+
+    const allLogs = await this.getEmailLogs();
+    const userLogs = allLogs.filter((l) => l.ownerId === user.uid);
+    for (const log of userLogs) {
+      await deleteDoc(doc(db, 'email_logs', log.id)).catch(() => {});
+    }
+
+    await deleteDoc(doc(db, 'settings', `site_${user.uid}`)).catch(() => {});
+    await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
+  }
+
+  // =========================================================================
+  // INCREMENTAL SAFE OWNERSHIP MIGRATION (NON-DESTRUCTIVE)
+  // =========================================================================
+
+  async runOwnershipMigration(
+    defaultOwnerId: string = 'admin-1',
+    defaultOwnerEmail: string = UNIVERSAL_ADMIN_EMAIL
+  ): Promise<{ formsUpdated: number; responsesUpdated: number; lookupsCreated: number }> {
+    let formsUpdated = 0;
+    let responsesUpdated = 0;
+    let lookupsCreated = 0;
+
+    const formsSnap = await getDocs(collection(db, 'forms'));
+    const formOwnerMap = new Map<string, { ownerId: string; ownerEmail: string; slug: string; title: string }>();
+
+    for (const fDoc of formsSnap.docs) {
+      const f = fDoc.data() as EventForm;
+      const effectiveOwnerId = f.ownerId || defaultOwnerId;
+      const effectiveOwnerEmail = f.ownerEmail || defaultOwnerEmail;
+      formOwnerMap.set(fDoc.id, {
+        ownerId: effectiveOwnerId,
+        ownerEmail: effectiveOwnerEmail,
+        slug: f.slug,
+        title: f.title,
+      });
+
+      if (!f.ownerId || !f.ownerEmail) {
+        await updateDoc(doc(db, 'forms', fDoc.id), {
+          ownerId: effectiveOwnerId,
+          ownerEmail: effectiveOwnerEmail,
+        });
+        formsUpdated++;
+      }
+    }
+
+    const respSnap = await getDocs(collection(db, 'responses'));
+    for (const rDoc of respSnap.docs) {
+      const r = rDoc.data() as FormResponse;
+      const parentInfo = formOwnerMap.get(r.formId);
+      const effectiveOwnerId = r.ownerId || parentInfo?.ownerId || defaultOwnerId;
+      const effectiveOwnerEmail = r.ownerEmail || parentInfo?.ownerEmail || defaultOwnerEmail;
+
+      if (!r.ownerId) {
+        await updateDoc(doc(db, 'responses', rDoc.id), {
+          ownerId: effectiveOwnerId,
+          ownerEmail: effectiveOwnerEmail,
+        });
+        responsesUpdated++;
+      }
+
+      if (r.reference) {
+        const lookupRef = doc(db, 'pass_lookups', r.reference.toUpperCase());
+        const existingLookup = await getDoc(lookupRef).catch(() => null);
+        if (!existingLookup || !existingLookup.exists()) {
+          const lookup: PassLookup = {
+            reference: r.reference.toUpperCase(),
+            responseId: r.id,
+            formId: r.formId,
+            formSlug: r.formSlug || parentInfo?.slug || '',
+            formTitle: r.formTitle || parentInfo?.title || '',
+            ownerId: effectiveOwnerId,
+            fullName: r.fullName || 'Attendee',
+            parent_registration_id: r.parent_registration_id || null,
+            childReferences: [],
+            status: r.status || 'confirmed',
+            checkedIn: Boolean(r.checkedIn),
+            createdAt: r.createdAt || new Date().toISOString(),
+          };
+          await setDoc(lookupRef, cleanForFirestore(lookup)).catch(() => {});
+          lookupsCreated++;
+        }
+      }
+    }
+
+    return { formsUpdated, responsesUpdated, lookupsCreated };
+  }
+
+  // =========================================================================
+  // SITE SETTINGS (SCOPED BY WORKSPACE OR GLOBAL)
+  // =========================================================================
+
+  async getSiteSettings(ownerId?: string): Promise<SiteSettings> {
+    const docId = ownerId ? `site_${ownerId}` : 'site';
+    try {
+      const siteSnap = await getDoc(doc(db, 'settings', docId));
+      if (siteSnap.exists()) {
+        const raw = siteSnap.data() as SiteSettings;
+        const merged = ownerId
+          ? {
+              ...DEFAULT_SITE_SETTINGS,
+              ...raw,
+              siteName: DEFAULT_SITE_SETTINGS.siteName,
+              siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+              footerText: DEFAULT_SITE_SETTINGS.footerText,
+            }
+          : { ...DEFAULT_SITE_SETTINGS, ...raw };
+        this.setScopedSiteSettings(merged, ownerId);
+        return merged;
+      }
+    } catch {
+      // fall back to local cache
+    }
+    const cached = this.getScopedSiteSettings(ownerId);
+    return ownerId
+      ? {
+          ...cached,
+          siteName: DEFAULT_SITE_SETTINGS.siteName,
+          siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+          footerText: DEFAULT_SITE_SETTINGS.footerText,
+        }
+      : cached;
+  }
+
+  async saveSiteSettings(settings: SiteSettings, ownerId?: string): Promise<SiteSettings> {
+    const payload: SiteSettings = ownerId
+      ? {
+          ...settings,
+          ownerId,
+          siteName: DEFAULT_SITE_SETTINGS.siteName,
+          siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+          footerText: DEFAULT_SITE_SETTINGS.footerText,
+        }
+      : { ...settings };
+    this.setScopedSiteSettings(payload, ownerId);
+
+    const docId = ownerId ? `site_${ownerId}` : 'site';
+    const docRef = doc(db, 'settings', docId);
+    try {
+      if (ownerId) {
+        const snap = await getDoc(docRef).catch(() => null);
+        if (snap && snap.exists()) {
+          await updateDoc(
+            docRef,
+            cleanForFirestore({
+              ownerId,
+              organizationName: payload.organizationName,
+              contactEmail: payload.contactEmail,
+              accentColor: payload.accentColor,
+              allowPublicRegistration: payload.allowPublicRegistration,
+              enableEmailConfirmations: payload.enableEmailConfirmations,
+            })
+          );
+        } else {
+          await setDoc(docRef, cleanForFirestore(payload));
+        }
+      } else {
+        await setDoc(docRef, cleanForFirestore(payload));
+      }
     } catch (e) {
       console.warn('Firestore saveSiteSettings sync:', e);
     }
-    return this.siteSettings;
+    return payload;
   }
 
-  // Forms
-  async getForms(): Promise<EventForm[]> {
+  subscribeSiteSettings(callback: (settings: SiteSettings) => void, ownerId?: string): () => void {
+    const initial = this.getScopedSiteSettings(ownerId);
+    callback(
+      ownerId
+        ? {
+            ...initial,
+            siteName: DEFAULT_SITE_SETTINGS.siteName,
+            siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+            footerText: DEFAULT_SITE_SETTINGS.footerText,
+          }
+        : initial
+    );
+    const docId = ownerId ? `site_${ownerId}` : 'site';
     try {
-      const snap = await getDocs(collection(db, 'forms'));
-      const remoteForms = snap.docs.map((d) => d.data() as EventForm);
-      this.localForms = remoteForms;
-      localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
-      return remoteForms;
-    } catch (err) {
-      console.warn('Using persistent local forms cache due to:', err);
-      return this.localForms;
+      return onSnapshot(
+        doc(db, 'settings', docId),
+        (snap) => {
+          if (snap.exists()) {
+            const raw = snap.data() as SiteSettings;
+            const data = ownerId
+              ? {
+                  ...DEFAULT_SITE_SETTINGS,
+                  ...raw,
+                  siteName: DEFAULT_SITE_SETTINGS.siteName,
+                  siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+                  footerText: DEFAULT_SITE_SETTINGS.footerText,
+                }
+              : { ...DEFAULT_SITE_SETTINGS, ...raw };
+            this.setScopedSiteSettings(data, ownerId);
+            callback(data);
+          }
+        },
+        () => {
+          const fallback = this.getScopedSiteSettings(ownerId);
+          callback(
+            ownerId
+              ? {
+                  ...fallback,
+                  siteName: DEFAULT_SITE_SETTINGS.siteName,
+                  siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+                  footerText: DEFAULT_SITE_SETTINGS.footerText,
+                }
+              : fallback
+          );
+        }
+      );
+    } catch {
+      return () => {};
     }
   }
 
-  getCachedForm(slugOrId: string): EventForm | null {
-    if (!slugOrId) return null;
-    return this.localForms.find((f) => f.id === slugOrId || f.slug === slugOrId) || null;
+  // =========================================================================
+  // FORMS (SCOPED BY OWNER OR ALL FOR UNIVERSAL ADMIN)
+  // =========================================================================
+
+  async seedRemoteIfEmpty(ownerId?: string) {
+    await this.getForms(ownerId);
   }
 
-  async getFormBySlug(slugOrId: string): Promise<EventForm | null> {
-    if (!slugOrId) return null;
+  async getForms(ownerId?: string): Promise<EventForm[]> {
+    try {
+      const q = ownerId
+        ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
+        : collection(db, 'forms');
+      const snap = await getDocs(q);
+      const remoteForms = snap.docs.map((d) => d.data() as EventForm);
+      remoteForms.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+      this.setScopedForms(remoteForms, ownerId);
+      return remoteForms;
+    } catch (err) {
+      console.warn('Using persistent local forms cache due to:', err);
+      return this.getScopedForms(ownerId);
+    }
+  }
 
-    // Fast return from memory/localStorage cache first
-    const cached = this.getCachedForm(slugOrId);
+  getCachedForm(slugOrId: string, ownerId?: string): EventForm | null {
+    if (!slugOrId) return null;
+    const scoped = this.getScopedForms(ownerId);
+    const hit = scoped.find((f) => f.id === slugOrId || f.slug === slugOrId);
+    if (hit) return hit;
+
+    // For public links, check any cached scope if same session previewing
+    if (!ownerId) {
+      for (const list of this.formsByScope.values()) {
+        const found = list.find((f) => f.id === slugOrId || f.slug === slugOrId);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  async getFormBySlug(slugOrId: string, ownerId?: string): Promise<EventForm | null> {
+    if (!slugOrId) return null;
+    const cached = this.getCachedForm(slugOrId, ownerId);
+
+    // 1. Direct document ID read (works for public published docs AND owner's drafts)
     try {
       const docSnap = await getDoc(doc(db, 'forms', slugOrId));
       if (docSnap.exists()) {
         const fetched = docSnap.data() as EventForm;
-        const idx = this.localForms.findIndex((f) => f.id === fetched.id);
-        if (idx >= 0) {
-          this.localForms[idx] = fetched;
-        } else {
-          this.localForms.unshift(fetched);
+        if (!ownerId || fetched.ownerId === ownerId) {
+          return fetched;
         }
-        localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
-        return fetched;
       }
-    } catch (err) {}
+    } catch {
+      // continue to query
+    }
 
-    // 2. Fetch full list from Firestore
-    const forms = await this.getForms();
-    return forms.find((f) => f.slug === slugOrId || f.id === slugOrId) || cached || null;
+    // 2. Public query by slug where status == 'published' (strict rules compatible)
+    try {
+      const pubQ = query(
+        collection(db, 'forms'),
+        where('slug', '==', slugOrId),
+        where('status', '==', 'published')
+      );
+      const pubSnap = await getDocs(pubQ);
+      if (!pubSnap.empty) {
+        return pubSnap.docs[0].data() as EventForm;
+      }
+    } catch {
+      // continue
+    }
+
+    // 3. Authenticated owner query by slug (covers drafts/closed forms in FormBuilder)
+    const activeUid = ownerId || auth.currentUser?.uid;
+    if (activeUid) {
+      try {
+        const ownerQ = query(
+          collection(db, 'forms'),
+          where('slug', '==', slugOrId),
+          where('ownerId', '==', activeUid)
+        );
+        const ownerSnap = await getDocs(ownerQ);
+        if (!ownerSnap.empty) {
+          return ownerSnap.docs[0].data() as EventForm;
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    // 4. Universal Admin fallback across all forms
+    if (!ownerId && !auth.currentUser) {
+      try {
+        const adminForms = await this.getForms();
+        const found = adminForms.find((f) => f.slug === slugOrId || f.id === slugOrId);
+        if (found) return found;
+      } catch {
+        // ignore
+      }
+    }
+
+    return cached;
   }
 
   async saveForm(form: EventForm): Promise<EventForm> {
+    const ownerId = form.ownerId || auth.currentUser?.uid || 'admin-1';
+    const ownerEmail = form.ownerEmail || auth.currentUser?.email || UNIVERSAL_ADMIN_EMAIL;
     const updatedForm: EventForm = {
       ...form,
+      ownerId,
+      ownerEmail,
       updatedAt: new Date().toISOString(),
     };
 
-    // Update in local cache immediately
-    const idx = this.localForms.findIndex((f) => f.id === updatedForm.id);
-    if (idx >= 0) {
-      this.localForms[idx] = updatedForm;
-    } else {
-      this.localForms.unshift(updatedForm);
-    }
-    localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
+    const currentList = [...this.getScopedForms(ownerId)];
+    const idx = currentList.findIndex((f) => f.id === updatedForm.id);
+    if (idx >= 0) currentList[idx] = updatedForm;
+    else currentList.unshift(updatedForm);
+    this.setScopedForms(currentList, ownerId);
 
-    // Authoritative persistent write to Cloud Firestore
+    if (this.formsByScope.has('universal_admin')) {
+      const adminList = [...this.getScopedForms(undefined)];
+      const aIdx = adminList.findIndex((f) => f.id === updatedForm.id);
+      if (aIdx >= 0) adminList[aIdx] = updatedForm;
+      else adminList.unshift(updatedForm);
+      this.setScopedForms(adminList, undefined);
+    }
+
     const cleaned = cleanForFirestore(updatedForm);
     try {
       await setDoc(doc(db, 'forms', updatedForm.id), cleaned);
-      console.log('Saved form to Cloud Firestore:', updatedForm.id, updatedForm.title);
     } catch (err) {
-      console.error('CRITICAL: Firestore saveForm failed:', err);
+      console.error('Firestore saveForm failed:', err);
       throw err;
     }
 
     return updatedForm;
   }
 
-  async deleteForm(formId: string, deleteResponsesToo: boolean = true): Promise<boolean> {
-    this.localForms = this.localForms.filter((f) => f.id !== formId);
-    localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
+  async deleteForm(formId: string, deleteResponsesToo: boolean = true, ownerId?: string): Promise<boolean> {
+    const scopeList = this.getScopedForms(ownerId).filter((f) => f.id !== formId);
+    this.setScopedForms(scopeList, ownerId);
 
     if (deleteResponsesToo) {
-      const toDelete = this.localResponses.filter((r) => r.formId === formId);
-      this.localResponses = this.localResponses.filter((r) => r.formId !== formId);
-      localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+      const currentResp = this.getScopedResponses(ownerId);
+      const toDelete = currentResp.filter((r) => r.formId === formId);
+      this.setScopedResponses(
+        currentResp.filter((r) => r.formId !== formId),
+        ownerId
+      );
 
-      // Asynchronously delete responses from Firestore
       for (const r of toDelete) {
         deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
         deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
+        if (r.reference) {
+          deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+        }
       }
     }
 
@@ -635,69 +1065,42 @@ class DatabaseService {
     }
   }
 
-  async updateFormStatus(formId: string, status: FormStatus): Promise<EventForm | null> {
-    const f = this.localForms.find((item) => item.id === formId);
-    if (!f) return null;
+  async updateFormStatus(formId: string, status: FormStatus, ownerId?: string): Promise<EventForm | null> {
+    const list = [...this.getScopedForms(ownerId)];
+    let target = list.find((item) => item.id === formId);
+    if (!target) {
+      const fetched = await this.getFormBySlug(formId, ownerId);
+      if (fetched) target = fetched;
+    }
+    if (!target) return null;
 
-    f.status = status;
-    f.updatedAt = new Date().toISOString();
-    localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(this.localForms));
+    target.status = status;
+    target.updatedAt = new Date().toISOString();
+    this.setScopedForms(list, ownerId);
 
     try {
       await updateDoc(doc(db, 'forms', formId), {
         status,
-        updatedAt: f.updatedAt,
+        updatedAt: target.updatedAt,
       });
     } catch (e) {
       console.warn('Firestore updateFormStatus sync notice:', e);
     }
-    return f;
+    return target;
   }
 
-  async unpublishForm(formId: string): Promise<EventForm | null> {
-    return this.updateFormStatus(formId, 'draft');
+  async unpublishForm(formId: string, ownerId?: string): Promise<EventForm | null> {
+    return this.updateFormStatus(formId, 'draft', ownerId);
   }
 
-  async publishForm(formId: string): Promise<EventForm | null> {
-    return this.updateFormStatus(formId, 'published');
+  async publishForm(formId: string, ownerId?: string): Promise<EventForm | null> {
+    return this.updateFormStatus(formId, 'published', ownerId);
   }
 
-  async deleteResponsesForForm(formId: string): Promise<number> {
-    const toDelete = this.localResponses.filter((r) => r.formId === formId);
-    this.localResponses = this.localResponses.filter((r) => r.formId !== formId);
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
-
-    for (const r of toDelete) {
-      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
-      deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
-    }
-    return toDelete.length;
-  }
-
-  async clearAllResponses(): Promise<number> {
-    const count = this.localResponses.length;
-    const all = [...this.localResponses];
-    this.localResponses = [];
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify([]));
-
-    for (const r of all) {
-      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
-    }
-    return count;
-  }
-
-  async clearEmailLogs(): Promise<void> {
-    const all = [...this.localEmailLogs];
-    this.localEmailLogs = [];
-    localStorage.setItem(LOCAL_EMAIL_LOGS_KEY, JSON.stringify([]));
-
-    for (const l of all) {
-      deleteDoc(doc(db, 'email_logs', l.id)).catch(() => {});
-    }
-  }
-
-  async duplicateForm(formId: string): Promise<EventForm | null> {
-    const original = this.localForms.find((f) => f.id === formId);
+  async duplicateForm(formId: string, ownerId?: string): Promise<EventForm | null> {
+    const original =
+      this.getScopedForms(ownerId).find((f) => f.id === formId) ||
+      (await this.getFormBySlug(formId, ownerId));
     if (!original) return null;
 
     const newId = `form-${Date.now()}`;
@@ -708,6 +1111,7 @@ class DatabaseService {
       slug: newSlug,
       title: `${original.title} (Copy)`,
       status: 'draft',
+      ownerId: ownerId || original.ownerId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       responseCount: 0,
@@ -716,37 +1120,47 @@ class DatabaseService {
     return await this.saveForm(duplicated);
   }
 
-  async archiveForm(formId: string): Promise<void> {
-    const f = this.localForms.find((item) => item.id === formId);
-    if (f) {
-      f.status = 'archived';
-      await this.saveForm(f);
-    }
-  }
+  // =========================================================================
+  // RESPONSES & NON-PII PASS LOOKUPS
+  // =========================================================================
 
-  // Responses
-  async getResponses(formId?: string): Promise<FormResponse[]> {
+  async getResponses(formId?: string, ownerId?: string): Promise<FormResponse[]> {
     try {
-      const snap = await getDocs(collection(db, 'responses'));
+      const q = ownerId
+        ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
+        : formId && formId !== 'all'
+        ? query(collection(db, 'responses'), where('formId', '==', formId))
+        : collection(db, 'responses');
+      const snap = await getDocs(q);
       const list = snap.docs.map((d) => d.data() as FormResponse);
-      this.localResponses = list;
-      localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      if (!formId || formId === 'all') {
+        this.setScopedResponses(list, ownerId);
+      }
+      return formId && formId !== 'all' ? list.filter((r) => r.formId === formId) : list;
     } catch (err) {
       console.warn('Using local responses cache due to:', err);
+      const cached = this.getScopedResponses(ownerId);
+      return formId && formId !== 'all' ? cached.filter((r) => r.formId === formId) : cached;
     }
-
-    if (formId) {
-      return this.localResponses.filter((r) => r.formId === formId);
-    }
-    return this.localResponses;
   }
 
-  async deleteResponse(responseId: string): Promise<boolean> {
-    this.localResponses = this.localResponses.filter((r) => r.id !== responseId);
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+  async deleteResponse(responseId: string, ownerId?: string): Promise<boolean> {
+    const current = this.getScopedResponses(ownerId);
+    const target = current.find((r) => r.id === responseId);
+    this.setScopedResponses(
+      current.filter((r) => r.id !== responseId),
+      ownerId
+    );
 
     try {
       await deleteDoc(doc(db, 'responses', responseId));
+      if (target?.formId) {
+        await deleteDoc(doc(db, 'forms', target.formId, 'responses', responseId)).catch(() => {});
+      }
+      if (target?.reference) {
+        await deleteDoc(doc(db, 'pass_lookups', target.reference.toUpperCase())).catch(() => {});
+      }
       return true;
     } catch (err) {
       console.warn('Firestore deleteResponse notice:', err);
@@ -754,17 +1168,168 @@ class DatabaseService {
     }
   }
 
-  async getResponseById(responseId: string): Promise<FormResponse | null> {
-    const responses = await this.getResponses();
-    return responses.find((r) => r.id === responseId) || null;
+  async deleteResponsesForForm(formId: string, ownerId?: string): Promise<number> {
+    const current = this.getScopedResponses(ownerId);
+    const toDelete = current.filter((r) => r.formId === formId);
+    this.setScopedResponses(
+      current.filter((r) => r.formId !== formId),
+      ownerId
+    );
+
+    for (const r of toDelete) {
+      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+      deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
+      if (r.reference) {
+        deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+      }
+    }
+    return toDelete.length;
+  }
+
+  async clearAllResponses(ownerId?: string): Promise<number> {
+    const all = await this.getResponses(undefined, ownerId);
+    this.setScopedResponses([], ownerId);
+    for (const r of all) {
+      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+      if (r.formId) {
+        deleteDoc(doc(db, 'forms', r.formId, 'responses', r.id)).catch(() => {});
+      }
+      if (r.reference) {
+        deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+      }
+    }
+    return all.length;
+  }
+
+  async getResponseById(responseId: string, ownerId?: string): Promise<FormResponse | null> {
+    try {
+      const snap = await getDoc(doc(db, 'responses', responseId));
+      if (snap.exists()) {
+        return snap.data() as FormResponse;
+      }
+    } catch {
+      // fallback
+    }
+    const cached = this.getScopedResponses(ownerId);
+    return cached.find((r) => r.id === responseId) || null;
+  }
+
+  async getPassLookupByReference(reference: string): Promise<PassLookup | null> {
+    const cleanRef = reference.trim().toUpperCase();
+    if (!cleanRef) return null;
+    try {
+      const snap = await getDoc(doc(db, 'pass_lookups', cleanRef));
+      if (snap.exists()) {
+        return snap.data() as PassLookup;
+      }
+    } catch {
+      // fallback to authenticated query if signed in
+    }
+
+    if (auth.currentUser) {
+      try {
+        const q = query(
+          collection(db, 'responses'),
+          where('ownerId', '==', auth.currentUser.uid),
+          where('reference', '==', cleanRef)
+        );
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const r = snap.docs[0].data() as FormResponse;
+          return {
+            reference: r.reference,
+            responseId: r.id,
+            formId: r.formId,
+            formSlug: r.formSlug,
+            formTitle: r.formTitle,
+            ownerId: r.ownerId || 'admin-1',
+            fullName: r.fullName,
+            parent_registration_id: r.parent_registration_id || null,
+            childReferences: [],
+            status: r.status,
+            checkedIn: r.checkedIn,
+            createdAt: r.createdAt,
+          };
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return null;
+  }
+
+  async getChildPassesByParent(parentLookup: PassLookup): Promise<FormResponse[]> {
+    const results: FormResponse[] = [];
+    const childRefs = Array.isArray(parentLookup.childReferences) ? parentLookup.childReferences : [];
+    for (const ref of childRefs) {
+      const child = await this.getPassLookupByReference(ref);
+      if (child) {
+        results.push({
+          id: child.responseId,
+          formId: child.formId,
+          formTitle: child.formTitle,
+          formSlug: child.formSlug,
+          ownerId: child.ownerId,
+          reference: child.reference,
+          fullName: child.fullName,
+          email: '',
+          answers: {},
+          checkedIn: child.checkedIn,
+          status: child.status,
+          parent_registration_id: child.parent_registration_id || parentLookup.reference,
+          createdAt: child.createdAt,
+        });
+      }
+    }
+    return results;
+  }
+
+  async getResponseByReference(reference: string, ownerId?: string): Promise<FormResponse | null> {
+    const cleanRef = reference.trim().toUpperCase();
+    if (!cleanRef) return null;
+
+    // 1. Check non-PII pass_lookups first (safe for unauthenticated PublicForm & Portal)
+    const lookup = await this.getPassLookupByReference(cleanRef);
+    if (lookup) {
+      return {
+        id: lookup.responseId,
+        formId: lookup.formId,
+        formTitle: lookup.formTitle,
+        formSlug: lookup.formSlug,
+        ownerId: lookup.ownerId,
+        reference: lookup.reference,
+        fullName: lookup.fullName,
+        email: '',
+        answers: {},
+        checkedIn: lookup.checkedIn,
+        status: lookup.status,
+        parent_registration_id: lookup.parent_registration_id || undefined,
+        createdAt: lookup.createdAt,
+      };
+    }
+
+    // 2. Check authenticated / local cache
+    const cached = this.getScopedResponses(ownerId);
+    const localMatch = cached.find((r) => r.reference.toUpperCase() === cleanRef);
+    if (localMatch) return localMatch;
+
+    if (auth.currentUser || !ownerId) {
+      const responses = await this.getResponses(undefined, ownerId);
+      return responses.find((r) => r.reference.toUpperCase() === cleanRef) || null;
+    }
+
+    return null;
   }
 
   async updateResponseParent(
     responseId: string,
     parentReference: string | null,
-    syncChurch: boolean = false
+    syncChurch: boolean = false,
+    ownerId?: string
   ): Promise<FormResponse | null> {
-    const resp = this.localResponses.find((r) => r.id === responseId);
+    const list = this.getScopedResponses(ownerId);
+    const resp = list.find((r) => r.id === responseId) || (await this.getResponseById(responseId, ownerId));
     if (!resp) return null;
 
     if (parentReference && parentReference.trim()) {
@@ -776,15 +1341,15 @@ class DatabaseService {
       resp.answers['Registration Type'] = 'Child / Dependent';
 
       if (syncChurch) {
-        const parentResp = this.localResponses.find(
+        const parentResp = list.find(
           (p) => p.reference.toUpperCase() === cleanRef || p.id === cleanRef
         );
         if (parentResp) {
           const parentChurch =
             parentResp.answers?.['Church / Ministry'] ||
             parentResp.answers?.['church'] ||
-            Object.entries(parentResp.answers || {}).find(([k, v]) =>
-              typeof v === 'string' && (k.toLowerCase().includes('church') || k.toLowerCase().includes('ministry'))
+            Object.entries(parentResp.answers || {}).find(
+              ([k, v]) => typeof v === 'string' && (k.toLowerCase().includes('church') || k.toLowerCase().includes('ministry'))
             )?.[1];
           if (parentChurch) {
             resp.answers['Church / Ministry'] = parentChurch;
@@ -802,12 +1367,22 @@ class DatabaseService {
       }
     }
 
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+    this.setScopedResponses(list, ownerId);
     try {
       await updateDoc(doc(db, 'responses', responseId), {
         parent_registration_id: resp.parent_registration_id || null,
         answers: cleanForFirestore(resp.answers || {}),
       });
+      if (resp.reference) {
+        await updateDoc(doc(db, 'pass_lookups', resp.reference.toUpperCase()), {
+          parent_registration_id: resp.parent_registration_id || null,
+        }).catch(() => {});
+        if (resp.parent_registration_id) {
+          await updateDoc(doc(db, 'pass_lookups', resp.parent_registration_id), {
+            childReferences: arrayUnion(resp.reference.toUpperCase()),
+          }).catch(() => {});
+        }
+      }
     } catch (e) {
       console.warn('Firestore updateResponseParent sync:', e);
     }
@@ -817,17 +1392,12 @@ class DatabaseService {
   async batchUpdateResponsesParent(
     responseIds: string[],
     parentReference: string | null,
-    syncChurch: boolean = false
+    syncChurch: boolean = false,
+    ownerId?: string
   ): Promise<void> {
     for (const id of responseIds) {
-      await this.updateResponseParent(id, parentReference, syncChurch);
+      await this.updateResponseParent(id, parentReference, syncChurch, ownerId);
     }
-  }
-
-  async getResponseByReference(reference: string): Promise<FormResponse | null> {
-    const responses = await this.getResponses();
-    const cleanRef = reference.trim().toUpperCase();
-    return responses.find((r) => r.reference.toUpperCase() === cleanRef) || null;
   }
 
   async submitResponse(
@@ -835,7 +1405,9 @@ class DatabaseService {
     answers: Record<string, any>,
     options?: { agentId?: string; agentName?: string; parent_registration_id?: string }
   ): Promise<{ response: FormResponse; isDuplicate: boolean }> {
-    // Extract primary identity fields using form question definitions and answers
+    const ownerId = form.ownerId || 'admin-1';
+    const ownerEmail = form.ownerEmail || UNIVERSAL_ADMIN_EMAIL;
+
     const emailQ = form.questions.find(
       (q) => q.type === 'email' || q.title.toLowerCase().includes('email')
     );
@@ -846,74 +1418,81 @@ class DatabaseService {
       (q) => q.type === 'phone' || q.title.toLowerCase().includes('phone')
     );
 
-    // Also search answer values for email pattern
     const emailField = Object.entries(answers).find(
-      ([k, v]) => typeof v === 'string' && v.includes('@') && v.includes('.')
+      ([, v]) => typeof v === 'string' && v.includes('@') && v.includes('.')
     );
-    const email = (
+    const email = String(
       (emailQ && answers[emailQ.id]) ||
-      (emailField ? emailField[1] : '') ||
-      answers['q-email'] ||
-      answers['qc-email'] ||
-      answers['yr-email'] ||
-      ''
-    ).trim().toLowerCase();
+        (emailField ? emailField[1] : '') ||
+        answers['q-email'] ||
+        answers['qc-email'] ||
+        answers['yr-email'] ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
 
-    // Look for name in matched question or any text answer with space/capital letters
     const nameField = Object.entries(answers).find(
       ([k, v]) => k.toLowerCase().includes('name') && typeof v === 'string'
     );
-    const rawName = (
+    const rawName = String(
       (nameQ && answers[nameQ.id]) ||
-      (nameField ? nameField[1] : '') ||
-      answers['q-name'] ||
-      answers['qc-name'] ||
-      answers['yr-name'] ||
-      ''
+        (nameField ? nameField[1] : '') ||
+        answers['q-name'] ||
+        answers['qc-name'] ||
+        answers['yr-name'] ||
+        ''
     ).trim();
 
-    const fullName = rawName || (
-      Object.entries(answers).find(
-        ([k, v]) => typeof v === 'string' && v.length > 2 && !v.includes('@') && !v.startsWith('+') && !/^\d+$/.test(v) && v !== 'Yes' && v !== 'No'
-      )?.[1] as string || 'Attendee'
-    );
+    const fullName =
+      rawName ||
+      ((Object.entries(answers).find(
+        ([, v]) =>
+          typeof v === 'string' &&
+          v.length > 2 &&
+          !v.includes('@') &&
+          !v.startsWith('+') &&
+          !/^\d+$/.test(v) &&
+          v !== 'Yes' &&
+          v !== 'No'
+      )?.[1] as string) ||
+        'Attendee');
 
     const phoneField = Object.entries(answers).find(
       ([k, v]) => k.toLowerCase().includes('phone') && typeof v === 'string'
     );
-    const phone = (
-      (phoneQ && answers[phoneQ.id]) ||
-      (phoneField ? phoneField[1] : '') ||
-      answers['q-phone'] ||
-      ''
+    const phone = String(
+      (phoneQ && answers[phoneQ.id]) || (phoneField ? phoneField[1] : '') || answers['q-phone'] || ''
     ).trim();
 
-    // Extract parent registration reference if present (from options or form answers)
-    const parentRegistrationId =
+    const rawParent =
       options?.parent_registration_id ||
       answers['parent_registration_id'] ||
       answers['parent_code'] ||
       answers['Main Registrant Parent'] ||
       undefined;
+    const parentRegistrationId = rawParent ? String(rawParent).trim().toUpperCase() : undefined;
 
-    // Check duplicate email for the same form (bypass duplicate block if agent or child under parent)
-    const existing = this.localResponses.find(
+    // Duplicate check within owner's local cache only (never scans other users' PII)
+    const scopedCached = this.getScopedResponses(ownerId);
+    const existing = scopedCached.find(
       (r) => r.formId === form.id && r.email.toLowerCase() === email && email !== ''
     );
-
     if (existing && !options?.agentId && !parentRegistrationId) {
       return { response: existing, isDuplicate: true };
     }
 
-    // Generate readable reference code: EVT-2026-XXXX
     const randomHex = Math.random().toString(36).substring(2, 6).toUpperCase();
     const reference = `EVT-2026-${randomHex}`;
+    const createdAt = new Date().toISOString();
 
     const newResponse: FormResponse = {
       id: `resp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       formId: form.id,
       formTitle: form.title,
       formSlug: form.slug,
+      ownerId,
+      ownerEmail,
       reference,
       fullName: fullName || 'Attendee',
       email: email || 'registrant@example.com',
@@ -924,39 +1503,59 @@ class DatabaseService {
       agentId: options?.agentId,
       agentName: options?.agentName,
       parent_registration_id: parentRegistrationId,
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
 
-    this.localResponses.unshift(newResponse);
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+    const passLookup: PassLookup = {
+      reference,
+      responseId: newResponse.id,
+      formId: form.id,
+      formSlug: form.slug,
+      formTitle: form.title,
+      ownerId,
+      fullName: newResponse.fullName,
+      parent_registration_id: parentRegistrationId || null,
+      childReferences: [],
+      status: 'confirmed',
+      checkedIn: false,
+      createdAt,
+    };
 
-    // Persistent queue write to guarantee zero loss and zero crashes
+    scopedCached.unshift(newResponse);
+    this.setScopedResponses(scopedCached, ownerId);
+
     this.enqueueSubmission({
       id: newResponse.id,
       formId: form.id,
       response: newResponse,
+      passLookup,
       attempts: 0,
-      queuedAt: new Date().toISOString(),
+      queuedAt: createdAt,
     });
 
-    // Automatically send and record confirmation email
-    if (this.siteSettings.enableEmailConfirmations && email) {
-      this.addEmailLog({
-        subject: `Your Registration & Digital Pass for ${form.title} (${reference})`,
-        recipientsCount: 1,
-        formId: form.id,
-        formTitle: form.title,
-        status: 'sent',
-        recipientType: 'form_specific',
-        sender: this.siteSettings.contactEmail || 'events@eventform.io',
-      }).catch((e) => console.warn('Email log sync notice:', e));
+    const settings = this.getScopedSiteSettings(ownerId);
+    if (settings.enableEmailConfirmations && email && auth.currentUser) {
+      this.addEmailLog(
+        {
+          ownerId,
+          subject: `Your Registration & Digital Pass for ${form.title} (${reference})`,
+          recipientsCount: 1,
+          formId: form.id,
+          formTitle: form.title,
+          status: 'sent',
+          recipientType: 'form_specific',
+          sender: settings.contactEmail || ownerEmail,
+        },
+        ownerId
+      ).catch(() => {});
     }
 
     return { response: newResponse, isDuplicate: false };
   }
 
-  async checkInAttendee(responseId: string, officerName: string): Promise<FormResponse | null> {
-    const resp = this.localResponses.find((r) => r.id === responseId);
+  async checkInAttendee(responseId: string, officerName: string, ownerId?: string): Promise<FormResponse | null> {
+    const list = this.getScopedResponses(ownerId);
+    const resp = list.find((r) => r.id === responseId) || (await this.getResponseById(responseId, ownerId));
     if (!resp) return null;
 
     resp.checkedIn = true;
@@ -964,7 +1563,7 @@ class DatabaseService {
     resp.checkedInBy = officerName;
     resp.status = 'attended';
 
-    localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+    this.setScopedResponses(list, ownerId);
 
     try {
       await updateDoc(doc(db, 'responses', responseId), {
@@ -973,6 +1572,12 @@ class DatabaseService {
         checkedInBy: officerName,
         status: 'attended',
       });
+      if (resp.reference) {
+        await updateDoc(doc(db, 'pass_lookups', resp.reference.toUpperCase()), {
+          checkedIn: true,
+          status: 'attended',
+        }).catch(() => {});
+      }
     } catch (err) {
       console.warn('Firestore checkIn sync:', err);
     }
@@ -980,8 +1585,13 @@ class DatabaseService {
     return resp;
   }
 
-  async updateResponseStatus(responseId: string, status: FormResponse['status']): Promise<void> {
-    const resp = this.localResponses.find((r) => r.id === responseId);
+  async updateResponseStatus(
+    responseId: string,
+    status: FormResponse['status'],
+    ownerId?: string
+  ): Promise<void> {
+    const list = this.getScopedResponses(ownerId);
+    const resp = list.find((r) => r.id === responseId) || (await this.getResponseById(responseId, ownerId));
     if (resp) {
       resp.status = status;
       if (status === 'attended') {
@@ -991,7 +1601,7 @@ class DatabaseService {
         resp.checkedIn = false;
         resp.checkedInAt = undefined;
       }
-      localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(this.localResponses));
+      this.setScopedResponses(list, ownerId);
 
       try {
         await updateDoc(doc(db, 'responses', responseId), {
@@ -999,33 +1609,47 @@ class DatabaseService {
           checkedIn: resp.checkedIn,
           checkedInAt: resp.checkedInAt || null,
         });
+        if (resp.reference) {
+          await updateDoc(doc(db, 'pass_lookups', resp.reference.toUpperCase()), {
+            status,
+            checkedIn: resp.checkedIn,
+          }).catch(() => {});
+        }
       } catch (e) {
         console.warn('Firestore updateResponseStatus sync:', e);
       }
     }
   }
 
-  // Email Logs
-  async getEmailLogs(): Promise<EmailLog[]> {
-    await this.seedRemoteIfEmpty();
+  // =========================================================================
+  // EMAIL LOGS (SCOPED BY OWNER)
+  // =========================================================================
+
+  async getEmailLogs(ownerId?: string): Promise<EmailLog[]> {
     try {
-      const snap = await getDocs(collection(db, 'email_logs'));
-      if (!snap.empty) {
-        this.localEmailLogs = snap.docs.map((d) => d.data() as EmailLog);
-        localStorage.setItem(LOCAL_EMAIL_LOGS_KEY, JSON.stringify(this.localEmailLogs));
-      }
-    } catch (e) {}
-    return this.localEmailLogs;
+      const q = ownerId
+        ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
+        : collection(db, 'email_logs');
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => d.data() as EmailLog);
+      list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      this.setScopedEmailLogs(list, ownerId);
+      return list;
+    } catch {
+      return this.getScopedEmailLogs(ownerId);
+    }
   }
 
-  async addEmailLog(log: Omit<EmailLog, 'id' | 'timestamp'>): Promise<EmailLog> {
+  async addEmailLog(log: Omit<EmailLog, 'id' | 'timestamp'>, ownerId?: string): Promise<EmailLog> {
+    const effectiveOwnerId = log.ownerId || ownerId || auth.currentUser?.uid || 'admin-1';
     const newLog: EmailLog = {
       ...log,
+      ownerId: effectiveOwnerId,
       id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       timestamp: new Date().toISOString(),
     };
-    this.localEmailLogs.unshift(newLog);
-    localStorage.setItem(LOCAL_EMAIL_LOGS_KEY, JSON.stringify(this.localEmailLogs));
+    const logs = [newLog, ...this.getScopedEmailLogs(ownerId)];
+    this.setScopedEmailLogs(logs, ownerId);
 
     try {
       await setDoc(doc(db, 'email_logs', newLog.id), cleanForFirestore(newLog));
@@ -1035,179 +1659,229 @@ class DatabaseService {
     return newLog;
   }
 
-  // SMTP Settings
-  async getSMTPSettings(): Promise<SMTPSettings> {
+  async clearEmailLogs(ownerId?: string): Promise<void> {
+    const all = await this.getEmailLogs(ownerId);
+    this.setScopedEmailLogs([], ownerId);
+
+    for (const l of all) {
+      deleteDoc(doc(db, 'email_logs', l.id)).catch(() => {});
+    }
+  }
+
+  // =========================================================================
+  // ENCRYPTED PER-OWNER SMTP CONFIGURATION (SERVER-SIDE ONLY SECRETS)
+  // =========================================================================
+
+  async getSMTPSettings(ownerId?: string): Promise<SMTPSettings> {
+    const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
     try {
-      const data = localStorage.getItem(LOCAL_SMTP_KEY);
-      if (data) {
-        const parsed = JSON.parse(data);
-        if (parsed && (parsed.host || parsed.user || parsed.fromEmail)) {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/smtp/config?ownerId=${encodeURIComponent(targetOwnerId)}`, {
+        headers,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.config) {
           return {
-            host: parsed.host || 'smtp.gmail.com',
-            port: Number(parsed.port) || 587,
-            user: parsed.user || '',
-            pass: parsed.pass || '',
-            fromName: parsed.fromName || 'Event Notifications',
-            fromEmail: parsed.fromEmail || parsed.user || '',
-            enabled: parsed.enabled ?? true,
+            host: data.config.host || 'smtp.gmail.com',
+            port: Number(data.config.port) || 587,
+            user: data.config.user || '',
+            pass: '', // Never populated in client state from server
+            fromName: data.config.fromName || 'Event Notifications',
+            fromEmail: data.config.fromEmail || data.config.user || '',
+            enabled: data.config.enabled ?? true,
+            hasPassword: Boolean(data.config.hasPassword),
           };
         }
       }
-    } catch (e) {}
-
-    try {
-      const docRef = doc(db, 'settings', 'smtp');
-      const docSnap = await getDoc(docRef);
-      if (docSnap.exists()) {
-        const data = docSnap.data() as SMTPSettings;
-        return {
-          host: data.host || 'smtp.gmail.com',
-          port: Number(data.port) || 587,
-          user: data.user || '',
-          pass: data.pass || '',
-          fromName: data.fromName || 'Event Notifications',
-          fromEmail: data.fromEmail || data.user || '',
-          enabled: data.enabled ?? true,
-        };
-      }
     } catch (e) {
-      console.error('Failed to fetch SMTP settings from Firestore', e);
+      console.warn('Could not load SMTP config from backend:', e);
+    }
+
+    return { ...DEFAULT_SMTP_SETTINGS };
+  }
+
+  async saveSMTPSettings(settings: SMTPSettings, ownerId?: string): Promise<SMTPSettings> {
+    const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/smtp/save', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ownerId: targetOwnerId,
+        host: settings.host,
+        port: settings.port,
+        user: settings.user,
+        pass: settings.pass,
+        fromName: settings.fromName,
+        fromEmail: settings.fromEmail,
+        enabled: settings.enabled,
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data?.error || 'Failed to save encrypted SMTP settings.');
+    }
+
+    // Store non-secret metadata mirror in Firestore smtp_configs/{ownerId} if caller is signed in to Firebase Auth
+    if (auth.currentUser) {
+      await setDoc(
+        doc(db, 'smtp_configs', targetOwnerId),
+        cleanForFirestore({
+          ownerId: targetOwnerId,
+          host: data.config.host,
+          port: data.config.port,
+          user: data.config.user,
+          fromName: data.config.fromName,
+          fromEmail: data.config.fromEmail,
+          enabled: data.config.enabled,
+          hasPassword: Boolean(data.config.hasPassword),
+          updatedAt: new Date().toISOString(),
+        }),
+        { merge: true }
+      ).catch(() => {});
     }
 
     return {
-      host: 'smtp.gmail.com',
-      port: 587,
-      user: 'bsfijerubc@gmail.com',
-      pass: 'ztjsrtqoyicwlffk',
-      fromName: 'Event Notifications',
-      fromEmail: 'bsfijerubc@gmail.com',
-      enabled: true,
+      host: data.config.host,
+      port: data.config.port,
+      user: data.config.user,
+      pass: '',
+      fromName: data.config.fromName,
+      fromEmail: data.config.fromEmail,
+      enabled: data.config.enabled,
+      hasPassword: Boolean(data.config.hasPassword),
     };
   }
 
-  async saveSMTPSettings(settings: SMTPSettings): Promise<void> {
-    localStorage.setItem(LOCAL_SMTP_KEY, JSON.stringify(settings));
-    try {
-      await setDoc(doc(db, 'settings', 'smtp'), cleanForFirestore(settings));
-    } catch (e) {
-      console.error('Failed to save SMTP settings to Firestore', e);
-    }
-
-    // Sync directly to Node backend server cache
-    fetch('/api/save-smtp', {
+  async testSMTPConnection(
+    settings: SMTPSettings,
+    recipientEmail: string,
+    ownerId?: string
+  ): Promise<{ success: boolean; message?: string; error?: string }> {
+    const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/smtp/test', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings),
-    }).catch(() => {});
+      headers,
+      body: JSON.stringify({
+        ownerId: targetOwnerId,
+        host: settings.host,
+        port: settings.port,
+        user: settings.user,
+        pass: settings.pass,
+        fromName: settings.fromName,
+        fromEmail: settings.fromEmail,
+        to: recipientEmail,
+        sendTestEmail: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data?.error || 'SMTP test failed.');
+    }
+    return data;
   }
 
-  // Real-time Live Subscriptions (Across all roles)
-  subscribeForms(callback: (forms: EventForm[]) => void): () => void {
-    callback(this.localForms);
+  // =========================================================================
+  // REAL-TIME SUBSCRIPTIONS (SCOPED BY OWNER OR GLOBAL)
+  // =========================================================================
+
+  subscribeForms(callback: (forms: EventForm[]) => void, ownerId?: string): () => void {
+    callback(this.getScopedForms(ownerId));
 
     try {
-      const unsub = onSnapshot(
-        collection(db, 'forms'),
+      const q = ownerId
+        ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
+        : collection(db, 'forms');
+      return onSnapshot(
+        q,
         (snap) => {
           const forms = snap.docs.map((d) => d.data() as EventForm);
-          this.localForms = forms;
-          localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(forms));
+          forms.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+          this.setScopedForms(forms, ownerId);
           callback(forms);
         },
         (err) => {
-          console.warn('Real-time forms listener notice (using local fallback):', err);
-          callback(this.localForms);
+          console.warn('Real-time forms listener notice:', err);
+          callback(this.getScopedForms(ownerId));
         }
       );
-      return unsub;
-    } catch (e) {
+    } catch {
       return () => {};
     }
   }
 
-  subscribeResponses(callback: (responses: FormResponse[]) => void, formId?: string): () => void {
-    const filterFn = (items: FormResponse[]) => (formId && formId !== 'all' ? items.filter((r) => r.formId === formId) : items);
-    callback(filterFn(this.localResponses));
+  subscribeResponses(
+    callback: (responses: FormResponse[]) => void,
+    formId?: string,
+    ownerId?: string
+  ): () => void {
+    const filterFn = (items: FormResponse[]) =>
+      formId && formId !== 'all' ? items.filter((r) => r.formId === formId) : items;
+    callback(filterFn(this.getScopedResponses(ownerId)));
 
     try {
-      const unsub = onSnapshot(
-        collection(db, 'responses'),
+      const q = ownerId
+        ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
+        : collection(db, 'responses');
+      return onSnapshot(
+        q,
         (snap) => {
           const list = snap.docs.map((d) => d.data() as FormResponse);
           list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          this.localResponses = list;
-          localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(list));
+          this.setScopedResponses(list, ownerId);
           callback(filterFn(list));
         },
         (err) => {
-          console.warn('Real-time responses listener notice (using local fallback):', err);
-          callback(filterFn(this.localResponses));
+          console.warn('Real-time responses listener notice:', err);
+          callback(filterFn(this.getScopedResponses(ownerId)));
         }
       );
-      return unsub;
-    } catch (e) {
+    } catch {
       return () => {};
     }
   }
 
-  subscribeSiteSettings(callback: (settings: SiteSettings) => void): () => void {
-    callback(this.siteSettings);
+  subscribeEmailLogs(callback: (logs: EmailLog[]) => void, ownerId?: string): () => void {
+    callback(this.getScopedEmailLogs(ownerId));
     try {
-      const unsub = onSnapshot(
-        doc(db, 'settings', 'site'),
+      const q = ownerId
+        ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
+        : collection(db, 'email_logs');
+      return onSnapshot(
+        q,
         (snap) => {
-          if (snap.exists()) {
-            const data = { ...DEFAULT_SITE_SETTINGS, ...(snap.data() as SiteSettings) };
-            this.siteSettings = data;
-            localStorage.setItem(LOCAL_SITE_SETTINGS_KEY, JSON.stringify(data));
-            callback(data);
-          }
+          const list = snap.docs.map((d) => d.data() as EmailLog);
+          list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+          this.setScopedEmailLogs(list, ownerId);
+          callback(list);
         },
         () => {
-          callback(this.siteSettings);
+          callback(this.getScopedEmailLogs(ownerId));
         }
       );
-      return unsub;
-    } catch (e) {
+    } catch {
       return () => {};
     }
   }
 
-  subscribeEmailLogs(callback: (logs: EmailLog[]) => void): () => void {
-    callback(this.localEmailLogs);
-    try {
-      const unsub = onSnapshot(
-        collection(db, 'email_logs'),
-        (snap) => {
-          if (!snap.empty) {
-            const list = snap.docs.map((d) => d.data() as EmailLog);
-            list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-            this.localEmailLogs = list;
-            localStorage.setItem(LOCAL_EMAIL_LOGS_KEY, JSON.stringify(list));
-            callback(list);
-          }
-        },
-        () => {
-          callback(this.localEmailLogs);
-        }
-      );
-      return unsub;
-    } catch (e) {
-      return () => {};
-    }
-  }
+  // =========================================================================
+  // BACKUP & RESTORE
+  // =========================================================================
 
-  // Backup & Restore System with Safe Fallback
-  async exportFullBackup(): Promise<string> {
+  async exportFullBackup(ownerId?: string): Promise<string> {
     const [forms, responses, emailLogs, siteSettings] = await Promise.all([
-      this.getForms(),
-      this.getResponses(),
-      this.getEmailLogs(),
-      this.getSiteSettings(),
+      this.getForms(ownerId),
+      this.getResponses(undefined, ownerId),
+      this.getEmailLogs(ownerId),
+      this.getSiteSettings(ownerId),
     ]);
 
     const backupPayload = {
-      version: '2.0',
+      version: '2.1',
+      scope: ownerId || 'universal_admin',
       exportedAt: new Date().toISOString(),
       siteSettings,
       forms,
@@ -1219,7 +1893,8 @@ class DatabaseService {
   }
 
   async restoreFromBackup(
-    jsonString: string
+    jsonString: string,
+    ownerId?: string
   ): Promise<{ success: boolean; formsCount: number; responsesCount: number; message: string }> {
     try {
       const parsed = JSON.parse(jsonString);
@@ -1228,32 +1903,53 @@ class DatabaseService {
       }
 
       if (Array.isArray(parsed.forms) && parsed.forms.length > 0) {
-        this.localForms = parsed.forms;
-        localStorage.setItem(LOCAL_FORMS_KEY, JSON.stringify(parsed.forms));
-        for (const f of parsed.forms) {
-          await setDoc(doc(db, 'forms', f.id), f).catch(() => {});
+        const scopedForms = parsed.forms.map((f: EventForm) =>
+          ownerId ? { ...f, ownerId } : f
+        );
+        this.setScopedForms(scopedForms, ownerId);
+        for (const f of scopedForms) {
+          await setDoc(doc(db, 'forms', f.id), cleanForFirestore(f)).catch(() => {});
         }
       }
 
       if (Array.isArray(parsed.responses) && parsed.responses.length > 0) {
-        this.localResponses = parsed.responses;
-        localStorage.setItem(LOCAL_RESPONSES_KEY, JSON.stringify(parsed.responses));
-        for (const r of parsed.responses) {
-          await setDoc(doc(db, 'responses', r.id), r).catch(() => {});
+        const scopedResponses = parsed.responses.map((r: FormResponse) =>
+          ownerId ? { ...r, ownerId } : r
+        );
+        this.setScopedResponses(scopedResponses, ownerId);
+        for (const r of scopedResponses) {
+          await setDoc(doc(db, 'responses', r.id), cleanForFirestore(r)).catch(() => {});
+          if (r.reference) {
+            await setDoc(
+              doc(db, 'pass_lookups', r.reference.toUpperCase()),
+              cleanForFirestore({
+                reference: r.reference.toUpperCase(),
+                responseId: r.id,
+                formId: r.formId,
+                formSlug: r.formSlug || '',
+                formTitle: r.formTitle || '',
+                ownerId: r.ownerId || ownerId || 'admin-1',
+                fullName: r.fullName || 'Attendee',
+                parent_registration_id: r.parent_registration_id || null,
+                childReferences: [],
+                status: r.status || 'confirmed',
+                checkedIn: Boolean(r.checkedIn),
+                createdAt: r.createdAt || new Date().toISOString(),
+              })
+            ).catch(() => {});
+          }
         }
       }
 
       if (parsed.siteSettings) {
-        this.siteSettings = { ...DEFAULT_SITE_SETTINGS, ...parsed.siteSettings };
-        localStorage.setItem(LOCAL_SITE_SETTINGS_KEY, JSON.stringify(this.siteSettings));
-        await setDoc(doc(db, 'settings', 'site'), this.siteSettings).catch(() => {});
+        await this.saveSiteSettings(parsed.siteSettings, ownerId);
       }
 
       return {
         success: true,
         formsCount: parsed.forms?.length || 0,
         responsesCount: parsed.responses?.length || 0,
-        message: 'Database backup restored successfully into Cloud Firestore and local storage',
+        message: 'Database backup restored successfully into Cloud Firestore',
       };
     } catch (e: any) {
       return {
@@ -1265,21 +1961,19 @@ class DatabaseService {
     }
   }
 
-  // Knowledge Base Management per Event (Robust Local Storage + Firestore Persistence without demo reversion)
+  // =========================================================================
+  // KNOWLEDGE BASE & HELP DESK
+  // =========================================================================
+
   async getKnowledgeBase(eventIdOrSlug: string): Promise<EventKnowledgeBase | null> {
     if (!eventIdOrSlug) return null;
 
     let kb: EventKnowledgeBase | null = null;
-
-    // 1. Get associated form details to know both id and slug
     const form = await this.getFormBySlug(eventIdOrSlug);
     const formId = form?.id || eventIdOrSlug;
     const formSlug = form?.slug || eventIdOrSlug;
-
-    // Keys to check in priority order
     const keysToCheck = Array.from(new Set([eventIdOrSlug, formId, formSlug])).filter(Boolean);
 
-    // 2. Check LocalStorage cache first for any of these keys
     for (const key of keysToCheck) {
       try {
         const stored = localStorage.getItem(`eventform_kb_${key}`);
@@ -1289,20 +1983,20 @@ class DatabaseService {
             kb = parsed;
             break;
           } else if (!kb) {
-            kb = parsed; // keep as candidate
+            kb = parsed;
           }
         }
-      } catch (e) {}
+      } catch {
+        // ignore
+      }
     }
 
-    // 3. Check Firestore for any of these keys
     for (const key of keysToCheck) {
       try {
         const docSnap = await getDoc(doc(db, 'knowledge_bases', key));
         if (docSnap.exists()) {
           const remoteKb = docSnap.data() as EventKnowledgeBase;
           if (remoteKb) {
-            // If remote has faqs or sections or overview, take it over a blank candidate
             if (remoteKb.faqs?.length || remoteKb.sections?.length || remoteKb.overview) {
               kb = remoteKb;
               break;
@@ -1311,34 +2005,34 @@ class DatabaseService {
             }
           }
         }
-      } catch (e) {
-        console.warn(`Firestore getKnowledgeBase read warning for key ${key}:`, e);
+      } catch {
+        // ignore
       }
     }
 
-    // 4. If still not found, generate template and save
-    if (!kb) {
-      if (form) {
-        kb = {
-          eventId: form.id,
-          eventSlug: form.slug,
-          eventTitle: form.title,
-          overview: form.description || '',
-          venueDetails: form.eventLocation || '',
-          scheduleDetails: '',
-          dressCode: '',
-          contactPhone: '',
-          contactEmail: form.ownerEmail || '',
-          whatsappLink: '',
-          socialLink: '',
-          fallbackMessage: 'For further assistance, please contact the organizers.',
-          fallbackLink: '',
-          sections: [],
-          faqs: [],
-          contacts: [],
-          updatedAt: new Date().toISOString(),
-        };
-        await this.saveKnowledgeBase(kb);
+    if (!kb && form) {
+      kb = {
+        eventId: form.id,
+        eventSlug: form.slug,
+        eventTitle: form.title,
+        ownerId: form.ownerId,
+        overview: form.description || '',
+        venueDetails: form.eventLocation || '',
+        scheduleDetails: '',
+        dressCode: '',
+        contactPhone: '',
+        contactEmail: form.ownerEmail || '',
+        whatsappLink: '',
+        socialLink: '',
+        fallbackMessage: 'For further assistance, please contact the organizers.',
+        fallbackLink: '',
+        sections: [],
+        faqs: [],
+        contacts: [],
+        updatedAt: new Date().toISOString(),
+      };
+      if (auth.currentUser) {
+        await this.saveKnowledgeBase(kb).catch(() => {});
       }
     }
 
@@ -1350,43 +2044,40 @@ class DatabaseService {
         kb.eventId = form.id;
         kb.eventSlug = form.slug;
         kb.eventTitle = form.title;
+        if (!kb.ownerId) kb.ownerId = form.ownerId;
       }
-      // Cache locally under both keys
       try {
         localStorage.setItem(`eventform_kb_${kb.eventId}`, JSON.stringify(kb));
         if (kb.eventSlug) {
           localStorage.setItem(`eventform_kb_${kb.eventSlug}`, JSON.stringify(kb));
         }
-      } catch (e) {}
+      } catch {
+        // ignore
+      }
     }
 
     return kb;
   }
 
   async saveKnowledgeBase(kb: EventKnowledgeBase): Promise<EventKnowledgeBase> {
+    const form = await this.getFormBySlug(kb.eventId);
     const updatedKb: EventKnowledgeBase = {
       ...kb,
+      eventSlug: kb.eventSlug || form?.slug || kb.eventSlug,
+      eventTitle: kb.eventTitle || form?.title || kb.eventTitle,
+      ownerId: kb.ownerId || form?.ownerId || auth.currentUser?.uid || 'admin-1',
       updatedAt: new Date().toISOString(),
     };
 
-    // Make sure eventSlug and eventTitle are set
-    if (!updatedKb.eventSlug || !updatedKb.eventTitle) {
-      const form = await this.getFormBySlug(updatedKb.eventId);
-      if (form) {
-        if (!updatedKb.eventSlug) updatedKb.eventSlug = form.slug;
-        if (!updatedKb.eventTitle) updatedKb.eventTitle = form.title;
-      }
-    }
-
-    // Save to local storage under both ID and Slug
     try {
       localStorage.setItem(`eventform_kb_${updatedKb.eventId}`, JSON.stringify(updatedKb));
       if (updatedKb.eventSlug) {
         localStorage.setItem(`eventform_kb_${updatedKb.eventSlug}`, JSON.stringify(updatedKb));
       }
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
-    // Strict persistence write to Firestore under both ID and Slug
     try {
       const cleaned = cleanForFirestore(updatedKb);
       await setDoc(doc(db, 'knowledge_bases', updatedKb.eventId), cleaned);
@@ -1394,7 +2085,7 @@ class DatabaseService {
         await setDoc(doc(db, 'knowledge_bases', updatedKb.eventSlug), cleaned);
       }
     } catch (e) {
-      console.warn('Firestore saveKnowledgeBase warning (persisted in local storage):', e);
+      console.warn('Firestore saveKnowledgeBase warning:', e);
     }
 
     return updatedKb;
@@ -1404,26 +2095,22 @@ class DatabaseService {
     try {
       localStorage.removeItem(`eventform_kb_${eventIdOrSlug}`);
       await deleteDoc(doc(db, 'knowledge_bases', eventIdOrSlug)).catch(() => {});
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
   }
 
   async clearKnowledgeBaseContents(eventId: string): Promise<void> {
     try {
       const kb = await this.getKnowledgeBase(eventId);
       if (kb) {
-        const clearedKb = {
-          ...kb,
-          faqs: [],
-          sections: [],
-        };
-        await this.saveKnowledgeBase(clearedKb);
+        await this.saveKnowledgeBase({ ...kb, faqs: [], sections: [] });
       }
     } catch (e) {
       console.error('Failed to clear KB contents:', e);
     }
   }
 
-  // Help Desk User & Response Analytics Tracking
   async recordHelpDeskInteraction(
     eventId: string,
     isNewUser: boolean = false,
@@ -1431,19 +2118,21 @@ class DatabaseService {
     answer: string = ''
   ): Promise<{ uniqueUsers: number; responsesDelivered: number }> {
     const key = `helpdesk_stats_${eventId}`;
-    let stats = { uniqueUsers: 24, responsesDelivered: 89 };
+    let stats = { uniqueUsers: 0, responsesDelivered: 0 };
     try {
       const stored = localStorage.getItem(key);
       if (stored) stats = JSON.parse(stored);
-      
+
       stats.responsesDelivered += 1;
       if (isNewUser) stats.uniqueUsers += 1;
-
       localStorage.setItem(key, JSON.stringify(stats));
 
       if (question && answer) {
+        const parentForm = await this.getFormBySlug(eventId).catch(() => null);
+        const ownerId = parentForm?.ownerId || 'admin-1';
         const interaction = {
           id: `int-${Date.now()}`,
+          ownerId,
           question,
           answer,
           timestamp: new Date().toISOString(),
@@ -1453,42 +2142,51 @@ class DatabaseService {
         existingInts.unshift(interaction);
         localStorage.setItem(intKey, JSON.stringify(existingInts));
 
-        setDoc(doc(db, 'helpdesk_analytics', eventId), stats, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'helpdesk_analytics', eventId), { ...stats, ownerId }, { merge: true }).catch(() => {});
         setDoc(doc(db, 'helpdesk_analytics', eventId, 'interactions', interaction.id), interaction).catch(() => {});
       }
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
     return stats;
   }
 
   async getHelpDeskStats(eventId: string): Promise<{ uniqueUsers: number; responsesDelivered: number }> {
     const key = `helpdesk_stats_${eventId}`;
-    let stats = { uniqueUsers: 28, responsesDelivered: 146 };
+    let stats = { uniqueUsers: 0, responsesDelivered: 0 };
     try {
-      const stored = localStorage.getItem(key);
-      if (stored) {
-        stats = JSON.parse(stored);
+      const docSnap = await getDoc(doc(db, 'helpdesk_analytics', eventId));
+      if (docSnap.exists()) {
+        stats = docSnap.data() as any;
+        localStorage.setItem(key, JSON.stringify(stats));
       } else {
-        const docSnap = await getDoc(doc(db, 'helpdesk_analytics', eventId));
-        if (docSnap.exists()) {
-          stats = docSnap.data() as any;
-          localStorage.setItem(key, JSON.stringify(stats));
-        } else {
-          localStorage.setItem(key, JSON.stringify(stats));
-        }
+        const stored = localStorage.getItem(key);
+        if (stored) stats = JSON.parse(stored);
       }
-    } catch (e) {}
+    } catch {
+      try {
+        const stored = localStorage.getItem(key);
+        if (stored) stats = JSON.parse(stored);
+      } catch {
+        // ignore
+      }
+    }
     return stats;
   }
 
-  async getHelpDeskInteractions(eventId: string): Promise<any[]> {
+  async getHelpDeskInteractions(eventId: string, ownerId?: string): Promise<any[]> {
     let list: any[] = [];
     try {
       const stored = localStorage.getItem(`eventform_interactions_${eventId}`);
       if (stored) list = JSON.parse(stored);
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     try {
-      const snap = await getDocs(collection(db, 'helpdesk_analytics', eventId, 'interactions'));
+      const colRef = collection(db, 'helpdesk_analytics', eventId, 'interactions');
+      const q = ownerId ? query(colRef, where('ownerId', '==', ownerId)) : colRef;
+      const snap = await getDocs(q);
       const remote = snap.docs.map((d) => d.data());
       if (remote.length > 0) {
         const map = new Map();
@@ -1497,17 +2195,21 @@ class DatabaseService {
         });
         list = Array.from(map.values());
       }
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }
 
-  // Support Requests
   async saveSupportRequest(request: { eventId: string; name: string; email: string; query: string }): Promise<any> {
     const id = `sup-${Date.now()}`;
+    const parentForm = await this.getFormBySlug(request.eventId).catch(() => null);
+    const ownerId = parentForm?.ownerId || 'admin-1';
     const reqData = {
       ...request,
       id,
+      ownerId,
       status: 'pending',
       timestamp: new Date().toISOString(),
     };
@@ -1516,24 +2218,32 @@ class DatabaseService {
       const existing = JSON.parse(localStorage.getItem(key) || '[]');
       existing.unshift(reqData);
       localStorage.setItem(key, JSON.stringify(existing));
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     try {
       await setDoc(doc(db, 'forms', request.eventId, 'support_requests', id), reqData);
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     return reqData;
   }
 
-  async getSupportRequests(eventId: string): Promise<any[]> {
+  async getSupportRequests(eventId: string, ownerId?: string): Promise<any[]> {
     let list: any[] = [];
     try {
       const stored = localStorage.getItem(`eventform_support_requests_${eventId}`);
       if (stored) list = JSON.parse(stored);
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     try {
-      const snap = await getDocs(collection(db, 'forms', eventId, 'support_requests'));
+      const colRef = collection(db, 'forms', eventId, 'support_requests');
+      const q = ownerId ? query(colRef, where('ownerId', '==', ownerId)) : colRef;
+      const snap = await getDocs(q);
       const remote = snap.docs.map((d) => d.data());
       if (remote.length > 0) {
         const map = new Map();
@@ -1542,7 +2252,9 @@ class DatabaseService {
         });
         list = Array.from(map.values());
       }
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }
@@ -1553,14 +2265,134 @@ class DatabaseService {
       const existing = JSON.parse(localStorage.getItem(key) || '[]');
       const updated = existing.map((r: any) => (r.id === id ? { ...r, status } : r));
       localStorage.setItem(key, JSON.stringify(updated));
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
 
     try {
       await updateDoc(doc(db, 'forms', eventId, 'support_requests', id), { status });
-    } catch (e) {}
+    } catch {
+      // ignore
+    }
+  }
+
+  async getPlatformSupportTickets(ownerId?: string): Promise<any[]> {
+    let list: any[] = [];
+    try {
+      const stored = localStorage.getItem('eventform_platform_support_tickets');
+      if (stored) list = JSON.parse(stored);
+    } catch {
+      // ignore
+    }
+
+    try {
+      const colRef = collection(db, 'platform_support_tickets');
+      const q = ownerId ? query(colRef, where('ownerId', '==', ownerId)) : colRef;
+      const snap = await getDocs(q);
+      const remote = snap.docs.map((d) => d.data());
+      if (remote.length > 0) {
+        const map = new Map();
+        [...remote, ...list].forEach((item) => {
+          if (item && item.id) map.set(item.id, item);
+        });
+        list = Array.from(map.values());
+      }
+    } catch {
+      // ignore
+    }
+
+    return list.sort((a, b) => new Date(b.createdAt || b.timestamp || 0).getTime() - new Date(a.createdAt || a.timestamp || 0).getTime());
+  }
+
+  async savePlatformSupportTicket(ticket: any): Promise<void> {
+    try {
+      const stored = localStorage.getItem('eventform_platform_support_tickets');
+      const list = stored ? JSON.parse(stored) : [];
+      const index = list.findIndex((t: any) => t.id === ticket.id);
+      if (index >= 0) {
+        list[index] = ticket;
+      } else {
+        list.unshift(ticket);
+      }
+      localStorage.setItem('eventform_platform_support_tickets', JSON.stringify(list));
+    } catch {
+      // ignore
+    }
+
+    try {
+      await setDoc(doc(db, 'platform_support_tickets', ticket.id), ticket, { merge: true });
+    } catch {
+      // ignore
+    }
+  }
+
+  async getPlatformUpdates(): Promise<any[]> {
+    let list: any[] = [
+      {
+        id: 'update-1',
+        title: 'EventForm 2026 Production Release with Universal Admin Support',
+        version: 'v2.6.0',
+        date: '2026-12-01',
+        description: 'New robust support ticketing system, direct Universal Admin management for isholafelix609@gmail.com, AES-256 Gmail App Password vault, and interactive walkthrough video guides.',
+        type: 'major',
+      },
+      {
+        id: 'update-2',
+        title: 'Enhanced QR Pass Verification & Attendee Portal',
+        version: 'v2.5.4',
+        date: '2026-11-20',
+        description: 'Self-service attendee pass lookup with EVT-2026 verification codes and live door check-in analytics.',
+        type: 'feature',
+      }
+    ];
+    try {
+      const stored = localStorage.getItem('eventform_platform_updates');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed.length > 0) list = parsed;
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const snap = await getDocs(collection(db, 'platform_updates'));
+      const remote = snap.docs.map((d) => d.data());
+      if (remote.length > 0) {
+        const map = new Map();
+        [...remote, ...list].forEach((item) => {
+          if (item && item.id) map.set(item.id, item);
+        });
+        list = Array.from(map.values());
+      }
+    } catch {
+      // ignore
+    }
+
+    return list.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+  }
+
+  async savePlatformUpdate(update: any): Promise<void> {
+    try {
+      const stored = localStorage.getItem('eventform_platform_updates');
+      const list = stored ? JSON.parse(stored) : [];
+      const index = list.findIndex((u: any) => u.id === update.id);
+      if (index >= 0) {
+        list[index] = update;
+      } else {
+        list.unshift(update);
+      }
+      localStorage.setItem('eventform_platform_updates', JSON.stringify(list));
+    } catch {
+      // ignore
+    }
+
+    try {
+      await setDoc(doc(db, 'platform_updates', update.id), update, { merge: true });
+    } catch {
+      // ignore
+    }
   }
 }
-
-
 
 export const dbService = new DatabaseService();

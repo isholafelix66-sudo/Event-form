@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { EventForm, FormResponse, EmailLog, SMTPSettings } from '../types';
-import { dbService } from '../services/db';
+import { dbService, DEFAULT_SMTP_SETTINGS, getAuthHeaders } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Mail,
@@ -20,46 +20,174 @@ import {
   Calendar,
   MapPin,
   User,
-  Check,
   Flame,
-  Bell,
   Zap,
-  ChevronRight
+  RefreshCw,
 } from 'lucide-react';
 
 export interface EmailCentreProps {
   initialFormId?: string | null;
   initialTemplate?: string | null;
+  ownerId?: string;
+  ownerEmail?: string;
+  isUniversalAdmin?: boolean;
 }
+
+const formatEventDateLabel = (eventDate?: string): string => {
+  if (!eventDate) return 'Schedule to be announced';
+  const d = new Date(eventDate);
+  if (isNaN(d.getTime())) return eventDate;
+  return d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+};
+
+const summarizeEventDescription = (description?: string): string => {
+  if (!description || !description.trim()) return '';
+  const clean = description.replace(/\s+/g, ' ').trim();
+  if (clean.length <= 220) return clean;
+  return `${clean.slice(0, 217).trim()}...`;
+};
+
+const buildEventTemplateContent = (
+  type: string,
+  targetForm?: EventForm | null
+): { subject: string; body: string } => {
+  const eventName = targetForm?.title?.trim() || '{{event_title}}';
+  const descExcerpt = summarizeEventDescription(targetForm?.description);
+  const confirmationNote = targetForm?.confirmationMessage?.trim();
+
+  if (type === 'reminder_2days') {
+    return {
+      subject: `⏳ 2 Days to Go! ${eventName} – Important Arrival & Gate Information`,
+      body: `Dear {{name}},\n\nWe are officially 2 DAYS AWAY from {{event_title}}! The anticipation is high, and our teams are making final preparations to welcome you for an unforgettable, life-transforming time.\n\nEVENT SCHEDULE & LOCATION:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nIMPORTANT PREPARATION & ARRIVAL CHECKLIST:\n1. Fast-Track Check-In: Please have your Reference Code ({{reference}}) or your Digital QR Pass ready on your phone upon arrival at the gate.\n2. Family & Child Registrations: If you registered children or family members under your code, please ensure they arrive with you or have their respective pass codes ready.\n3. Arrive Early: Doors open 45 minutes prior to start time. Seating is on a first-arrival basis.\n4. Venue & Parking: On-site parking stewards will be stationed at {{event_location}} to guide you upon arrival.\n5. Spiritual Preparation: Come with an open heart, expectant for a mighty move of God!\n\nWe cannot wait to worship together with you!\n\nWarm regards,\n{{event_title}} Organizing Committee`,
+    };
+  }
+
+  if (type === 'reminder_1day') {
+    return {
+      subject: `🔥 Tomorrow! 1 Day to Go for ${eventName} – Final Event Details`,
+      body: `Dear {{name}},\n\nTOMORROW IS THE BIG DAY! In less than 24 hours, {{event_title}} will officially begin.\n\nYour registration is confirmed, your seat is ready, and we cannot wait to worship together!\n\nFINAL EVENT COUNTDOWN:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nFINAL CHECKLIST FOR TOMORROW:\n• Keep your Pass Reference ({{reference}}) handy for instant badge/wristband collection at the check-in desk.\n• Beat the Queue: Doors open 45 minutes before start time. Arrive early to secure your preferred seats.\n• Child & Youth Registrations: Dedicated family check-in desks will be operational from door-open time.\n• Parking & Transit: Free parking is available on-site. Public transport connections are within a short walk of {{event_location}}.\n• Need assistance? Look for our official ushering and protocol team members upon arrival.\n\nSee you tomorrow at {{event_location}}!\n\nWith love and expectation,\n{{event_title}} Organizing Committee`,
+    };
+  }
+
+  if (type === 'reminder_dday') {
+    return {
+      subject: `🎉 TODAY IS THE DAY! ${eventName} is Here – Doors Open Soon!`,
+      body: `Dear {{name}},\n\nTHE WAIT IS OVER – TODAY IS THE DAY!\n\n{{event_title}} is taking place TODAY, and our teams are on site eagerly waiting to welcome you through the doors!\n\nYOUR ACCESS PASS FOR TODAY:\n🎟️ Reference Code: {{reference}}\n📍 Venue: {{event_location}}\n⏰ Schedule: {{event_date}}\n\nON-SITE ARRIVAL INSTRUCTIONS:\n• Doors open shortly. Please arrive early for hassle-free check-in.\n• Show your Reference Code ({{reference}}) or QR code to any usher or check-in officer at the front desk.\n• If you need any assistance upon arrival, our welcoming team wearing official badges is ready to help.\n\nTravel safely, and let's encounter God together today!\n\nSee you in a few moments,\n{{event_title}} Team`,
+    };
+  }
+
+  if (type === 'reminder') {
+    return {
+      subject: `Event Reminder: ${eventName} is Coming Up`,
+      body: [
+        `Hello {{name}},`,
+        ``,
+        `This is a reminder that {{event_title}} is scheduled for {{event_date}} at {{event_location}}.`,
+        descExcerpt ? `\nAbout this event:\n${descExcerpt}` : '',
+        ``,
+        `Your Pass Reference: {{reference}}`,
+        ``,
+        `Please have your reference code or digital QR ticket ready at check-in for smooth entry.`,
+        ``,
+        `Warm regards,`,
+        `${eventName} Organizing Team`,
+      ]
+        .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+        .join('\n'),
+    };
+  }
+
+  if (type === 'directions') {
+    return {
+      subject: `Venue & Check-In Guide: ${eventName}`,
+      body: [
+        `Dear {{name}},`,
+        ``,
+        `Here are your arrival and venue details for {{event_title}}.`,
+        ``,
+        `📅 Schedule: {{event_date}}`,
+        `📍 Venue: {{event_location}}`,
+        `🎟️ Reference Code: {{reference}}`,
+        descExcerpt ? `\nEvent Notes:\n${descExcerpt}` : '',
+        ``,
+        `Upon arrival at {{event_location}}, follow the check-in signage and present your QR pass or reference code at the registration desk.`,
+        ``,
+        `We look forward to seeing you there!`,
+        `${eventName} Team`,
+      ]
+        .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+        .join('\n'),
+    };
+  }
+
+  if (type === 'thankyou') {
+    return {
+      subject: `Thank You for Attending ${eventName}`,
+      body: [
+        `Dear {{name}},`,
+        ``,
+        `Thank you for joining us at {{event_title}} (${targetForm?.eventLocation ? targetForm.eventLocation : '{{event_location}}'})!`,
+        ``,
+        `Your registered pass reference was {{reference}}. We appreciate your participation and hope the experience was valuable.`,
+        ``,
+        `Stay connected for upcoming events and announcements.`,
+        ``,
+        `Best regards,`,
+        `${eventName} Organizing Team`,
+      ].join('\n'),
+    };
+  }
+
+  // Default: Event-tailored Registration Confirmation & Pass
+  return {
+    subject: `Registration Confirmed: ${eventName}`,
+    body: [
+      `Dear {{name}},`,
+      ``,
+      confirmationNote ||
+        `Your registration for {{event_title}} is confirmed! Your pass reference is {{reference}}.`,
+      ``,
+      `📅 Date & Time: {{event_date}}`,
+      `📍 Venue: {{event_location}}`,
+      `🎟️ Pass Reference: {{reference}}`,
+      descExcerpt ? `\nEvent Overview:\n${descExcerpt}` : '',
+      ``,
+      `Please present your reference code or digital QR ticket at the check-in desk upon arrival.`,
+      ``,
+      `Best regards,`,
+      `${eventName} Organizing Team`,
+    ]
+      .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+      .join('\n'),
+  };
+};
 
 export const EmailCentre: React.FC<EmailCentreProps> = ({
   initialFormId = null,
   initialTemplate = null,
+  ownerId,
+  ownerEmail = '',
+  isUniversalAdmin = false,
 }) => {
   const { showToast } = useToast();
   const [forms, setForms] = useState<EventForm[]>([]);
   const [responses, setResponses] = useState<FormResponse[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
   const [smtpSettings, setSmtpSettings] = useState<SMTPSettings>({
-    host: 'smtp.gmail.com',
-    port: 587,
-    user: 'bsfijerubc@gmail.com',
-    pass: 'ztjsrtqoyicwlffk',
-    fromName: 'Event Notifications',
-    fromEmail: 'bsfijerubc@gmail.com',
-    enabled: true,
+    ...DEFAULT_SMTP_SETTINGS,
   });
 
   // Composer state
   const [recipientAudience, setRecipientAudience] = useState<'all' | 'form_specific' | 'unattended'>('form_specific');
   const [selectedFormId, setSelectedFormId] = useState<string>('');
+  const [selectedTemplateKey, setSelectedTemplateKey] = useState<string>('confirmation');
   const [subject, setSubject] = useState('Registration Confirmed: {{event_title}}');
   const [body, setBody] = useState(
-    'Dear {{name}},\n\nYour registration for {{event_title}} is confirmed! Your pass reference is {{reference}}.\n\nEvent Date: {{event_date}}\nVenue: {{event_location}}\n\nPlease present your digital QR pass at the entrance desk upon arrival.\n\nWarm regards,\nThe Event Organizing Committee'
+    'Dear {{name}},\n\nYour registration for {{event_title}} is confirmed! Your pass reference is {{reference}}.\n\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n\nPlease present your digital QR pass at the check-in desk upon arrival.\n\nBest regards,\nEvent Organizing Team'
   );
   const [sending, setSending] = useState(false);
   const [testEmailSending, setTestEmailSending] = useState(false);
-  const [verificationStatus, setVerificationStatus] = useState<'verified' | 'unverified' | 'failed' | 'testing'>('verified');
+  const [verificationStatus, setVerificationStatus] = useState<'verified' | 'unverified' | 'failed' | 'testing'>('unverified');
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Settings & Preview tab state
@@ -87,7 +215,29 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     }
   };
 
+  const applyTemplateToComposer = (
+    type: string,
+    overrideFormId?: string | null,
+    overrideForms?: EventForm[]
+  ) => {
+    const formsSource = overrideForms || forms;
+    const activeFormId = overrideFormId !== undefined ? overrideFormId : selectedFormId;
+    const currentForm = formsSource.find((f) => f.id === activeFormId) || formsSource[0] || null;
+    const generated = buildEventTemplateContent(type, currentForm);
+    setSelectedTemplateKey(type);
+    setSubject(generated.subject);
+    setBody(generated.body);
+  };
+
+  const handleSelectedFormChange = (newFormId: string) => {
+    setSelectedFormId(newFormId);
+    if (selectedTemplateKey !== 'custom') {
+      applyTemplateToComposer(selectedTemplateKey, newFormId, forms);
+    }
+  };
+
   const handleAutoPredictAndSend = async (targetFormIdParam?: string) => {
+    if (!isUniversalAdmin) return;
     const formIdToUse = targetFormIdParam || selectedFormId || forms[0]?.id;
     const targetForm = forms.find((f) => f.id === formIdToUse) || forms[0];
     if (!targetForm) {
@@ -98,7 +248,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     const predictedStage = predictReminderStage(targetForm.eventDate);
     setSelectedFormId(targetForm.id);
     setRecipientAudience('form_specific');
-    handleTemplateSelect(predictedStage, targetForm.id, forms);
+    applyTemplateToComposer(predictedStage, targetForm.id, forms);
 
     const stageLabel =
       predictedStage === 'reminder_2days'
@@ -117,39 +267,30 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     setStatusMessage(null);
 
     try {
-      const formDateStr = targetForm.eventDate
-        ? new Date(targetForm.eventDate).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
-        : 'Nov 28, 2026 at 6:00 PM';
-      const formLocationStr = targetForm.eventLocation || 'Grace Cathedral Auditorium, London';
-      const formTitleStr = targetForm.title || 'Worship Encounter';
-
-      let currentSubj = `⏳ 2 Days to Go! ${formTitleStr} – Important Arrival & Gate Information`;
-      let currentBody = `Dear {{name}},\n\nWe are officially 2 DAYS AWAY from {{event_title}}! The anticipation is high, and our teams are making final preparations to welcome you for an unforgettable, life-transforming time.\n\nEVENT SCHEDULE & LOCATION:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nIMPORTANT PREPARATION & ARRIVAL CHECKLIST:\n1. Fast-Track Check-In: Please have your Reference Code ({{reference}}) or your Digital QR Pass ready on your phone upon arrival at the gate.\n2. Family & Child Registrations: If you registered children or family members under your code, please ensure they arrive with you or have their respective pass codes ready.\n3. Arrive Early: Doors open 45 minutes prior to start time. Seating is on a first-arrival basis.\n4. Venue & Parking: On-site parking stewards will be stationed at {{event_location}} to guide you upon arrival.\n5. Spiritual Preparation: Come with an open heart, expectant for a mighty move of God!\n\nWe cannot wait to worship together with you!\n\nWarm regards,\n{{event_title}} Organizing Committee`;
-
-      if (predictedStage === 'reminder_1day') {
-        currentSubj = `🔥 Tomorrow! 1 Day to Go for ${formTitleStr} – Final Event Details`;
-        currentBody = `Dear {{name}},\n\nTOMORROW IS THE BIG DAY! In less than 24 hours, {{event_title}} will officially begin.\n\nYour registration is confirmed, your seat is ready, and we cannot wait to worship together!\n\nFINAL EVENT COUNTDOWN:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nFINAL CHECKLIST FOR TOMORROW:\n• Keep your Pass Reference ({{reference}}) handy for instant badge/wristband collection at the check-in desk.\n• Beat the Queue: Doors open 45 minutes before start time. Arrive early to secure your preferred seats.\n• Child & Youth Registrations: Dedicated family check-in desks will be operational from door-open time.\n• Parking & Transit: Free parking is available on-site. Public transport connections are within a short walk of {{event_location}}.\n• Need assistance? Look for our official ushering and protocol team members upon arrival.\n\nSee you tomorrow at {{event_location}}!\n\nWith love and expectation,\n{{event_title}} Organizing Committee`;
-      } else if (predictedStage === 'reminder_dday') {
-        currentSubj = `🎉 TODAY IS THE DAY! ${formTitleStr} is Here – Doors Open Soon!`;
-        currentBody = `Dear {{name}},\n\nTHE WAIT IS OVER – TODAY IS THE DAY!\n\n{{event_title}} is taking place TODAY, and our teams are on site eagerly waiting to welcome you through the doors!\n\nYOUR ACCESS PASS FOR TODAY:\n🎟️ Reference Code: {{reference}}\n📍 Venue: {{event_location}}\n⏰ Schedule: {{event_date}}\n\nON-SITE ARRIVAL INSTRUCTIONS:\n• Doors open shortly. Please arrive early for hassle-free check-in.\n• Show your Reference Code ({{reference}}) or QR code to any usher or check-in officer at the front desk.\n• If you need any assistance upon arrival, our welcoming team wearing official badges is ready to help.\n\nTravel safely, and let's encounter God together today!\n\nSee you in a few moments,\n{{event_title}} Team`;
-      }
+      const formDateStr = formatEventDateLabel(targetForm.eventDate);
+      const formLocationStr = targetForm.eventLocation || 'Venue details to follow';
+      const formTitleStr = targetForm.title || 'Event';
+      const templateContent = buildEventTemplateContent(predictedStage, targetForm);
 
       let successCount = 0;
       let skippedDuplicateCount = 0;
       let failedCount = 0;
       let lastError = '';
+      const sentInBatch = new Set<string>();
 
       const isDuplicateSent = (recipientEmail: string, subjectToCheck: string, formIdToCheck?: string): boolean => {
         if (!recipientEmail || !subjectToCheck) return false;
         const cleanEmail = recipientEmail.trim().toLowerCase();
         const cleanSubject = subjectToCheck.trim().toLowerCase();
+        const batchKey = `${cleanEmail}::${cleanSubject}`;
+        if (sentInBatch.has(batchKey)) return true;
 
         return emailLogs.some((log) => {
           if (log.status !== 'sent') return false;
-          const sameEmail = log.recipientEmail ? log.recipientEmail.toLowerCase() === cleanEmail : false;
+          const sameEmail = log.recipientEmail ? log.recipientEmail.trim().toLowerCase() === cleanEmail : false;
           const sameSubject = log.subject ? log.subject.trim().toLowerCase() === cleanSubject : false;
           const sameForm = !formIdToCheck || !log.formId || log.formId === formIdToCheck;
-          return (sameEmail || sameSubject) && sameForm;
+          return sameEmail && sameSubject && sameForm;
         });
       };
 
@@ -157,25 +298,23 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         const resp = targetList[i];
         if (!resp.email) continue;
 
-        const personalizedSubject = currentSubj
+        const personalizedSubject = templateContent.subject
           .replace(/{{name}}/g, resp.fullName || 'Delegate')
           .replace(/{{event_title}}/g, resp.formTitle || formTitleStr)
           .replace(/{{reference}}/g, resp.reference || '')
           .replace(/{{event_date}}/g, formDateStr)
           .replace(/{{event_location}}/g, formLocationStr);
 
-        // DUPLICATE SAFEGUARD: Skip sending if identical email content was already delivered to this recipient
         if (isDuplicateSent(resp.email, personalizedSubject, targetForm.id)) {
           skippedDuplicateCount++;
           continue;
         }
 
-        // Anti-spam queue delay (200ms stagger between recipient emails)
         if (i > 0) {
           await new Promise((r) => setTimeout(r, 200));
         }
 
-        const personalizedBody = currentBody
+        const personalizedBody = templateContent.body
           .replace(/{{name}}/g, resp.fullName || 'Delegate')
           .replace(/{{event_title}}/g, resp.formTitle || formTitleStr)
           .replace(/{{reference}}/g, resp.reference || '')
@@ -200,14 +339,17 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         `;
 
         try {
+          const authHeaders = await getAuthHeaders();
           const res = await fetch('/api/send-email', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({
+              formId: targetForm.id,
+              ownerId: targetForm.ownerId || ownerId || 'admin-1',
               host: smtpSettings.host,
               port: smtpSettings.port,
               user: smtpSettings.user,
-              pass: smtpSettings.pass,
+              ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
               fromEmail: smtpSettings.fromEmail,
               fromName: smtpSettings.fromName,
               to: resp.email,
@@ -219,6 +361,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           const data = await res.json();
           if (res.ok && data.success) {
             successCount++;
+            sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
             const singleSentLog = await dbService.addEmailLog({
               subject: personalizedSubject,
               recipientsCount: 1,
@@ -228,8 +371,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               status: 'sent',
               recipientType: 'single',
               recipientEmail: resp.email,
-              sender: smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com',
-            });
+              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
+            }, ownerId);
             setEmailLogs((prev) => [singleSentLog, ...prev]);
           } else {
             failedCount++;
@@ -244,8 +387,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               recipientType: 'single',
               recipientEmail: resp.email,
               errorMessage: data.error || 'SMTP delivery error',
-              sender: smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com',
-            });
+              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
+            }, ownerId);
             setEmailLogs((prev) => [singleFailedLog, ...prev]);
           }
         } catch (err: any) {
@@ -255,7 +398,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       }
 
       if (successCount > 0 || skippedDuplicateCount > 0) {
-        const msg = `⚡ Dispatch Complete: ${successCount} email(s) sent successfully${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate email(s) skipped (already delivered)` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
+        const msg = `Dispatch Complete: ${successCount} email(s) sent successfully${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate email(s) skipped (already delivered)` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
         setStatusMessage({ type: 'success', text: msg });
         showToast(msg, 'success');
       } else {
@@ -272,22 +415,22 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
   useEffect(() => {
     Promise.all([
-      dbService.getForms(),
-      dbService.getResponses(),
-      dbService.getEmailLogs(),
-      dbService.getSMTPSettings(),
+      dbService.getForms(ownerId),
+      dbService.getResponses(undefined, ownerId),
+      dbService.getEmailLogs(ownerId),
+      dbService.getSMTPSettings(ownerId),
     ]).then(([f, r, l, smtp]) => {
       setForms(f);
       setResponses(r);
       setEmailLogs(l);
       setSmtpSettings(smtp);
-      if (smtp.user && smtp.pass) {
+      if (smtp.user && (smtp.pass || smtp.hasPassword)) {
         setVerificationStatus('verified');
       } else {
         setVerificationStatus('unverified');
       }
 
-      // Priority: initialFormId -> hash query param -> worship encounter form -> first form
+      // Priority: initialFormId -> hash query param -> (Universal Admin only: worship form) -> first user form
       let targetFormId = initialFormId;
       const hash = window.location.hash;
       if (!targetFormId && hash.includes('form=')) {
@@ -295,23 +438,21 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         if (match) targetFormId = decodeURIComponent(match[1]);
       }
 
-      if (!targetFormId) {
-        const worshipForm = f.find(
-          (item) =>
-            item.title?.toLowerCase().includes('worship') ||
-            item.title?.toLowerCase().includes('encounter') ||
-            item.slug?.toLowerCase().includes('worship')
-        );
-        if (worshipForm) {
-          targetFormId = worshipForm.id;
-        } else if (f.length > 0) {
-          targetFormId = f[0].id;
+      if (!targetFormId || !f.some((item) => item.id === targetFormId)) {
+        if (isUniversalAdmin) {
+          const worshipForm = f.find(
+            (item) =>
+              item.title?.toLowerCase().includes('worship') ||
+              item.title?.toLowerCase().includes('encounter') ||
+              item.slug?.toLowerCase().includes('worship')
+          );
+          targetFormId = worshipForm ? worshipForm.id : f[0]?.id || '';
+        } else {
+          targetFormId = f[0]?.id || '';
         }
       }
 
-      if (targetFormId) {
-        setSelectedFormId(targetFormId);
-      }
+      setSelectedFormId(targetFormId || '');
 
       // Check initial template from props or hash
       let targetTemplate = initialTemplate;
@@ -320,11 +461,18 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         if (match) targetTemplate = decodeURIComponent(match[1]);
       }
 
-      if (targetTemplate) {
-        handleTemplateSelect(targetTemplate, targetFormId, f);
+      // Restrict countdown presets strictly to Universal Admin
+      if (
+        !isUniversalAdmin &&
+        targetTemplate &&
+        ['reminder_2days', 'reminder_1day', 'reminder_dday'].includes(targetTemplate)
+      ) {
+        targetTemplate = 'reminder';
       }
+
+      applyTemplateToComposer(targetTemplate || 'confirmation', targetFormId || '', f);
     });
-  }, [initialFormId, initialTemplate]);
+  }, [initialFormId, initialTemplate, ownerId, isUniversalAdmin]);
 
   const calculateTargetCount = (): number => {
     if (recipientAudience === 'all') {
@@ -342,7 +490,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   const handleSelectCountdownReminder = (
     type: 'reminder_2days' | 'reminder_1day' | 'reminder_dday'
   ) => {
-    // Priority: Worship Encounter form, or selected form, or first form
+    if (!isUniversalAdmin) return;
     const worshipForm = forms.find(
       (f) =>
         f.title?.toLowerCase().includes('worship') ||
@@ -355,86 +503,39 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     }
     setRecipientAudience('form_specific');
     setActiveTab('compose');
-    handleTemplateSelect(type, targetFormId, forms);
+    applyTemplateToComposer(type, targetFormId, forms);
     const label =
       type === 'reminder_2days'
         ? '⏳ 2 Days to Go'
         : type === 'reminder_1day'
         ? '🔥 1 Day to Go'
         : '🎉 D-Day (Today)';
-    const formTitle = forms.find((f) => f.id === targetFormId)?.title || 'Worship Encounter';
+    const formTitle = forms.find((f) => f.id === targetFormId)?.title || 'Event';
     showToast(`Loaded ${label} reminder preset for "${formTitle}"`, 'success');
   };
 
-  const handleTemplateSelect = (
-    type: string,
-    overrideFormId?: string | null,
-    overrideForms?: EventForm[]
-  ) => {
-    const formsList = overrideForms || forms;
-    const activeFormId = overrideFormId || selectedFormId;
-    const currentForm = formsList.find((f) => f.id === activeFormId) || formsList[0];
-    const eventName = currentForm?.title || 'Worship Encounter 3';
-
-    if (type === 'reminder_2days') {
-      setSubject(`⏳ 2 Days to Go! ${eventName} – Important Arrival & Gate Information`);
-      setBody(
-        `Dear {{name}},\n\nWe are officially 2 DAYS AWAY from {{event_title}}! The anticipation is high, and our teams are making final preparations to welcome you for an unforgettable, life-transforming time.\n\nEVENT SCHEDULE & LOCATION:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nIMPORTANT PREPARATION & ARRIVAL CHECKLIST:\n1. Fast-Track Check-In: Please have your Reference Code ({{reference}}) or your Digital QR Pass ready on your phone upon arrival at the gate.\n2. Family & Child Registrations: If you registered children or family members under your code, please ensure they arrive with you or have their respective pass codes ready.\n3. Arrive Early: Doors open 45 minutes prior to start time. Seating is on a first-arrival basis.\n4. Venue & Parking: On-site parking stewards will be stationed at {{event_location}} to guide you upon arrival.\n5. Spiritual Preparation: Come with an open heart, expectant for a mighty move of God!\n\nWe cannot wait to worship together with you!\n\nWarm regards,\n{{event_title}} Organizing Committee`
-      );
-    } else if (type === 'reminder_1day') {
-      setSubject(`🔥 Tomorrow! 1 Day to Go for ${eventName} – Final Event Details`);
-      setBody(
-        `Dear {{name}},\n\nTOMORROW IS THE BIG DAY! In less than 24 hours, {{event_title}} will officially begin.\n\nYour registration is confirmed, your seat is ready, and we cannot wait to worship together!\n\nFINAL EVENT COUNTDOWN:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nFINAL CHECKLIST FOR TOMORROW:\n• Keep your Pass Reference ({{reference}}) handy for instant badge/wristband collection at the check-in desk.\n• Beat the Queue: Doors open 45 minutes before start time. Arrive early to secure your preferred seats.\n• Child & Youth Registrations: Dedicated family check-in desks will be operational from door-open time.\n• Parking & Transit: Free parking is available on-site. Public transport connections are within a short walk of {{event_location}}.\n• Need assistance? Look for our official ushering and protocol team members upon arrival.\n\nSee you tomorrow at {{event_location}}!\n\nWith love and expectation,\n{{event_title}} Organizing Committee`
-      );
-    } else if (type === 'reminder_dday') {
-      setSubject(`🎉 TODAY IS THE DAY! ${eventName} is Here – Doors Open Soon!`);
-      setBody(
-        `Dear {{name}},\n\nTHE WAIT IS OVER – TODAY IS THE DAY!\n\n{{event_title}} is taking place TODAY, and our teams are on site eagerly waiting to welcome you through the doors!\n\nYOUR ACCESS PASS FOR TODAY:\n🎟️ Reference Code: {{reference}}\n📍 Venue: {{event_location}}\n⏰ Schedule: {{event_date}}\n\nON-SITE ARRIVAL INSTRUCTIONS:\n• Doors open shortly. Please arrive early for hassle-free check-in.\n• Show your Reference Code ({{reference}}) or QR code to any usher or check-in officer at the front desk.\n• If you need any assistance upon arrival, our welcoming team wearing official badges is ready to help.\n\nTravel safely, and let's encounter God together today!\n\nSee you in a few moments,\n{{event_title}} Team`
-      );
-    } else if (type === 'confirmation') {
-      setSubject(`Registration Confirmed: ${eventName}`);
-      setBody(
-        `Dear {{name}},\n\nYour official registration for {{event_title}} is confirmed! Your pass reference is {{reference}}.\n\n📅 Date: {{event_date}}\n📍 Location: {{event_location}}\n\nPlease have your reference code or digital QR ticket ready at the entry desk.\n\nWe look forward to welcoming you!\n\nBest regards,\nEvent Management Team`
-      );
-    } else if (type === 'reminder') {
-      setSubject(`Event Reminder: ${eventName} is Coming Up!`);
-      setBody(
-        `Hello {{name}},\n\nThis is a friendly reminder that {{event_title}} takes place on {{event_date}} at {{event_location}}.\n\nYour Pass Reference: {{reference}}\n\nDoors open early for registration check-in. Safe travels!\n\nWarm regards,\nOrganizing Committee`
-      );
-    } else if (type === 'directions') {
-      setSubject(`Venue & Access Information: ${eventName}`);
-      setBody(
-        `Dear {{name}},\n\nHere are the arrival directions for {{event_title}} at {{event_location}}.\n\nReference Code: {{reference}}\nEvent Schedule: {{event_date}}\n\nUpon arrival, follow the registration signs to the main hall.\n\nSee you soon!`
-      );
-    } else if (type === 'thankyou') {
-      setSubject(`Thank You for Attending ${eventName}!`);
-      setBody(
-        `Dear {{name}},\n\nThank you for participating in {{event_title}}! We hope you had an inspiring experience.\n\nYour Reference Code was: {{reference}}.\n\nWe would love to hear your thoughts and feedback.\n\nWarm regards,\nEvent Team`
-      );
+  const handleTemplateSelect = (type: string) => {
+    applyTemplateToComposer(type, selectedFormId, forms);
+    const activeForm = forms.find((f) => f.id === selectedFormId);
+    if (activeForm) {
+      showToast(`Tailored template loaded for "${activeForm.title}"`, 'info');
     }
   };
 
   // Resolve sample placeholder values for live preview
   const getSampleData = () => {
     const selectedForm = forms.find((f) => f.id === selectedFormId) || forms[0];
-    const sampleResp = responses.find((r) => r.formId === selectedFormId) || responses[0] || {
-      fullName: 'Felix Ishola',
-      email: 'isholafelix77@gmail.com',
-      reference: 'EVT-2026-W301',
-    };
+    const sampleResp =
+      responses.find((r) => (selectedForm ? r.formId === selectedForm.id : true)) ||
+      responses[0];
 
     return {
-      name: sampleResp.fullName || 'Felix Ishola',
-      email: sampleResp.email || 'isholafelix77@gmail.com',
-      event_title: selectedForm?.title || 'Worship Encounter 3',
-      reference: sampleResp.reference || 'EVT-2026-W301',
-      event_date: selectedForm?.eventDate
-        ? new Date(selectedForm.eventDate).toLocaleString('en-US', {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-          })
-        : 'Nov 28, 2026 at 6:00 PM',
-      event_location: selectedForm?.eventLocation || 'Grace Cathedral Auditorium, London',
+      name: sampleResp?.fullName || 'Jordan Taylor',
+      email: sampleResp?.email || ownerEmail || 'attendee@example.com',
+      event_title: selectedForm?.title || 'Your Event',
+      reference: sampleResp?.reference || 'EVT-2026-0001',
+      event_date: formatEventDateLabel(selectedForm?.eventDate),
+      event_location: selectedForm?.eventLocation || 'Venue details to follow',
       themeColor: selectedForm?.themeColor || '#4f46e5',
     };
   };
@@ -480,31 +581,26 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     setStatusMessage(null);
 
     try {
-      const targetForm = forms.find((f) => f.id === selectedFormId);
-      const formDateStr = targetForm?.eventDate
-        ? new Date(targetForm.eventDate).toLocaleString('en-US', {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-          })
-        : 'Nov 28, 2026 at 6:00 PM';
-      const formLocationStr = targetForm?.eventLocation || 'Grace Cathedral Auditorium, London';
-      const formTitleStr = targetForm?.title || 'Worship Encounter 3';
+      const selectedForm = forms.find((f) => f.id === selectedFormId);
       let successCount = 0;
       let skippedDuplicateCount = 0;
       let failedCount = 0;
       let lastError = '';
+      const sentInBatch = new Set<string>();
 
       const isDuplicateSent = (recipientEmail: string, subjectToCheck: string, formIdToCheck?: string): boolean => {
         if (!recipientEmail || !subjectToCheck) return false;
         const cleanEmail = recipientEmail.trim().toLowerCase();
         const cleanSubject = subjectToCheck.trim().toLowerCase();
+        const batchKey = `${cleanEmail}::${cleanSubject}`;
+        if (sentInBatch.has(batchKey)) return true;
 
         return emailLogs.some((log) => {
           if (log.status !== 'sent') return false;
-          const sameEmail = log.recipientEmail ? log.recipientEmail.toLowerCase() === cleanEmail : false;
+          const sameEmail = log.recipientEmail ? log.recipientEmail.trim().toLowerCase() === cleanEmail : false;
           const sameSubject = log.subject ? log.subject.trim().toLowerCase() === cleanSubject : false;
           const sameForm = !formIdToCheck || !log.formId || log.formId === formIdToCheck;
-          return (sameEmail || sameSubject) && sameForm;
+          return sameEmail && sameSubject && sameForm;
         });
       };
 
@@ -512,57 +608,65 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         const resp = targetList[i];
         if (!resp.email) continue;
 
+        const respForm = forms.find((f) => f.id === resp.formId) || selectedForm;
+        const formDateStr = formatEventDateLabel(respForm?.eventDate);
+        const formLocationStr = respForm?.eventLocation || 'Venue details to follow';
+        const formTitleStr = resp.formTitle || respForm?.title || 'Event';
+        const formColor = respForm?.themeColor || '#4f46e5';
+
         const personalizedSubject = subject
-          .replace(/{{name}}/g, resp.fullName || 'Delegate')
-          .replace(/{{event_title}}/g, resp.formTitle || formTitleStr)
+          .replace(/{{name}}/g, resp.fullName || 'Attendee')
+          .replace(/{{event_title}}/g, formTitleStr)
           .replace(/{{reference}}/g, resp.reference || '')
           .replace(/{{event_date}}/g, formDateStr)
           .replace(/{{event_location}}/g, formLocationStr);
 
-        // DUPLICATE SAFEGUARD: Skip if identical email was already delivered to this recipient
-        if (isDuplicateSent(resp.email, personalizedSubject, selectedFormId)) {
+        if (isDuplicateSent(resp.email, personalizedSubject, respForm?.id || selectedFormId)) {
           skippedDuplicateCount++;
           continue;
         }
 
-        // Anti-spam queue delay (200ms stagger)
         if (i > 0) {
           await new Promise((r) => setTimeout(r, 200));
         }
 
         const personalizedBody = body
-          .replace(/{{name}}/g, resp.fullName || 'Delegate')
-          .replace(/{{event_title}}/g, resp.formTitle || formTitleStr)
+          .replace(/{{name}}/g, resp.fullName || 'Attendee')
+          .replace(/{{event_title}}/g, formTitleStr)
           .replace(/{{reference}}/g, resp.reference || '')
           .replace(/{{event_date}}/g, formDateStr)
           .replace(/{{event_location}}/g, formLocationStr);
 
         const htmlContent = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #1e293b;">
-            <div style="border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 18px;">
-              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #4f46e5; background-color: #eef2ff; padding: 3px 8px; border-radius: 6px;">Event Announcement</span>
+            <div style="border-bottom: 2px solid ${formColor}; padding-bottom: 12px; margin-bottom: 18px;">
+              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: ${formColor}; background-color: #eef2ff; padding: 3px 8px; border-radius: 6px;">${formTitleStr}</span>
               <h2 style="color: #0f172a; margin: 10px 0 4px 0; font-size: 19px; line-height: 1.35;">${personalizedSubject}</h2>
             </div>
             <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.65; margin: 0 0 20px 0;">${personalizedBody}</p>
             <div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
-              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 3px;">Gate & Check-in Pass Code</div>
-              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: #4f46e5; letter-spacing: 1px;">${resp.reference}</div>
-              <div style="font-size: 11px; color: #64748b; margin-top: 3px;">Present this code or your digital pass at the entrance desk for rapid check-in.</div>
+              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 3px;">Check-In Pass Reference</div>
+              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: ${formColor}; letter-spacing: 1px;">${resp.reference}</div>
+              <div style="font-size: 11px; color: #64748b; margin-top: 3px;">Present this code or your digital pass at the entrance desk for check-in.</div>
             </div>
             <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px 0;" />
-            <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Official Event Management Desk</p>
+            <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Powered by Forgex Network</p>
           </div>
         `;
 
         try {
+          const authHeaders = await getAuthHeaders();
+          const resolvedOwner = respForm?.ownerId || ownerId;
           const res = await fetch('/api/send-email', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({
+              formId: respForm?.id || selectedFormId || undefined,
+              ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
               host: smtpSettings.host,
               port: smtpSettings.port,
               user: smtpSettings.user,
-              pass: smtpSettings.pass,
+              ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
               fromEmail: smtpSettings.fromEmail,
               fromName: smtpSettings.fromName,
               to: resp.email,
@@ -574,17 +678,18 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           const data = await res.json();
           if (res.ok && data.success) {
             successCount++;
+            sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
             const singleSentLog = await dbService.addEmailLog({
               subject: personalizedSubject,
               recipientsCount: 1,
               successCount: 1,
-              formId: selectedFormId,
-              formTitle: targetForm?.title || 'All Events',
+              formId: respForm?.id || selectedFormId,
+              formTitle: formTitleStr,
               status: 'sent',
               recipientType: 'single',
               recipientEmail: resp.email,
-              sender: smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com',
-            });
+              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
+            }, ownerId);
             setEmailLogs((prev) => [singleSentLog, ...prev]);
           } else {
             failedCount++;
@@ -593,14 +698,14 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               subject: personalizedSubject,
               recipientsCount: 1,
               failedCount: 1,
-              formId: selectedFormId,
-              formTitle: targetForm?.title || 'All Events',
+              formId: respForm?.id || selectedFormId,
+              formTitle: formTitleStr,
               status: 'failed',
               recipientType: 'single',
               recipientEmail: resp.email,
               errorMessage: data.error || 'Delivery rejected',
-              sender: smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com',
-            });
+              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
+            }, ownerId);
             setEmailLogs((prev) => [singleFailedLog, ...prev]);
           }
         } catch (err: any) {
@@ -611,23 +716,23 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
       if (successCount > 0 || skippedDuplicateCount > 0) {
         const newLog = await dbService.addEmailLog({
-          subject,
+          subject: renderPreviewSubject(subject),
           recipientsCount: successCount + skippedDuplicateCount,
           successCount,
           failedCount,
           formId: selectedFormId,
-          formTitle: targetForm?.title || 'All Events',
+          formTitle: selectedForm?.title || 'All Events',
           status: 'sent',
           recipientType: recipientAudience,
-          sender: smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com',
-        });
+          sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
+        }, ownerId);
 
         setEmailLogs((prev) => [newLog, ...prev]);
-        const successText = `Dispatched announcement: ${successCount} sent${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate(s) skipped` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}!`;
+        const successText = `Dispatched announcement: ${successCount} sent${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate(s) skipped` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
         setStatusMessage({ type: 'success', text: successText });
         showToast(successText, 'success');
       } else {
-        throw new Error(lastError || 'Failed to dispatch emails. Please check your credentials.');
+        throw new Error(lastError || 'Failed to dispatch emails. Please verify your SMTP settings.');
       }
     } catch (err: any) {
       const errorMsg = err?.message || 'Failed to deliver emails. Please check your email settings.';
@@ -643,20 +748,25 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     setVerificationStatus('testing');
     setStatusMessage(null);
     try {
-      const recipient = smtpSettings.fromEmail || smtpSettings.user;
+      const recipient = smtpSettings.fromEmail || smtpSettings.user || ownerEmail;
       if (!recipient) {
         setVerificationStatus('failed');
         throw new Error('Please enter a Sender Email Address or Account Email to receive test messages.');
       }
 
+      const authHeaders = await getAuthHeaders();
+      const targetForm = forms.find((f) => f.id === selectedFormId);
+      const resolvedOwner = targetForm?.ownerId || ownerId;
       const response = await fetch('/api/send-email', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
+          formId: selectedFormId || undefined,
+          ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
           host: smtpSettings.host,
           port: smtpSettings.port,
           user: smtpSettings.user,
-          pass: smtpSettings.pass,
+          ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
           fromEmail: smtpSettings.fromEmail,
           fromName: smtpSettings.fromName,
           to: recipient,
@@ -675,7 +785,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <p style="font-size: 18px; font-family: monospace; font-weight: bold; color: #4f46e5; margin: 0;">${getSampleData().reference}</p>
               </div>
               <div style="margin-top: 20px; padding-top: 12px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                <p style="margin: 0;">Dispatched via EventForm Communication Hub</p>
+                <p style="margin: 0;">Powered by Forgex Network • EventForm Communication Hub</p>
               </div>
             </div>
           `,
@@ -703,18 +813,24 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     }
   };
 
-  const handleSaveSMTP = (e: React.FormEvent) => {
+  const handleSaveSMTP = async (e: React.FormEvent) => {
     e.preventDefault();
-    dbService.saveSMTPSettings(smtpSettings);
-    if (smtpSettings.user && smtpSettings.pass) {
-      setVerificationStatus('verified');
+    try {
+      const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
+      setSmtpSettings(saved);
+      if (saved.user && (saved.pass || saved.hasPassword)) {
+        setVerificationStatus('verified');
+      }
+      setSmtpSaved(true);
+      showToast('Email settings saved securely with AES-256 encryption', 'success');
+      setTimeout(() => setSmtpSaved(false), 2500);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save SMTP settings', 'error');
     }
-    setSmtpSaved(true);
-    showToast('Email settings saved securely', 'success');
-    setTimeout(() => setSmtpSaved(false), 2500);
   };
 
   const sampleData = getSampleData();
+  const activeEventObj = forms.find((f) => f.id === selectedFormId) || forms[0] || null;
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
@@ -729,7 +845,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             Email Centre & Notifications
           </h1>
           <p className="text-xs text-gray-500 mt-1">
-            Send tickets, event announcements, and reminders to registered participants.
+            Send passes, event announcements, and tailored updates to your registered participants.
           </p>
         </div>
 
@@ -783,241 +899,272 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       {/* VIEW: COMPOSE & LIVE PREVIEW */}
       {activeTab === 'compose' && (
         <div className="space-y-5">
-          {/* Worship Encounter & Countdown Reminder Desk Banner */}
-          <div className="bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-indigo-800">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-800/70">
-              <div className="flex items-start sm:items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 mt-0.5 sm:mt-0">
-                  <Zap className="w-5 h-5 animate-pulse" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
-                      Time Counter Auto-Predictor & Dispatch Engine
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-slate-950 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
-                      Auto-Trigger Armed
-                    </span>
+          {/* Universal Admin Only: Countdown Reminder Auto-Predictor & Dispatch Engine */}
+          {isUniversalAdmin && (
+            <div className="bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-indigo-800">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-800/70">
+                <div className="flex items-start sm:items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 mt-0.5 sm:mt-0">
+                    <Zap className="w-5 h-5 animate-pulse" />
                   </div>
-                  <h2 className="text-base font-black text-white tracking-tight">
-                    Automatic Countdown Reminder Dispatcher
-                  </h2>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
+                        Time Counter Auto-Predictor & Dispatch Engine
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-slate-950 flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
+                        Auto-Trigger Armed
+                      </span>
+                    </div>
+                    <h2 className="text-base font-black text-white tracking-tight">
+                      Automatic Countdown Reminder Dispatcher
+                    </h2>
+                  </div>
+                </div>
+
+                {/* Instant Auto-Predict & Send Button */}
+                <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleAutoPredictAndSend()}
+                    disabled={autoSending}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-2xl text-xs shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
+                    title="Predict stage from time counter and automatically send emails to all registrants"
+                  >
+                    {autoSending ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                        <span>Dispatching Auto-Batch...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="w-4 h-4 fill-slate-950" />
+                        <span>⚡ Predict Stage & Auto-Send Email Now</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
 
-              {/* Instant Auto-Predict & Send Button */}
-              <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+              {(() => {
+                const activeForm = forms.find((f) => f.id === selectedFormId) || forms[0];
+                const predictedStage = predictReminderStage(activeForm?.eventDate);
+                const predictedLabel =
+                  predictedStage === 'reminder_2days'
+                    ? '⏳ 2 Days to Go (48h Out)'
+                    : predictedStage === 'reminder_1day'
+                    ? '🔥 1 Day to Go (24h Out)'
+                    : '🎉 D-Day (Happening Today!)';
+
+                return (
+                  <div className="mt-4 p-3.5 bg-white/5 border border-white/10 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-indigo-300 font-bold">
+                        Predicted Stage for "{activeForm?.title || 'Event'}":
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full text-amber-300 bg-amber-400/20 font-black font-mono border border-amber-400/30">
+                        {predictedLabel}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-indigo-200">
+                      <span>
+                        Target Audience: <strong>{responses.filter((r) => r.formId === selectedFormId).length} delegate(s)</strong>
+                      </span>
+                      <span className="text-amber-300/90 font-medium hidden sm:inline">•</span>
+                      <span className="text-emerald-300 font-semibold bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-500/30">
+                        ⚡ Fully Automatic: No manual button click needed
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAutoMonitorActive(!autoMonitorActive)}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                          autoMonitorActive
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-white/10 text-gray-300 border-white/20'
+                        }`}
+                      >
+                        {autoMonitorActive ? '● Background Auto-Monitor: ACTIVE' : '○ Background Auto-Monitor: PAUSED'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-4">
                 <button
                   type="button"
-                  onClick={() => handleAutoPredictAndSend()}
-                  disabled={autoSending}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-2xl text-xs shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
-                  title="Predict stage from time counter and automatically send emails to all registrants"
+                  onClick={() => handleSelectCountdownReminder('reminder_2days')}
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-amber-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
                 >
-                  {autoSending ? (
-                    <>
-                      <div className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                      <span>Dispatching Auto-Batch...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap className="w-4 h-4 fill-slate-950" />
-                      <span>⚡ Predict Stage & Auto-Send Email Now</span>
-                    </>
-                  )}
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-400/20 text-amber-300 border border-amber-400/30">
+                        <Clock className="w-3 h-3" />
+                        48h to Go
+                      </span>
+                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                    </div>
+                    <h4 className="text-sm font-bold text-white group-hover:text-amber-300 transition">
+                      ⏳ 2 Days to Go
+                    </h4>
+                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                      Gate entry prep, pass readiness (reference code), arrival schedule & venue instructions.
+                    </p>
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-amber-300 font-semibold flex items-center justify-between">
+                    <span>Pre-filled Subject & Checklist</span>
+                    <span className="underline font-bold">Apply Preset</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectCountdownReminder('reminder_1day')}
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-orange-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-400/20 text-orange-300 border border-orange-400/30">
+                        <Flame className="w-3 h-3" />
+                        Tomorrow / 24h
+                      </span>
+                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                    </div>
+                    <h4 className="text-sm font-bold text-white group-hover:text-orange-300 transition">
+                      🔥 1 Day to Go
+                    </h4>
+                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                      Doors-open alert, parking marshals, seating advice, and family check-in verification.
+                    </p>
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-orange-300 font-semibold flex items-center justify-between">
+                    <span>Tomorrow Countdown</span>
+                    <span className="underline font-bold">Apply Preset</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectCountdownReminder('reminder_dday')}
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-emerald-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">
+                        <Sparkles className="w-3 h-3" />
+                        Happening Today
+                      </span>
+                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                    </div>
+                    <h4 className="text-sm font-bold text-white group-hover:text-emerald-300 transition">
+                      🎉 D-Day (Today!)
+                    </h4>
+                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                      Live doors-open announcement, on-site welcome greeting, and check-in desk scanner pass.
+                    </p>
+                  </div>
+                  <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-emerald-300 font-semibold flex items-center justify-between">
+                    <span>Event Day Live Dispatch</span>
+                    <span className="underline font-bold">Apply Preset</span>
+                  </div>
                 </button>
               </div>
             </div>
+          )}
 
-            {/* Current Prediction Display & Automatic Dispatch Status */}
-            {(() => {
-              const activeForm = forms.find((f) => f.id === selectedFormId) || forms[0];
-              const predictedStage = predictReminderStage(activeForm?.eventDate);
-              const predictedLabel =
-                predictedStage === 'reminder_2days'
-                  ? '⏳ 2 Days to Go (48h Out)'
-                  : predictedStage === 'reminder_1day'
-                  ? '🔥 1 Day to Go (24h Out)'
-                  : '🎉 D-Day (Happening Today!)';
-
-              return (
-                <div className="mt-4 p-3.5 bg-white/5 border border-white/10 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-indigo-300 font-bold">Predicted Stage for "{activeForm?.title || 'Worship Encounter'}":</span>
-                    <span className="px-2.5 py-0.5 rounded-full text-amber-300 bg-amber-400/20 font-black font-mono border border-amber-400/30">
-                      {predictedLabel}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-indigo-200">
-                    <span>Target Audience: <strong>{responses.filter((r) => r.formId === selectedFormId).length} delegate(s)</strong></span>
-                    <span className="text-amber-300/90 font-medium hidden sm:inline">•</span>
-                    <span className="text-emerald-300 font-semibold bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-500/30">
-                      ⚡ Fully Automatic: No manual button click needed
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setAutoMonitorActive(!autoMonitorActive)}
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
-                        autoMonitorActive
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                          : 'bg-white/10 text-gray-300 border-white/20'
-                      }`}
-                    >
-                      {autoMonitorActive ? '● Background Auto-Monitor: ACTIVE' : '○ Background Auto-Monitor: PAUSED'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-4">
-              {/* 2 Days to Go */}
-              <button
-                type="button"
-                onClick={() => handleSelectCountdownReminder('reminder_2days')}
-                className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-amber-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                      <Clock className="w-3 h-3" />
-                      48h to Go
-                    </span>
-                    <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
-                  </div>
-                  <h4 className="text-sm font-bold text-white group-hover:text-amber-300 transition">
-                    ⏳ 2 Days to Go
-                  </h4>
-                  <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
-                    Gate entry prep, pass readiness (reference code), arrival schedule & venue instructions.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-amber-300 font-semibold flex items-center justify-between">
-                  <span>Pre-filled Subject & Checklist</span>
-                  <span className="underline font-bold">Apply Preset</span>
-                </div>
-              </button>
-
-              {/* 1 Day to Go */}
-              <button
-                type="button"
-                onClick={() => handleSelectCountdownReminder('reminder_1day')}
-                className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-orange-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-400/20 text-orange-300 border border-orange-400/30">
-                      <Flame className="w-3 h-3" />
-                      Tomorrow / 24h
-                    </span>
-                    <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
-                  </div>
-                  <h4 className="text-sm font-bold text-white group-hover:text-orange-300 transition">
-                    🔥 1 Day to Go
-                  </h4>
-                  <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
-                    Doors-open alert, parking marshals, seating advice, and family check-in verification.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-orange-300 font-semibold flex items-center justify-between">
-                  <span>Tomorrow Countdown</span>
-                  <span className="underline font-bold">Apply Preset</span>
-                </div>
-              </button>
-
-              {/* D-Day (Today!) */}
-              <button
-                type="button"
-                onClick={() => handleSelectCountdownReminder('reminder_dday')}
-                className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-emerald-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">
-                      <Sparkles className="w-3 h-3" />
-                      Happening Today
-                    </span>
-                    <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
-                  </div>
-                  <h4 className="text-sm font-bold text-white group-hover:text-emerald-300 transition">
-                    🎉 D-Day (Today!)
-                  </h4>
-                  <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
-                    Live doors-open announcement, on-site welcome greeting, and check-in desk scanner pass.
-                  </p>
-                </div>
-                <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-emerald-300 font-semibold flex items-center justify-between">
-                  <span>Event Day Live Dispatch</span>
-                  <span className="underline font-bold">Apply Preset</span>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* Top Bar with Template Controls & Preview Toggle */}
+          {/* Top Bar with Event-Tailored Template Controls & Preview Toggle */}
           <div className="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">
-                Select Pre-built Template
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-gray-400 uppercase tracking-wider">
+                  Event-Tailored Email Templates
+                </span>
+                {activeEventObj && (
+                  <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
+                    Tailored to: {activeEventObj.title}
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('reminder_2days')}
-                  className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-bold border border-amber-200 transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                >
-                  <Clock className="w-3.5 h-3.5 text-amber-600" />
-                  <span>⏳ 2 Days to Go</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('reminder_1day')}
-                  className="px-3 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-800 rounded-xl text-xs font-bold border border-orange-200 transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                >
-                  <Flame className="w-3.5 h-3.5 text-orange-600" />
-                  <span>🔥 1 Day to Go</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('reminder_dday')}
-                  className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200 transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>🎉 D-Day (Today)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('confirmation')}
-                  className="px-3 py-1.5 bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 rounded-xl text-xs font-semibold border border-gray-200 transition cursor-pointer"
-                >
-                  Confirmation & Pass
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('reminder')}
-                  className="px-3 py-1.5 bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 rounded-xl text-xs font-semibold border border-gray-200 transition cursor-pointer"
-                >
-                  General Reminder
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('directions')}
-                  className="px-3 py-1.5 bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 rounded-xl text-xs font-semibold border border-gray-200 transition cursor-pointer"
-                >
-                  Venue & Parking Info
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleTemplateSelect('thankyou')}
-                  className="px-3 py-1.5 bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 rounded-xl text-xs font-semibold border border-gray-200 transition cursor-pointer"
-                >
-                  Thank You & Feedback
-                </button>
+                {isUniversalAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleTemplateSelect('reminder_2days')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                        selectedTemplateKey === 'reminder_2days'
+                          ? 'bg-amber-100 text-amber-900 border-amber-400'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>⏳ 2 Days to Go</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTemplateSelect('reminder_1day')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                        selectedTemplateKey === 'reminder_1day'
+                          ? 'bg-orange-100 text-orange-900 border-orange-400'
+                          : 'bg-orange-50 hover:bg-orange-100 text-orange-800 border-orange-200'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5 text-orange-600" />
+                      <span>🔥 1 Day to Go</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTemplateSelect('reminder_dday')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 shadow-2xs ${
+                        selectedTemplateKey === 'reminder_dday'
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>🎉 D-Day (Today)</span>
+                    </button>
+                  </>
+                )}
+
+                {[
+                  { id: 'confirmation', label: 'Confirmation & Pass' },
+                  { id: 'reminder', label: 'Event Reminder' },
+                  { id: 'directions', label: 'Venue & Check-In Info' },
+                  { id: 'thankyou', label: 'Thank You & Follow-Up' },
+                ].map((tpl) => {
+                  const isActive = selectedTemplateKey === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => handleTemplateSelect(tpl.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        isActive
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 border-gray-200'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+              {selectedTemplateKey === 'custom' && activeEventObj && (
+                <button
+                  type="button"
+                  onClick={() => applyTemplateToComposer('confirmation', selectedFormId, forms)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 transition cursor-pointer"
+                  title="Rebuild message from the selected event details"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
+                  Sync Event Template
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowPreview(!showPreview)}
@@ -1033,6 +1180,15 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             </div>
           </div>
 
+          {forms.length === 0 && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl p-4 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong>No event forms created yet.</strong> Create your first event in <strong>Create Form</strong> and your email templates will automatically adapt to your event title, schedule, venue, and description.
+              </div>
+            </div>
+          )}
+
           <div className={`grid grid-cols-1 ${showPreview ? 'lg:grid-cols-2' : ''} gap-6`}>
             {/* Editor Form */}
             <form onSubmit={handleSendAnnouncement} className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
@@ -1041,7 +1197,9 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   <FileText className="w-4 h-4 text-indigo-600" />
                   Email Editor
                 </h3>
-                <span className="text-[11px] text-gray-400 font-semibold">Step 1 of 2</span>
+                <span className="text-[11px] text-gray-400 font-semibold">
+                  {activeEventObj ? activeEventObj.title : 'Draft Composer'}
+                </span>
               </div>
 
               {/* Audience Selector */}
@@ -1061,24 +1219,27 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   </select>
                 </div>
 
-                {recipientAudience === 'form_specific' && (
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">
-                      Select Event
-                    </label>
-                    <select
-                      value={selectedFormId}
-                      onChange={(e) => setSelectedFormId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:ring-indigo-500"
-                    >
-                      {forms.map((f) => (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    Event for Template & Targeting
+                  </label>
+                  <select
+                    value={selectedFormId}
+                    onChange={(e) => handleSelectedFormChange(e.target.value)}
+                    disabled={forms.length === 0}
+                    className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:ring-indigo-500 disabled:opacity-60"
+                  >
+                    {forms.length === 0 ? (
+                      <option value="">No events created yet</option>
+                    ) : (
+                      forms.map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.title}
                         </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                      ))
+                    )}
+                  </select>
+                </div>
               </div>
 
               {/* Recipient Count Pill */}
@@ -1095,7 +1256,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <input
                   type="text"
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedTemplateKey('custom');
+                    setSubject(e.target.value);
+                  }}
                   className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
                   required
                 />
@@ -1110,19 +1274,21 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     </label>
                     <span className="text-[10px] text-gray-400">Click placeholder to append:</span>
                   </div>
-                  {/* Clickable Placeholders */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {[
-                      { code: '{{name}}', label: 'Name' },
-                      { code: '{{event_title}}', label: 'Event' },
-                      { code: '{{reference}}', label: 'Pass Code' },
-                      { code: '{{event_date}}', label: 'Date/Time' },
-                      { code: '{{event_location}}', label: 'Venue' },
+                      { code: '{{name}}' },
+                      { code: '{{event_title}}' },
+                      { code: '{{reference}}' },
+                      { code: '{{event_date}}' },
+                      { code: '{{event_location}}' },
                     ].map((item) => (
                       <button
                         key={item.code}
                         type="button"
-                        onClick={() => setBody((prev) => `${prev} ${item.code}`)}
+                        onClick={() => {
+                          setSelectedTemplateKey('custom');
+                          setBody((prev) => `${prev} ${item.code}`);
+                        }}
                         className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer"
                         title={`Append ${item.code} to message`}
                       >
@@ -1134,7 +1300,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <textarea
                   rows={9}
                   value={body}
-                  onChange={(e) => setBody(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedTemplateKey('custom');
+                    setBody(e.target.value);
+                  }}
                   className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-sans leading-relaxed"
                   required
                 />
@@ -1148,7 +1317,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   disabled={testEmailSending}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50"
                 >
-                  {testEmailSending ? 'Sending Test...' : 'Send Test to Admin'}
+                  {testEmailSending ? 'Sending Test...' : 'Send Test Email'}
                 </button>
 
                 <button
@@ -1206,14 +1375,14 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   </div>
 
                   {/* Sample Recipient Indicator */}
-                  <div className="mb-3 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 text-[11px] text-indigo-900 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <User className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>
-                        Simulated Recipient: <strong>{sampleData.name}</strong> ({sampleData.email})
+                  <div className="mb-3 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 text-[11px] text-indigo-900 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <User className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span className="truncate">
+                        Preview Recipient: <strong>{sampleData.name}</strong> ({sampleData.email})
                       </span>
                     </div>
-                    <span className="font-mono text-indigo-600 font-bold">{sampleData.reference}</span>
+                    <span className="font-mono text-indigo-600 font-bold shrink-0">{sampleData.reference}</span>
                   </div>
 
                   {/* Simulated Mail Client Window Frame */}
@@ -1222,12 +1391,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       previewDevice === 'mobile' ? 'max-w-xs' : 'w-full'
                     } bg-slate-100 p-3 rounded-2xl border border-gray-200 shadow-inner font-sans`}
                   >
-                    {/* Fake Email Envelope Header */}
                     <div className="bg-white rounded-xl p-3 border border-gray-200 shadow-2xs mb-3 space-y-1 text-xs">
                       <div className="flex items-center gap-2 text-gray-600">
                         <span className="font-bold text-gray-400 w-12 shrink-0">From:</span>
                         <span className="truncate font-semibold text-gray-800">
-                          {smtpSettings.fromName || 'Event Notifications'} &lt;{smtpSettings.fromEmail || smtpSettings.user || 'bsfijerubc@gmail.com'}&gt;
+                          {smtpSettings.fromName || 'Event Notifications'} &lt;{smtpSettings.fromEmail || smtpSettings.user || ownerEmail || 'not-configured@example.com'}&gt;
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-gray-600 border-t border-gray-100 pt-1">
@@ -1242,9 +1410,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       </div>
                     </div>
 
-                    {/* Rendered HTML Email Content */}
                     <div className="bg-white rounded-xl p-5 border border-gray-200 shadow-xs space-y-4">
-                      {/* Banner */}
                       <div
                         className="p-4 rounded-xl text-white text-center shadow-2xs"
                         style={{ backgroundColor: sampleData.themeColor }}
@@ -1253,12 +1419,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         <p className="text-[11px] opacity-90 m-0 mt-1">Official Event Pass & Information</p>
                       </div>
 
-                      {/* Main Rendered Text */}
                       <div className="text-xs text-gray-800 leading-relaxed whitespace-pre-line font-normal">
                         {renderPreviewBody(body)}
                       </div>
 
-                      {/* Reference Ticket Box */}
                       <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center space-y-1">
                         <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
                           Registration Reference
@@ -1268,7 +1432,6 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         </span>
                       </div>
 
-                      {/* Metadata Badges */}
                       <div className="pt-2 border-t border-gray-100 flex flex-wrap gap-2 text-[11px] text-gray-600">
                         <span className="inline-flex items-center gap-1 bg-slate-100 px-2.5 py-1 rounded-lg">
                           <Calendar className="w-3 h-3 text-indigo-600" />
@@ -1280,9 +1443,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         </span>
                       </div>
 
-                      {/* Footer Notice */}
                       <div className="pt-3 border-t border-gray-100 text-center text-[10px] text-gray-400">
-                        Powered by EventForm • Official Delegate Communication
+                        Powered by Forgex Network • Official Delegate Communication
                       </div>
                     </div>
                   </div>
@@ -1309,7 +1471,6 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
         return (
           <div className="space-y-4">
-            {/* Header & Filter Bar */}
             <div className="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
@@ -1321,7 +1482,6 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 </p>
               </div>
 
-              {/* Log Category Filter Tabs */}
               <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl shrink-0">
                 <button
                   type="button"
@@ -1353,7 +1513,6 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               </div>
             </div>
 
-            {/* Failed Email Warning Box */}
             {failedLogs.length > 0 && (
               <div className="bg-rose-50 border border-rose-200 p-4 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-rose-950 text-xs">
                 <div className="flex items-start gap-3">
@@ -1363,25 +1522,34 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       {failedLogs.length} Failed Transmission(s) Detected
                     </strong>
                     <span className="opacity-90">
-                      Some messages were rejected by recipient mail servers or encountered SMTP errors. Review the failure reasons below or retry dispatching.
+                      Some messages were rejected by recipient mail servers or encountered SMTP errors. Review your SMTP settings and failure details below.
                     </span>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    showToast(`Re-enqueuing ${failedLogs.length} failed message(s)...`, 'info');
-                    handleAutoPredictAndSend();
-                  }}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-xs transition cursor-pointer"
-                >
-                  ⚡ Retry Failed Batch
-                </button>
+                {isUniversalAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      showToast(`Re-enqueuing ${failedLogs.length} failed message(s)...`, 'info');
+                      handleAutoPredictAndSend();
+                    }}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-xs transition cursor-pointer"
+                  >
+                    ⚡ Retry Failed Batch
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('smtp')}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-xs transition cursor-pointer"
+                  >
+                    Check SMTP Settings
+                  </button>
+                )}
               </div>
             )}
 
-            {/* Logs Table */}
             <div className="bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden">
               {filteredLogs.length === 0 ? (
                 <div className="p-12 text-center text-xs text-gray-400">
@@ -1455,7 +1623,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         );
       })()}
 
-      {/* VIEW: GMAIL SMTP CONFIGURATION */}
+      {/* VIEW: SMTP CONFIGURATION */}
       {activeTab === 'smtp' && (
         <form onSubmit={handleSaveSMTP} className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
@@ -1465,10 +1633,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   Email Delivery Settings
                 </h3>
-                {/* Visual Status Indicator Badge */}
                 {verificationStatus === 'verified' && (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                     SMTP Active & Verified
                   </span>
@@ -1493,12 +1659,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 )}
               </div>
               <p className="text-xs text-gray-500">
-                Configure sender account credentials for automated attendee passes and notifications.
+                Configure your own sender account credentials for automated attendee passes and announcements.
               </p>
             </div>
           </div>
 
-          {/* Quick Help Card for Gmail */}
           <div className="bg-indigo-50/80 border border-indigo-200/90 rounded-2xl p-4 text-xs text-indigo-950 space-y-1">
             <div className="font-bold flex items-center gap-1.5 text-indigo-900">
               <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -1558,11 +1723,15 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               </label>
               <input
                 type="password"
-                placeholder="16-character App Password"
+                placeholder={
+                  smtpSettings.hasPassword
+                    ? '•••••••••••• (Saved securely — leave blank to keep)'
+                    : '16-character App Password'
+                }
                 value={smtpSettings.pass}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
                 className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white font-mono"
-                required
+                required={!smtpSettings.hasPassword}
               />
             </div>
 

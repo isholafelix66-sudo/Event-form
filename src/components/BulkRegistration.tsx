@@ -24,6 +24,7 @@ import { useToast } from '../context/ToastContext';
 interface BulkRegistrationProps {
   currentAgentName?: string;
   currentAgentId?: string;
+  ownerId?: string;
   onViewResponses?: (formId: string) => void;
 }
 
@@ -39,6 +40,7 @@ interface QuickAttendeeRow {
 export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
   currentAgentName = 'Agent Sarah',
   currentAgentId = 'agent-1',
+  ownerId,
   onViewResponses,
 }) => {
   const { showToast } = useToast();
@@ -66,9 +68,9 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
       if (list.length > 0 && !selectedFormId) {
         setSelectedFormId(list[0].id);
       }
-    });
+    }, ownerId);
     return () => unsub();
-  }, [selectedFormId]);
+  }, [selectedFormId, ownerId]);
 
   const activeForm = forms.find((f) => f.id === selectedFormId);
 

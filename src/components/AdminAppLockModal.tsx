@@ -1,6 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, KeyRound, ShieldAlert, ArrowRight, Eye, EyeOff, AlertTriangle, RefreshCw, CheckCircle2, Mail, Key } from 'lucide-react';
+import {
+  Lock,
+  KeyRound,
+  ShieldAlert,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  AlertTriangle,
+  RefreshCw,
+  Mail,
+  Key,
+} from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { ADMIN_TOKEN_SESSION_KEY } from '../services/db';
 
 interface AdminAppLockModalProps {
   isOpen: boolean;
@@ -8,25 +20,30 @@ interface AdminAppLockModalProps {
   onCancelToRole?: (role: string) => void;
 }
 
-export const ADMIN_PASSCODE = 'Worship123';
 export const ADMIN_SESSION_KEY = 'eventform_admin_unlocked';
 
 export const isAdminSessionUnlocked = (): boolean => {
   try {
     return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
-  } catch (e) {
+  } catch {
     return false;
   }
 };
 
-export const setAdminSessionUnlocked = (unlocked: boolean): void => {
+export const setAdminSessionUnlocked = (unlocked: boolean, adminToken?: string): void => {
   try {
     if (unlocked) {
       sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
+      if (adminToken) {
+        sessionStorage.setItem(ADMIN_TOKEN_SESSION_KEY, adminToken);
+      }
     } else {
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
+      sessionStorage.removeItem(ADMIN_TOKEN_SESSION_KEY);
     }
-  } catch (e) {}
+  } catch {
+    // ignore
+  }
 };
 
 export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
@@ -39,8 +56,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   const [errorShake, setErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
-  
-  // Security lock & suspension states from backend
+
   const [isLocked, setIsLocked] = useState(false);
   const [lockoutRemainingMs, setLockoutRemainingMs] = useState<number>(0);
   const [isSuspended, setIsSuspended] = useState(false);
@@ -50,7 +66,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   const { showToast } = useToast();
 
-  // Check server security status on mount and when modal opens
   const fetchSecurityStatus = async () => {
     try {
       const res = await fetch('/api/admin/status');
@@ -73,7 +88,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     }
   };
 
-  // Automatically parse and process recovery token from URL query string or hash
   const checkUrlRecoveryToken = async () => {
     let token: string | null = null;
     const urlParams = new URLSearchParams(window.location.search);
@@ -96,7 +110,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     }
   }, [isOpen]);
 
-  // Countdown timer effect for 10-minute lockout
   useEffect(() => {
     if (lockoutRemainingMs <= 0) {
       if (isLocked) {
@@ -144,7 +157,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         setShowRecoveryForm(false);
         setManualToken('');
 
-        // Clean up URL token without page reload
         if (window.history && window.history.replaceState) {
           const cleanUrl = window.location.pathname + (window.location.hash || '#admin');
           window.history.replaceState(null, '', cleanUrl);
@@ -153,7 +165,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         setServerMessage(data.message || 'Invalid or expired recovery token.');
         showToast(data.message || 'Recovery failed.', 'error');
       }
-    } catch (e: any) {
+    } catch {
       setServerMessage('Failed to verify recovery token with security server.');
     } finally {
       setIsSubmitting(false);
@@ -177,45 +189,35 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setAdminSessionUnlocked(true);
-        showToast('Admin session unlocked successfully', 'success');
+        setAdminSessionUnlocked(true, data.adminToken);
+        showToast('Universal Admin session unlocked successfully', 'success');
         setPasscode('');
         onSuccess();
       } else {
         setErrorShake(true);
         setTimeout(() => setErrorShake(false), 500);
         setPasscode('');
-        
+
         setFailedAttempts(data.failedAttempts || failedAttempts + 1);
-        
+
         if (data.status === 'locked' || data.isLocked) {
           setIsLocked(true);
-          const remaining = data.lockoutRemainingMs || (10 * 60 * 1000);
+          const remaining = data.lockoutRemainingMs || 10 * 60 * 1000;
           setLockoutRemainingMs(remaining);
           setServerMessage(data.message || 'Login locked for 10 minutes due to failed attempts.');
           showToast('Account locked for 10 minutes.', 'error');
         } else if (data.status === 'suspended' || data.isSuspended) {
           setIsSuspended(true);
-          setServerMessage(data.message || 'Admin login suspended due to 4 failed attempts. Security email dispatched.');
+          setServerMessage(data.message || 'Admin login suspended due to 4 failed attempts.');
           showToast('Admin account suspended! Security email sent.', 'error');
         } else {
           setServerMessage(data.message || 'Incorrect passcode. Access denied.');
           showToast(data.message || 'Incorrect passcode.', 'error');
         }
       }
-    } catch (err) {
-      // Fallback local verification if server is unreachable
-      if (passcode.trim() === ADMIN_PASSCODE) {
-        setAdminSessionUnlocked(true);
-        showToast('Admin session unlocked', 'success');
-        setPasscode('');
-        onSuccess();
-      } else {
-        setErrorShake(true);
-        setTimeout(() => setErrorShake(false), 500);
-        showToast('Incorrect passcode.', 'error');
-        setPasscode('');
-      }
+    } catch {
+      setServerMessage('Unable to reach security server. Please verify the backend is running.');
+      showToast('Authentication server unavailable.', 'error');
     } finally {
       setIsSubmitting(false);
     }
@@ -235,7 +237,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           errorShake ? 'animate-shake ring-2 ring-rose-500' : ''
         }`}
       >
-        {/* Top Accent Gradient */}
         <div
           className={`absolute top-0 left-0 right-0 h-2 bg-gradient-to-r ${
             isSuspended
@@ -246,7 +247,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           }`}
         />
 
-        {/* Lock Icon Header */}
         <div className="flex flex-col items-center text-center space-y-3 pt-2">
           <div
             className={`w-16 h-16 rounded-2xl border flex items-center justify-center shadow-inner transition-colors ${
@@ -281,22 +281,21 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 ? 'Account Suspended (4 Failed Attempts)'
                 : isLocked
                 ? '10-Minute Lockout Active'
-                : 'Administrative Security Lock'}
+                : 'Universal Admin Security Lock'}
             </div>
             <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-              Admin Gateway
+              Universal Admin Gateway
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
               {isSuspended
                 ? 'Admin login access has been suspended. A single-use recovery link was sent to your administrator email.'
                 : isLocked
                 ? 'Server security protocol engaged. Too many incorrect attempts.'
-                : 'Enter the administrator passcode to access administrative controls and settings.'}
+                : 'Enter the universal administrator passcode to manage all Forgex Network accounts, forms, and settings.'}
             </p>
           </div>
         </div>
 
-        {/* Dynamic Status / Warning Banner */}
         {serverMessage && (
           <div
             className={`mt-4 p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5 ${
@@ -312,7 +311,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           </div>
         )}
 
-        {/* Lockout Countdown Timer */}
         {isLocked && lockoutRemainingMs > 0 && (
           <div className="mt-4 p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-center">
             <p className="text-xs font-bold text-amber-700 uppercase tracking-wider mb-1">
@@ -327,7 +325,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           </div>
         )}
 
-        {/* Account Suspended Recovery UI */}
         {isSuspended ? (
           <div className="mt-6 space-y-4">
             <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 space-y-2">
@@ -336,7 +333,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 <span>Security Recovery Email Sent</span>
               </div>
               <p className="leading-relaxed">
-                Check your administrator email inbox (e.g., <span className="font-semibold text-rose-950 underline">isholafelix609@gmail.com</span>) for your 15-minute single-use recovery link.
+                Check your administrator email inbox (<span className="font-semibold text-rose-950 underline">isholafelix609@gmail.com</span>) for your 15-minute single-use recovery link.
               </p>
             </div>
 
@@ -381,7 +378,6 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
             )}
           </div>
         ) : (
-          /* Password Form */
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <div className="flex items-center justify-between mb-1.5">
@@ -426,7 +422,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 <RefreshCw className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>Unlock Admin Access</span>
+                  <span>Unlock Universal Admin</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
@@ -434,35 +430,52 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           </form>
         )}
 
-        {/* Alternate Portals Links */}
-        {onCancelToRole && (
-          <div className="mt-6 pt-5 border-t border-slate-100 text-center">
-            <p className="text-xs text-slate-400 mb-2">Looking for staff portals?</p>
-            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => onCancelToRole('agent')}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
-              >
-                /Agent Portal
-              </button>
-              <button
-                type="button"
-                onClick={() => onCancelToRole('event_officer')}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
-              >
-                /Eventofficer Portal
-              </button>
-              <button
-                type="button"
-                onClick={() => onCancelToRole('checkin_officer')}
-                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
-              >
-                /checkiofficer Desk
-              </button>
+        <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col items-center gap-3 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              if (onCancelToRole) {
+                onCancelToRole('user_portal');
+              } else {
+                window.location.hash = '';
+                window.history.pushState(null, '', '/');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+            className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+          >
+            Go to User Account Sign In (Forgex Network)
+          </button>
+
+          {onCancelToRole && (
+            <div className="w-full pt-2 border-t border-slate-100">
+              <p className="text-[11px] text-slate-400 mb-2">Looking for staff portals?</p>
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => onCancelToRole('agent')}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
+                >
+                  /Agent Portal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCancelToRole('event_officer')}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
+                >
+                  /Eventofficer Portal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCancelToRole('checkin_officer')}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-semibold transition cursor-pointer"
+                >
+                  /checkiofficer Desk
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

@@ -36,11 +36,13 @@ import { UserRole } from '../types';
 interface ResponsesManagerProps {
   initialFormId?: string | null;
   currentRole?: UserRole;
+  ownerId?: string;
 }
 
 export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
   initialFormId,
   currentRole = 'super_admin',
+  ownerId,
 }) => {
   const { showToast } = useToast();
   const [responses, setResponses] = useState<FormResponse[]>([]);
@@ -189,7 +191,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
       await dbService.batchUpdateResponsesParent(
         selectedResponseIds,
         parentRefToSet,
-        parentActionType === 'link' ? syncChurchWithParent : false
+        parentActionType === 'link' ? syncChurchWithParent : false,
+        ownerId
       );
 
       // Instantly update responses in local state
@@ -272,18 +275,18 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
     setLoading(true);
     const unsubForms = dbService.subscribeForms((f) => {
       setForms(f);
-    });
+    }, ownerId);
 
     const unsubResponses = dbService.subscribeResponses((r) => {
       setResponses(r);
       setLoading(false);
-    }, selectedFormId);
+    }, selectedFormId, ownerId);
 
     return () => {
       unsubForms();
       unsubResponses();
     };
-  }, [selectedFormId]);
+  }, [selectedFormId, ownerId]);
 
   useEffect(() => {
     if (initialFormId) {
@@ -292,7 +295,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
   }, [initialFormId]);
 
   const handleStatusChange = async (responseId: string, newStatus: ResponseStatus) => {
-    await dbService.updateResponseStatus(responseId, newStatus);
+    await dbService.updateResponseStatus(responseId, newStatus, ownerId);
     showToast(`Status updated to ${newStatus}`, 'success');
     if (selectedResponse && selectedResponse.id === responseId) {
       setSelectedResponse((prev) => (prev ? { ...prev, status: newStatus } : null));
@@ -302,7 +305,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
   const confirmDeleteResponse = async () => {
     if (!responseToDelete) return;
     const name = responseToDelete.fullName;
-    await dbService.deleteResponse(responseToDelete.id);
+    await dbService.deleteResponse(responseToDelete.id, ownerId);
     setResponseToDelete(null);
     if (selectedResponse?.id === responseToDelete.id) {
       setSelectedResponse(null);
@@ -313,7 +316,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
   const handlePurgeFormResponses = async () => {
     if (selectedFormId === 'all') return;
     const targetForm = forms.find((f) => f.id === selectedFormId);
-    const count = await dbService.deleteResponsesForForm(selectedFormId);
+    const count = await dbService.deleteResponsesForForm(selectedFormId, ownerId);
     setShowPurgeFormConfirm(false);
     showToast(`Purged ${count} responses for "${targetForm?.title}"`, 'info');
   };

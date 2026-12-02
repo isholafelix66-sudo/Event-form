@@ -1,6 +1,6 @@
 {
   "name": "EventForm",
-  "description": "A premium event registration platform.",
+  "description": "EventForm – Multi-User Event Registration Platform powered by Forgex Network.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -44,13 +44,13 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenPortal }) => {
 
           <button
             onClick={() => {
-              window.location.hash = 'f=worship-encounter-3';
+              window.location.hash = '';
               window.location.reload();
             }}
             className="w-full py-2.5 px-4 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
           >
-            <ExternalLink className="w-4 h-4" />
-            <span>Open Worship Encounter 3 Form</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span>Go to EventForm Sign In</span>
           </button>
         </div>
       </div>

@@ -23,10 +23,12 @@ import { useToast } from '../context/ToastContext';
 
 interface CheckInScannerProps {
   currentOfficerName?: string;
+  ownerId?: string;
 }
 
 export const CheckInScanner: React.FC<CheckInScannerProps> = ({
   currentOfficerName = 'Officer Davis',
+  ownerId,
 }) => {
   const { showToast } = useToast();
   const [forms, setForms] = useState<EventForm[]>([]);
@@ -47,16 +49,16 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
   useEffect(() => {
     const unsubForms = dbService.subscribeForms((f) => {
       setForms(f);
-    });
+    }, ownerId);
     const unsubResponses = dbService.subscribeResponses((r) => {
       setResponses(r);
-    });
+    }, undefined, ownerId);
 
     return () => {
       unsubForms();
       unsubResponses();
     };
-  }, []);
+  }, [ownerId]);
 
   // Filtered list for attendance stats
   const activeEventResponses = selectedFormId === 'all'
@@ -117,7 +119,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
       return;
     }
 
-    const updated = await dbService.checkInAttendee(activeCandidate.id, currentOfficerName);
+    const updated = await dbService.checkInAttendee(activeCandidate.id, currentOfficerName, ownerId);
     if (updated) {
       setActiveCandidate(updated);
       setCheckInNotice({
@@ -483,7 +485,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                                 ) : (
                                   <button
                                     onClick={async () => {
-                                      const updated = await dbService.checkInAttendee(child.id, currentOfficerName);
+                                      const updated = await dbService.checkInAttendee(child.id, currentOfficerName, ownerId);
                                       if (updated) {
                                         showToast(`Checked in child ${child.fullName}`, 'success');
                                       }
@@ -637,7 +639,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                         onClick={async () => {
                           setActiveCandidate(r);
                           if (!r.checkedIn) {
-                            const updated = await dbService.checkInAttendee(r.id, currentOfficerName);
+                            const updated = await dbService.checkInAttendee(r.id, currentOfficerName, ownerId);
                             if (updated) {
                               setActiveCandidate(updated);
                               showToast(`Checked in: ${updated.fullName}`, 'success');

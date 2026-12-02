@@ -12,6 +12,8 @@ import {
   Mail,
   Settings,
   HelpCircle,
+  Shield,
+  LifeBuoy,
 } from 'lucide-react';
 
 export interface NavTabItem {
@@ -25,6 +27,7 @@ interface AnimatedBottomNavProps {
   activeTab: string;
   onTabChange: (tabId: string) => void;
   currentRole: UserRole;
+  isUniversalAdmin?: boolean;
   onOpenMoreMenu?: () => void;
   accentColor?: string;
 }
@@ -33,10 +36,10 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
   activeTab,
   onTabChange,
   currentRole,
+  isUniversalAdmin = false,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Define tab items according to active role
   let items: NavTabItem[] = [];
 
   if (currentRole === 'agent') {
@@ -45,31 +48,28 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
       { id: 'responses', label: 'Responses', icon: Users },
     ];
   } else if (currentRole === 'checkin_officer') {
-    items = [
-      { id: 'checkin', label: 'Fast Check-In', icon: QrCode },
-    ];
+    items = [{ id: 'checkin', label: 'Fast Check-In', icon: QrCode }];
   } else if (currentRole === 'event_officer') {
     items = [
       { id: 'forms', label: 'Event Forms', icon: Layers },
       { id: 'responses', label: 'Responses', icon: Users },
     ];
   } else {
-    // Admin / Super Admin - ALL modules directly accessible in one mobile bar
     items = [
       { id: 'overview', label: 'Overview', icon: Sparkles },
+      ...(isUniversalAdmin ? [{ id: 'users', label: 'Users', icon: Shield }] : []),
       { id: 'forms', label: 'My Forms', icon: Layers },
       { id: 'builder', label: 'Create Form', icon: Plus, isAction: true },
       { id: 'responses', label: 'Responses', icon: Users },
       { id: 'checkin', label: 'Check-In Desk', icon: QrCode },
       { id: 'bulk', label: 'Bulk Reg', icon: UserCheck },
-      { id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle },
+      ...(isUniversalAdmin ? [{ id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle }] : []),
       { id: 'email', label: 'Email Centre', icon: Mail },
+      { id: 'support', label: 'Support', icon: LifeBuoy },
       { id: 'settings', label: 'Settings', icon: Settings },
     ];
   }
 
-
-  // Scroll active tab into view when activeTab changes
   useEffect(() => {
     if (scrollRef.current) {
       const activeElement = scrollRef.current.querySelector('[data-active="true"]');
@@ -85,9 +85,7 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
 
   return (
     <div className="md:hidden fixed bottom-3 left-3 right-3 z-40 pointer-events-auto select-none">
-      {/* Scrollable Floating Dock Bar */}
       <div className="relative bg-slate-950/95 backdrop-blur-xl border border-slate-800/90 text-white rounded-2xl shadow-2xl p-1.5">
-        {/* Left/Right Gradient Fades indicating horizontal scrollability */}
         <div className="absolute left-0 top-0 bottom-0 w-4 bg-gradient-to-r from-slate-950 to-transparent z-10 pointer-events-none rounded-l-2xl" />
         <div className="absolute right-0 top-0 bottom-0 w-4 bg-gradient-to-l from-slate-950 to-transparent z-10 pointer-events-none rounded-r-2xl" />
 
@@ -121,7 +119,6 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
                 />
                 <span className="whitespace-nowrap tracking-tight">{item.label}</span>
 
-                {/* Subtle active glow pill */}
                 {isActive && (
                   <motion.div
                     layoutId="activeDockGlow"

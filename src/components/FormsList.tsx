@@ -36,6 +36,8 @@ interface FormsListProps {
   onOpenPublicLink: (slug: string) => void;
   onSendReminder?: (formId: string, reminderType: 'reminder_2days' | 'reminder_1day' | 'reminder_dday') => void;
   currentRole?: UserRole;
+  ownerId?: string;
+  isUniversalAdmin?: boolean;
 }
 
 export const FormsList: React.FC<FormsListProps> = ({
@@ -45,6 +47,8 @@ export const FormsList: React.FC<FormsListProps> = ({
   onOpenPublicLink,
   onSendReminder,
   currentRole = 'super_admin',
+  ownerId,
+  isUniversalAdmin = false,
 }) => {
   const { showToast } = useToast();
   const [forms, setForms] = useState<EventForm[]>([]);
@@ -65,13 +69,13 @@ export const FormsList: React.FC<FormsListProps> = ({
     const unsub = dbService.subscribeForms((data) => {
       setForms(data);
       setLoading(false);
-    });
+    }, ownerId);
     return () => unsub();
-  }, []);
+  }, [ownerId]);
 
   const handleTogglePublish = async (form: EventForm) => {
     const targetStatus: FormStatus = form.status === 'published' ? 'draft' : 'published';
-    await dbService.updateFormStatus(form.id, targetStatus);
+    await dbService.updateFormStatus(form.id, targetStatus, ownerId);
     showToast(
       targetStatus === 'published'
         ? `Published "${form.title}". Public registration is now open!`
@@ -81,12 +85,12 @@ export const FormsList: React.FC<FormsListProps> = ({
   };
 
   const handleChangeStatus = async (form: EventForm, newStatus: FormStatus) => {
-    await dbService.updateFormStatus(form.id, newStatus);
+    await dbService.updateFormStatus(form.id, newStatus, ownerId);
     showToast(`Form status changed to "${newStatus}"`, 'info');
   };
 
   const handleDuplicate = async (formId: string) => {
-    const dup = await dbService.duplicateForm(formId);
+    const dup = await dbService.duplicateForm(formId, ownerId);
     if (dup) {
       showToast(`Duplicated form: "${dup.title}"`, 'success');
     }
@@ -95,7 +99,7 @@ export const FormsList: React.FC<FormsListProps> = ({
   const confirmDeleteForm = async () => {
     if (!formToDelete) return;
     const title = formToDelete.title;
-    await dbService.deleteForm(formToDelete.id, deleteResponsesToo);
+    await dbService.deleteForm(formToDelete.id, deleteResponsesToo, ownerId);
     setFormToDelete(null);
     setSelectedFormIds((prev) => prev.filter((id) => id !== formToDelete.id));
     showToast(
@@ -110,7 +114,7 @@ export const FormsList: React.FC<FormsListProps> = ({
     if (selectedFormIds.length === 0) return;
     const count = selectedFormIds.length;
     for (const id of selectedFormIds) {
-      await dbService.deleteForm(id, deleteResponsesToo);
+      await dbService.deleteForm(id, deleteResponsesToo, ownerId);
     }
     setShowBatchDeleteModal(false);
     setSelectedFormIds([]);
@@ -125,7 +129,7 @@ export const FormsList: React.FC<FormsListProps> = ({
   const handleBatchPublish = async (publish: boolean) => {
     const targetStatus: FormStatus = publish ? 'published' : 'draft';
     for (const id of selectedFormIds) {
-      await dbService.updateFormStatus(id, targetStatus);
+      await dbService.updateFormStatus(id, targetStatus, ownerId);
     }
     const count = selectedFormIds.length;
     setSelectedFormIds([]);
@@ -179,7 +183,9 @@ export const FormsList: React.FC<FormsListProps> = ({
           </h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-1">
             {canManage
-              ? 'Create, customize, and share registration forms for events, church services, and conferences.'
+              ? isUniversalAdmin
+                ? 'Create, customize, and share registration forms for events, church services, and conferences.'
+                : 'Create, customize, and share registration forms for conferences, workshops, and events.'
               : 'Browse active event forms, copy registration links, and monitor delegate responses.'}
           </p>
         </div>
@@ -424,7 +430,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                           </span>
                         </div>
                       )}
-                      {form.eventDate && new Date(form.eventDate).getTime() > Date.now() && (
+                      {isUniversalAdmin && form.eventDate && new Date(form.eventDate).getTime() > Date.now() && (
                         <div className="mt-1">
                           <DaysToEventCounter eventDate={form.eventDate} compact={true} />
                         </div>
@@ -476,8 +482,8 @@ export const FormsList: React.FC<FormsListProps> = ({
                       </button>
                     )}
 
-                    {/* Quick Send Reminder Dropdown (2 Days, 1 Day, D-Day) */}
-                    {canManage && onSendReminder && (
+                    {/* Quick Send Reminder Dropdown (2 Days, 1 Day, D-Day) - Universal Admin Only */}
+                    {isUniversalAdmin && canManage && onSendReminder && (
                       <div className="relative">
                         <button
                           type="button"

@@ -18,7 +18,7 @@ export interface Question {
   title: string;
   description?: string;
   required: boolean;
-  options?: string[]; // For multiple choice, checkboxes, dropdown
+  options?: string[];
   placeholder?: string;
 }
 
@@ -33,7 +33,7 @@ export interface EventForm {
   eventDate?: string;
   eventLocation?: string;
   coverImage?: string;
-  themeColor: string; // Hex color e.g. #4F46E5
+  themeColor: string;
   accentColor: string;
   fontFamily?: string;
   confirmationMessage?: string;
@@ -53,7 +53,9 @@ export interface FormResponse {
   formId: string;
   formTitle: string;
   formSlug: string;
-  reference: string; // e.g. EVT-2026-X7K9
+  ownerId?: string;
+  ownerEmail?: string;
+  reference: string;
   fullName: string;
   email: string;
   phone?: string;
@@ -64,7 +66,22 @@ export interface FormResponse {
   agentId?: string;
   agentName?: string;
   status: ResponseStatus;
-  parent_registration_id?: string; // If set, this is a dependent/additional registrant linked to a main registrant
+  parent_registration_id?: string;
+  createdAt: string;
+}
+
+export interface PassLookup {
+  reference: string;
+  responseId: string;
+  formId: string;
+  formSlug: string;
+  formTitle: string;
+  ownerId: string;
+  fullName: string;
+  parent_registration_id?: string | null;
+  childReferences?: string[];
+  status: ResponseStatus;
+  checkedIn: boolean;
   createdAt: string;
 }
 
@@ -78,8 +95,26 @@ export interface CurrentUser {
   photoURL?: string;
 }
 
+export interface UserAccount {
+  uid: string;
+  email: string;
+  displayName?: string;
+  organizationName?: string;
+  photoURL?: string;
+  status: 'active' | 'suspended';
+  role?: 'user' | 'universal_admin';
+  smtpConfigured?: boolean;
+  lockEnabled?: boolean;
+  lockPinHash?: string | null;
+  lockAutoMinutes?: number;
+  createdAt: string;
+  lastLogin?: string;
+  updatedAt?: string;
+}
+
 export interface EmailLog {
   id: string;
+  ownerId?: string;
   subject: string;
   recipientsCount: number;
   successCount?: number;
@@ -102,9 +137,11 @@ export interface SMTPSettings {
   fromName: string;
   fromEmail: string;
   enabled: boolean;
+  hasPassword?: boolean;
 }
 
 export interface SiteSettings {
+  ownerId?: string;
   siteName: string;
   siteTagline: string;
   organizationName: string;
@@ -147,15 +184,16 @@ export interface ContactOption {
 }
 
 export interface EventKnowledgeBase {
-  eventId: string; // formId or form slug
+  eventId: string;
   eventSlug: string;
   eventTitle: string;
+  ownerId?: string;
   overview?: string;
   venueDetails?: string;
   scheduleDetails?: string;
   dressCode?: string;
-  venueImage?: string; // Church/Venue photo uploaded or linked by admin
-  galleryImages?: string[]; // Optional additional photos
+  venueImage?: string;
+  galleryImages?: string[];
   contactPhone?: string;
   contactEmail?: string;
   whatsappLink?: string;
@@ -172,6 +210,3 @@ export interface ChatHistoryItem {
   role: 'user' | 'model';
   parts: Array<{ text: string }>;
 }
-
-
-

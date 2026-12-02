@@ -28,21 +28,23 @@ import { useToast } from '../context/ToastContext';
 
 interface PublicFormProps {
   slugOrId: string;
+  initialForm?: EventForm | null;
   isPreview?: boolean;
   parentCode?: string | null;
 }
 
 export const PublicForm: React.FC<PublicFormProps> = ({
   slugOrId,
+  initialForm = null,
   isPreview = false,
   parentCode = null,
 }) => {
   const { showToast } = useToast();
   const [form, setForm] = useState<EventForm | null>(() => {
-    return dbService.getCachedForm(slugOrId);
+    return initialForm || dbService.getCachedForm(slugOrId);
   });
   const [loading, setLoading] = useState<boolean>(() => {
-    return !dbService.getCachedForm(slugOrId);
+    return !(initialForm || dbService.getCachedForm(slugOrId));
   });
   const [submitting, setSubmitting] = useState(false);
   const [answers, setAnswers] = useState<Record<string, any>>({});
@@ -65,6 +67,11 @@ export const PublicForm: React.FC<PublicFormProps> = ({
   const imageInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   useEffect(() => {
+    if (initialForm) {
+      setForm(initialForm);
+      setLoading(false);
+      return;
+    }
     let isMounted = true;
     async function loadForm() {
       if (!dbService.getCachedForm(slugOrId)) {
@@ -83,7 +90,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [slugOrId]);
+  }, [slugOrId, initialForm]);
 
   // Fetch parent record if resolvedParentCode exists and prefill Church/Ministry
   useEffect(() => {
@@ -265,47 +272,41 @@ export const PublicForm: React.FC<PublicFormProps> = ({
           'success'
         );
 
-        // Automatically dispatch official registration pass email to attendee
-        if (res.response.email) {
-          dbService.getSMTPSettings().then((smtp) => {
-            fetch('/api/send-email', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                host: smtp.host || 'smtp.gmail.com',
-                port: smtp.port || 587,
-                user: smtp.user,
-                pass: smtp.pass,
-                fromEmail: smtp.fromEmail || smtp.user,
-                fromName: smtp.fromName || 'Event Notifications',
-                to: res.response.email,
-                subject: `Official Event Registration Pass: ${form.title}`,
-                html: `
-                  <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-                    <div style="background-color: ${form.themeColor || '#4f46e5'}; padding: 20px; border-radius: 12px; color: #ffffff; text-align: center;">
-                      <h2 style="margin: 0; font-size: 20px; font-weight: bold;">${form.title}</h2>
-                      <p style="margin: 6px 0 0 0; font-size: 13px; opacity: 0.9;">Official Event Registration Pass</p>
-                    </div>
-                    <div style="padding: 20px 0; border-bottom: 1px dashed #cbd5e1;">
-                      <p style="font-size: 14px; color: #1e293b; margin: 0 0 12px 0;">Dear <strong>${res.response.fullName}</strong>,</p>
-                      <p style="font-size: 13px; color: #475569; margin: 0; line-height: 1.6;">
-                        Thank you for registering! Your official delegate pass has been confirmed. Please present your reference code at the entry gate upon arrival. Check your email for subsequent individual updates.
-                      </p>
-                    </div>
-                    <div style="padding: 16px; background-color: #f8fafc; border-radius: 12px; margin: 16px 0; text-align: center;">
-                      <p style="font-size: 11px; text-transform: uppercase; color: #64748b; margin: 0 0 4px 0; font-weight: bold;">Registration Reference</p>
-                      <p style="font-size: 22px; font-family: monospace; font-weight: bold; color: #4f46e5; margin: 0; letter-spacing: 2px;">${res.response.reference}</p>
-                    </div>
-                    ${form.eventDate ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📅 Date & Time: <strong>${new Date(form.eventDate).toLocaleString()}</strong></p>` : ''}
-                    ${form.eventLocation ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📍 Location: <strong>${form.eventLocation}</strong></p>` : ''}
-                    <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                      <p style="margin: 0;">Powered by EventForm • Non-Transferable Official Delegate Pass</p>
-                    </div>
+        // Automatically dispatch official registration pass email using the event owner's encrypted SMTP configuration
+        if (res.response.email && !isPreview) {
+          fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              formId: form.id,
+              ownerId: form.ownerId || 'admin-1',
+              to: res.response.email,
+              subject: `Official Event Registration Pass: ${form.title}`,
+              html: `
+                <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+                  <div style="background-color: ${form.themeColor || '#4f46e5'}; padding: 20px; border-radius: 12px; color: #ffffff; text-align: center;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: bold;">${form.title}</h2>
+                    <p style="margin: 6px 0 0 0; font-size: 13px; opacity: 0.9;">Official Event Registration Pass</p>
                   </div>
-                `,
-              }),
-            }).catch((err) => console.warn('Automated pass email notice:', err));
-          });
+                  <div style="padding: 20px 0; border-bottom: 1px dashed #cbd5e1;">
+                    <p style="font-size: 14px; color: #1e293b; margin: 0 0 12px 0;">Dear <strong>${res.response.fullName}</strong>,</p>
+                    <p style="font-size: 13px; color: #475569; margin: 0; line-height: 1.6;">
+                      Thank you for registering! Your official delegate pass has been confirmed. Please present your reference code at the entry gate upon arrival. Check your email for subsequent individual updates.
+                    </p>
+                  </div>
+                  <div style="padding: 16px; background-color: #f8fafc; border-radius: 12px; margin: 16px 0; text-align: center;">
+                    <p style="font-size: 11px; text-transform: uppercase; color: #64748b; margin: 0 0 4px 0; font-weight: bold;">Registration Reference</p>
+                    <p style="font-size: 22px; font-family: monospace; font-weight: bold; color: #4f46e5; margin: 0; letter-spacing: 2px;">${res.response.reference}</p>
+                  </div>
+                  ${form.eventDate ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📅 Date & Time: <strong>${new Date(form.eventDate).toLocaleString()}</strong></p>` : ''}
+                  ${form.eventLocation ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📍 Location: <strong>${form.eventLocation}</strong></p>` : ''}
+                  <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
+                    <p style="margin: 0;">EventForm • Powered by Forgex Network • Official Delegate Pass</p>
+                  </div>
+                </div>
+              `,
+            }),
+          }).catch((err) => console.warn('Automated pass email notice:', err));
         }
       } else {
         showToast('Found your existing registration pass.', 'info');
@@ -475,6 +476,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
   }
 
   const primaryColor = form.themeColor || '#4f46e5';
+  const isUniversalWorshipEvent =
+    !form.ownerId || form.ownerId === 'admin-1' || form.slug?.toLowerCase().includes('worship');
 
   // Calculate question progress
   const countableQuestions = form.questions.filter((q) => q.type !== 'section_header');
@@ -545,7 +548,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               >
                 Official Event Registration
               </span>
-              {form.eventDate && (
+              {isUniversalWorshipEvent && form.eventDate && (
                 <DaysToEventCounter eventDate={form.eventDate} variant="header" />
               )}
               <span className="text-xs text-gray-400 font-semibold flex items-center gap-1 ml-auto">
@@ -888,8 +891,11 @@ export const PublicForm: React.FC<PublicFormProps> = ({
             );
           })}
 
-          {/* Universal Church / Ministry Question if not already in form definition */}
-          {!form.questions.some((q) => q.title.toLowerCase().includes('church') || q.title.toLowerCase().includes('ministry')) && (
+          {/* Universal Church / Ministry Question (Universal Admin / Worship Encounter only if omitted) */}
+          {isUniversalWorshipEvent &&
+            !form.questions.some(
+              (q) => q.title.toLowerCase().includes('church') || q.title.toLowerCase().includes('ministry')
+            ) && (
             <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-xs border border-gray-200/90 hover:border-gray-300 transition-all">
               <div className="mb-3">
                 <label className="block text-sm sm:text-base font-extrabold text-gray-900 leading-snug flex items-center gap-2">
@@ -1000,7 +1006,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
 
         {/* Public Footer */}
         <div className="text-center py-6 text-xs text-gray-400">
-          <p>Powered by EventForm • Official Event Registration</p>
+          <p>EventForm • Powered by Forgex Network • Official Event Registration</p>
         </div>
       </div>
     </div>

@@ -14,6 +14,22 @@ interface State {
   copied: boolean;
 }
 
+function parseFriendlyFirestoreMessage(err: Error | null): string | null {
+  if (!err?.message) return null;
+  try {
+    const parsed = JSON.parse(err.message);
+    if (parsed && typeof parsed.error === 'string' && parsed.operationType) {
+      if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
+        return `Access was denied while performing a "${parsed.operationType}" operation (${parsed.path || 'workspace'}). Ensure you are signed into the matching account.`;
+      }
+      return parsed.error;
+    }
+  } catch {
+    // not JSON
+  }
+  return null;
+}
+
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
@@ -39,7 +55,6 @@ export class ErrorBoundary extends Component<Props, State> {
       errorInfo: null,
       showDetails: false,
     });
-    // Reset any query/hash if needed and go home
     if (window.location.hash) {
       window.location.hash = '';
     }
@@ -62,25 +77,25 @@ export class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
 
+      const friendlyFirestore = parseFriendlyFirestoreMessage(this.state.error);
+
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6 font-sans">
           <div className="max-w-xl w-full bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-200 text-center space-y-6">
-            {/* Warning Icon Badge */}
             <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
               <AlertTriangle className="w-8 h-8" />
             </div>
 
-            {/* Error Headlines */}
             <div className="space-y-2">
               <h1 className="text-2xl font-black text-gray-900 tracking-tight">
                 Something went wrong
               </h1>
               <p className="text-xs sm:text-sm text-gray-600 leading-relaxed max-w-md mx-auto">
-                An unexpected interface issue occurred. Your event configurations and attendee records remain safe and saved.
+                {friendlyFirestore ||
+                  'An unexpected interface issue occurred. Your event configurations and attendee records remain safe and saved.'}
               </p>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <button
                 onClick={this.handleReset}
@@ -99,7 +114,6 @@ export class ErrorBoundary extends Component<Props, State> {
               </button>
             </div>
 
-            {/* Collapsible Error Diagnostics */}
             <div className="pt-4 border-t border-gray-100 text-left">
               <button
                 type="button"
@@ -107,11 +121,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 className="w-full flex items-center justify-between text-xs font-semibold text-gray-500 hover:text-gray-800 transition py-1 cursor-pointer"
               >
                 <span>Technical diagnostic details</span>
-                {this.state.showDetails ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
+                {this.state.showDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </button>
 
               {this.state.showDetails && (

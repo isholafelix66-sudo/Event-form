@@ -69,33 +69,42 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
   const performLogin = async (code: string) => {
     setLoading(true);
     try {
-      // Find main registrant by reference code
-      const registrant = await dbService.getResponseByReference(code);
+      // Check non-PII pass_lookups safely first
+      const lookup = await dbService.getPassLookupByReference(code);
+      let registrant = await dbService.getResponseByReference(code);
       if (!registrant) {
         showToast('Invalid Registration Code. Please check your ticket pass or email.', 'error');
         setLoading(false);
         return;
       }
 
-      // If this is a dependent code, fetch the main registrant instead
+      // If this is a dependent code, resolve the parent registrant pass lookup
       let main = registrant;
+      let mainLookup = lookup;
       if (registrant.parent_registration_id) {
-        const parent = await dbService.getResponseById(registrant.parent_registration_id);
+        const parentLookup = await dbService.getPassLookupByReference(registrant.parent_registration_id);
+        const parent = await dbService.getResponseByReference(registrant.parent_registration_id);
         if (parent) {
           main = parent;
+        }
+        if (parentLookup) {
+          mainLookup = parentLookup;
         }
       }
 
       setMainRegistrant(main);
 
       // Fetch event form details
-      const form = await dbService.getFormBySlug(main.formId);
+      const form = await dbService.getFormBySlug(main.formSlug || main.formId);
       setEventForm(form);
 
-      // Fetch all dependents linked to this main registrant
-      const allResponses = await dbService.getResponses();
-      const deps = allResponses.filter((r) => r.parent_registration_id === main.reference || r.parent_registration_id === main.id);
-      setDependents(deps);
+      // Fetch dependents linked via non-PII childReferences
+      if (mainLookup && Array.isArray(mainLookup.childReferences) && mainLookup.childReferences.length > 0) {
+        const deps = await dbService.getChildPassesByParent(mainLookup);
+        setDependents(deps);
+      } else {
+        setDependents([]);
+      }
 
       showToast(`Welcome back, ${main.fullName}!`, 'success');
     } catch (err) {
@@ -135,10 +144,9 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
         depAnswers[churchQuestion.id] = churchVal;
       }
 
-      const { response: newDep } = await dbService.submitResponse(eventForm, depAnswers);
-
-      // Link dependent to main registrant via parent_registration_id
-      await dbService.updateResponseParent(newDep.id, mainRegistrant.reference);
+      const { response: newDep } = await dbService.submitResponse(eventForm, depAnswers, {
+        parent_registration_id: mainRegistrant.reference,
+      });
       newDep.parent_registration_id = mainRegistrant.reference;
 
       setDependents((prev) => [...prev, newDep]);
@@ -223,7 +231,10 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
                 <h2 className="text-xl font-black text-slate-900 mt-2">
                   {mainRegistrant.fullName} (Primary Registrant)
                 </h2>
-                <p className="text-xs text-slate-500">{mainRegistrant.email} • {mainRegistrant.phone || 'No phone'}</p>
+                <p className="text-xs text-slate-500">
+                  {mainRegistrant.email || 'Protected Pass Record'}
+                  {mainRegistrant.phone ? ` • ${mainRegistrant.phone}` : ''}
+                </p>
               </div>
 
               <button
@@ -328,7 +339,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
                           )}
                         </div>
                         <div className="text-xs text-slate-500 flex flex-wrap gap-x-2">
-                          <span>{dep.email}</span>
+                          <span>{dep.email || 'Confirmed Child Pass'}</span>
                           {dep.phone && <span>• {dep.phone}</span>}
                           {childChurch && (
                             <span className="text-indigo-600 font-medium">
@@ -473,7 +484,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
               </div>
 
               {(() => {
-                const targetSlug = eventForm?.slug || mainRegistrant.formSlug || 'worship-encounter-3';
+                const targetSlug = eventForm?.slug || mainRegistrant.formSlug || mainRegistrant.formId || '';
                 const childDirectLink = `${window.location.origin}/#f=${targetSlug}&parent=${mainRegistrant.reference}`;
 
                 return (
@@ -659,7 +670,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
         </div>
       </div>
       <p className="text-xs text-slate-500 mt-6 font-mono">
-        Event Management Platform • Registrant Portal Security
+        EventForm • Powered by Forgex Network • Registrant Portal Security
       </p>
     </div>
   );

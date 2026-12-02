@@ -1,14 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { dbService } from '../services/db';
-import { UserRole, SiteSettings, SMTPSettings } from '../types';
+import {
+  dbService,
+  DEFAULT_SMTP_SETTINGS,
+  DEFAULT_SITE_SETTINGS,
+  hashWorkspacePin,
+} from '../services/db';
+import { UserRole, SiteSettings, SMTPSettings, UserAccount } from '../types';
 import {
   ShieldCheck,
   Database,
   Download,
-  Building,
   Sparkles,
   Check,
-  Palette,
   Globe,
   Mail,
   ToggleLeft,
@@ -18,9 +21,14 @@ import {
   Send,
   Save,
   UploadCloud,
-  RotateCcw,
-  Layers,
-  Server
+  Lock,
+  Clock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  User as UserIcon,
+  Shield,
+  Trash2,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
@@ -30,6 +38,11 @@ interface SettingsViewProps {
   currentUserEmail: string;
   siteSettings: SiteSettings;
   onSaveSiteSettings: (settings: SiteSettings) => void;
+  ownerId?: string;
+  isUniversalAdmin?: boolean;
+  userProfile?: UserAccount | null;
+  onUserProfileUpdated?: (profile: UserAccount) => void;
+  onLockWorkspace?: () => void;
 }
 
 const ACCENT_COLORS = [
@@ -42,54 +55,220 @@ const ACCENT_COLORS = [
   { name: 'Midnight Slate', hex: '#1e293b' },
 ];
 
+const AUTO_LOCK_OPTIONS = [
+  { value: 0, label: 'Off (Manual lock only)' },
+  { value: 1, label: 'After 1 minute of inactivity' },
+  { value: 5, label: 'After 5 minutes of inactivity' },
+  { value: 10, label: 'After 10 minutes of inactivity' },
+  { value: 15, label: 'After 15 minutes of inactivity' },
+  { value: 30, label: 'After 30 minutes of inactivity' },
+  { value: 60, label: 'After 60 minutes of inactivity' },
+];
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   currentRole,
   onRoleChange,
   currentUserEmail,
   siteSettings,
   onSaveSiteSettings,
+  ownerId,
+  isUniversalAdmin = false,
+  userProfile,
+  onUserProfileUpdated,
+  onLockWorkspace,
 }) => {
   const { showToast } = useToast();
   const [formData, setFormData] = useState<SiteSettings>(siteSettings);
+  const [displayName, setDisplayName] = useState<string>(userProfile?.displayName || '');
   const [isSaving, setIsSaving] = useState(false);
+
+  // Per-User Workspace PIN & Auto-Lock State
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [showPinFields, setShowPinFields] = useState(false);
+  const [autoLockMinutes, setAutoLockMinutes] = useState<number>(
+    Number(userProfile?.lockAutoMinutes ?? 0)
+  );
+  const [pinSaving, setPinSaving] = useState(false);
+  const [confirmDisablePin, setConfirmDisablePin] = useState(false);
+
+  // Admin Data Cleanup inline confirmation state
+  const [confirmPurgeResponses, setConfirmPurgeResponses] = useState(false);
+  const [confirmClearEmailLogs, setConfirmClearEmailLogs] = useState(false);
 
   // Dedicated SMTP Configuration module state
   const [smtpSettings, setSmtpSettings] = useState<SMTPSettings>({
-    host: 'smtp.gmail.com',
-    port: 587,
-    user: 'bsfijerubc@gmail.com',
-    pass: 'ztjsrtqoyicwlffk',
-    fromName: 'Event Notifications',
-    fromEmail: 'bsfijerubc@gmail.com',
-    enabled: true,
+    ...DEFAULT_SMTP_SETTINGS,
   });
   const [smtpSaving, setSmtpSaving] = useState(false);
   const [smtpTesting, setSmtpTesting] = useState(false);
-  const [verificationStatus, setVerificationStatus] = useState<'verified' | 'unverified' | 'failed' | 'testing'>('verified');
-  const [smtpStatus, setSmtpStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<
+    'verified' | 'unverified' | 'failed' | 'testing'
+  >('unverified');
+  const [smtpStatus, setSmtpStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setFormData(siteSettings);
   }, [siteSettings]);
 
   useEffect(() => {
-    dbService.getSMTPSettings().then((settings) => {
+    if (userProfile) {
+      setDisplayName(userProfile.displayName || '');
+      setAutoLockMinutes(Number(userProfile.lockAutoMinutes ?? 0));
+    }
+  }, [userProfile]);
+
+  useEffect(() => {
+    dbService.getSMTPSettings(ownerId).then((settings) => {
       setSmtpSettings(settings);
-      if (settings.user && settings.pass) {
+      if (settings.user && (settings.pass || settings.hasPassword)) {
         setVerificationStatus('verified');
       } else {
         setVerificationStatus('unverified');
       }
     });
-  }, []);
+  }, [ownerId]);
+
+  const activeUid = userProfile?.uid || ownerId || '';
+  const hasActivePin = Boolean(userProfile?.lockEnabled && userProfile?.lockPinHash);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
-    const updated = await dbService.saveSiteSettings(formData);
-    onSaveSiteSettings(updated);
-    setIsSaving(false);
-    showToast('Website and branding settings updated across the platform!', 'success');
+    try {
+      const payload: SiteSettings = isUniversalAdmin
+        ? formData
+        : {
+            ...formData,
+            siteName: DEFAULT_SITE_SETTINGS.siteName,
+            siteTagline: DEFAULT_SITE_SETTINGS.siteTagline,
+            footerText: DEFAULT_SITE_SETTINGS.footerText,
+          };
+
+      const updated = await dbService.saveSiteSettings(payload, ownerId);
+
+      if (!isUniversalAdmin && activeUid) {
+        await dbService
+          .updateUserAccountProfile(activeUid, {
+            displayName: displayName.trim() || userProfile?.displayName || 'Workspace User',
+            organizationName: payload.organizationName,
+          })
+          .catch(() => {});
+
+        if (userProfile && onUserProfileUpdated) {
+          onUserProfileUpdated({
+            ...userProfile,
+            displayName: displayName.trim() || userProfile.displayName,
+            organizationName: payload.organizationName,
+          });
+        }
+      }
+
+      onSaveSiteSettings(updated);
+      showToast(
+        isUniversalAdmin
+          ? 'Platform & website settings updated!'
+          : 'Account profile and preferences updated!',
+        'success'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveLockConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeUid) {
+      showToast('Account ID unavailable for lock configuration.', 'error');
+      return;
+    }
+
+    const trimmedPin = newPin.trim();
+    const trimmedConfirm = confirmPin.trim();
+
+    if (!hasActivePin && !trimmedPin) {
+      showToast('Create a 4 to 8 character PIN to enable workspace screen lock.', 'error');
+      return;
+    }
+
+    if (trimmedPin) {
+      if (trimmedPin.length < 4 || trimmedPin.length > 8) {
+        showToast('Lock PIN must be between 4 and 8 characters.', 'error');
+        return;
+      }
+      if (trimmedPin !== trimmedConfirm) {
+        showToast('PIN and confirmation PIN do not match.', 'error');
+        return;
+      }
+    }
+
+    setPinSaving(true);
+    try {
+      const nextHash = trimmedPin
+        ? await hashWorkspacePin(activeUid, trimmedPin)
+        : userProfile?.lockPinHash || null;
+
+      await dbService.saveUserLockSettings(activeUid, {
+        lockEnabled: Boolean(nextHash),
+        lockPinHash: nextHash,
+        lockAutoMinutes: autoLockMinutes,
+      });
+
+      if (userProfile && onUserProfileUpdated) {
+        onUserProfileUpdated({
+          ...userProfile,
+          lockEnabled: Boolean(nextHash),
+          lockPinHash: nextHash,
+          lockAutoMinutes: autoLockMinutes,
+        });
+      }
+
+      setNewPin('');
+      setConfirmPin('');
+      setConfirmDisablePin(false);
+      showToast(
+        trimmedPin
+          ? 'Workspace PIN and lock timer saved!'
+          : 'Auto-lock inactivity timer updated!',
+        'success'
+      );
+    } catch {
+      showToast('Failed to save workspace PIN lock settings.', 'error');
+    } finally {
+      setPinSaving(false);
+    }
+  };
+
+  const handleDisablePinLock = async () => {
+    if (!activeUid) return;
+    setPinSaving(true);
+    try {
+      await dbService.saveUserLockSettings(activeUid, {
+        lockEnabled: false,
+        lockPinHash: null,
+        lockAutoMinutes: 0,
+      });
+      if (userProfile && onUserProfileUpdated) {
+        onUserProfileUpdated({
+          ...userProfile,
+          lockEnabled: false,
+          lockPinHash: null,
+          lockAutoMinutes: 0,
+        });
+      }
+      setAutoLockMinutes(0);
+      setNewPin('');
+      setConfirmPin('');
+      setConfirmDisablePin(false);
+      showToast('Workspace PIN lock has been disabled.', 'info');
+    } catch {
+      showToast('Could not disable PIN lock.', 'error');
+    } finally {
+      setPinSaving(false);
+    }
   };
 
   const handleSaveSMTP = async (e: React.FormEvent) => {
@@ -97,15 +276,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSmtpSaving(true);
     setSmtpStatus(null);
     try {
-      await dbService.saveSMTPSettings(smtpSettings);
-      if (smtpSettings.user && smtpSettings.pass) {
+      const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
+      setSmtpSettings(saved);
+      if (saved.user && (saved.pass || saved.hasPassword)) {
         setVerificationStatus('verified');
       }
-      setSmtpStatus({ type: 'success', text: 'Email delivery credentials saved securely!' });
+      setSmtpStatus({
+        type: 'success',
+        text: 'Email delivery credentials encrypted and saved securely!',
+      });
       showToast('Email delivery settings saved successfully!', 'success');
     } catch (err: any) {
       setVerificationStatus('failed');
-      setSmtpStatus({ type: 'error', text: err?.message || 'Failed to save email settings.' });
+      setSmtpStatus({
+        type: 'error',
+        text: err?.message || 'Failed to save email settings.',
+      });
       showToast('Failed to save email settings', 'error');
     } finally {
       setSmtpSaving(false);
@@ -119,45 +305,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const recipient = smtpSettings.fromEmail || smtpSettings.user || currentUserEmail;
     if (!recipient) {
       setVerificationStatus('failed');
-      setSmtpStatus({ type: 'error', text: 'Please enter an Account Email or Sender Email Address to receive test messages.' });
+      setSmtpStatus({
+        type: 'error',
+        text: 'Please enter an Account Email or Sender Email Address to receive test messages.',
+      });
       setSmtpTesting(false);
       return;
     }
 
     try {
-      const res = await fetch('/api/send-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          host: smtpSettings.host || 'smtp.gmail.com',
-          port: smtpSettings.port || 587,
-          user: smtpSettings.user,
-          pass: smtpSettings.pass,
-          fromEmail: smtpSettings.fromEmail || smtpSettings.user,
-          fromName: smtpSettings.fromName || 'Event Notifications',
-          to: recipient,
-          subject: 'Gmail SMTP Verification Test',
-          html: `
-            <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto; padding: 20px; border: 1px solid #4f46e5; border-radius: 12px; background-color: #f8fafc;">
-              <h3 style="color: #4f46e5; margin-top: 0;">SMTP Verification Successful</h3>
-              <p style="color: #334155; font-size: 14px;">Your Gmail SMTP settings are configured properly and active.</p>
-              <p style="color: #64748b; font-size: 12px;">Dispatched at: ${new Date().toLocaleString()}</p>
-            </div>
-          `,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'SMTP Connection Test Failed.');
+      const data = await dbService.testSMTPConnection(smtpSettings, recipient, ownerId);
+      if (!data.success) {
+        throw new Error(data.message || 'SMTP Connection Test Failed.');
       }
 
       setVerificationStatus('verified');
-      setSmtpStatus({ type: 'success', text: `Test message dispatched successfully to ${recipient}!` });
+      setSmtpStatus({
+        type: 'success',
+        text: data.message || `Test message dispatched successfully to ${recipient}!`,
+      });
       showToast(`Test email dispatched successfully to ${recipient}`, 'success');
     } catch (err: any) {
       setVerificationStatus('failed');
-      const errMsg = err?.message || 'Failed to send test email. Check host, port, user, or password.';
+      const errMsg =
+        err?.message || 'Failed to send test email. Check host, port, user, or password.';
       setSmtpStatus({ type: 'error', text: errMsg });
       showToast(errMsg, 'error');
     } finally {
@@ -167,14 +338,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleDownloadBackup = async () => {
     const [forms, responses, emailLogs, currentSettings] = await Promise.all([
-      dbService.getForms(),
-      dbService.getResponses(),
-      dbService.getEmailLogs(),
-      dbService.getSiteSettings(),
+      dbService.getForms(ownerId),
+      dbService.getResponses(undefined, ownerId),
+      dbService.getEmailLogs(ownerId),
+      dbService.getSiteSettings(ownerId),
     ]);
 
     const backupData = {
       exportedAt: new Date().toISOString(),
+      scope: ownerId || 'universal_admin',
       siteSettings: currentSettings,
       forms,
       responses,
@@ -187,10 +359,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${formData.siteName.toLowerCase().replace(/\s+/g, '-')}-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    link.download = `${formData.siteName
+      .toLowerCase()
+      .replace(/\s+/g, '-')}-backup-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast('Exported system data backup!', 'success');
+    showToast('Exported workspace data backup!', 'success');
   };
 
   const restoreFileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -204,7 +378,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const reader = new FileReader();
     reader.onload = async (event) => {
       const text = event.target?.result as string;
-      const res = await dbService.restoreFromBackup(text);
+      const res = await dbService.restoreFromBackup(text, ownerId);
       setRestoring(false);
       if (res.success) {
         showToast(
@@ -227,75 +401,128 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
-          Platform & Website Settings
+          {isUniversalAdmin ? 'Platform & Website Settings' : 'Account Settings'}
         </h1>
         <p className="text-xs sm:text-sm text-gray-500 mt-1">
-          Customize website name, branding, organization details, email triggers, and system roles.
+          {isUniversalAdmin
+            ? 'Customize platform website name, global branding, SMTP, roles, and administrative data cleanup.'
+            : 'Manage your account profile, workspace lock PIN & auto-lock timer, SMTP delivery, and data backups.'}
         </p>
       </div>
 
-      {/* Website Branding & Content Customizer Form */}
+      {/* SECTION 1: UNIVERSAL ADMIN PLATFORM BRANDING OR USER ACCOUNT PROFILE */}
       <form
         onSubmit={handleSaveSettings}
         className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-6"
       >
-        <div className="flex items-center justify-between pb-4 border-b border-gray-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
           <div>
             <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-              <Globe className="w-5 h-5 text-indigo-600" />
-              Website Branding & Global Content
+              {isUniversalAdmin ? (
+                <Globe className="w-5 h-5 text-indigo-600" />
+              ) : (
+                <UserIcon className="w-5 h-5 text-indigo-600" />
+              )}
+              {isUniversalAdmin
+                ? 'Website Branding & Global Content'
+                : 'Account Profile & Preferences'}
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
-              Changes update the navigation bar, headers, receipt emails, and footer automatically.
+              {isUniversalAdmin
+                ? 'Changes update the navigation bar, headers, receipt emails, and footer automatically.'
+                : 'Personalize your organizer details, contact email, accent theme, and email confirmations.'}
             </p>
           </div>
 
           <button
             type="submit"
             disabled={isSaving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50 shrink-0"
           >
             <Save className="w-4 h-4" />
-            {isSaving ? 'Saving...' : 'Save Website Changes'}
+            {isSaving
+              ? 'Saving...'
+              : isUniversalAdmin
+              ? 'Save Website Changes'
+              : 'Save Account Settings'}
           </button>
         </div>
 
+        {/* Account Read-Only Summary for Regular Users */}
+        {!isUniversalAdmin && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-xs">
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                Signed-In Account Email
+              </span>
+              <span className="font-bold text-slate-800 break-all">{currentUserEmail}</span>
+            </div>
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                Platform Name (Managed by Administrator)
+              </span>
+              <span className="font-bold text-indigo-700 inline-flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5" />
+                {DEFAULT_SITE_SETTINGS.siteName}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-          <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1.5">
-              Website / Platform Name
-            </label>
-            <input
-              type="text"
-              value={formData.siteName}
-              onChange={(e) => setFormData({ ...formData, siteName: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              required
-            />
-            <span className="text-[10px] text-gray-400 mt-1 block">
-              Shown in navigation bar and public headers (e.g. EventForm, Calvary Events, TechSummit Hub)
-            </span>
-          </div>
+          {isUniversalAdmin ? (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Website / Platform Name
+                </label>
+                <input
+                  type="text"
+                  value={formData.siteName}
+                  onChange={(e) => setFormData({ ...formData, siteName: e.target.value })}
+                  className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
+                <span className="text-[10px] text-gray-400 mt-1 block">
+                  Shown in navigation bar and public headers across the platform
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Website Tagline / Subtitle
+                </label>
+                <input
+                  type="text"
+                  value={formData.siteTagline}
+                  onChange={(e) => setFormData({ ...formData, siteTagline: e.target.value })}
+                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+                  required
+                />
+                <span className="text-[10px] text-gray-400 mt-1 block">
+                  Secondary headline displayed below the platform title
+                </span>
+              </div>
+            </>
+          ) : (
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Account Display Name
+              </label>
+              <input
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Your full name or coordinator name"
+                className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                required
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-gray-700 mb-1.5">
-              Website Tagline / Subtitle
-            </label>
-            <input
-              type="text"
-              value={formData.siteTagline}
-              onChange={(e) => setFormData({ ...formData, siteTagline: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
-              required
-            />
-            <span className="text-[10px] text-gray-400 mt-1 block">
-              Secondary headline displayed below the platform title
-            </span>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1.5">
-              Organization / Ministry Name
+              Organization / Organizer Name
             </label>
             <input
               type="text"
@@ -323,7 +550,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Brand Theme Color */}
         <div className="pt-2 border-t border-gray-100">
           <label className="block text-xs font-bold text-gray-700 mb-2">
-            Primary Brand Accent Color
+            {isUniversalAdmin ? 'Primary Brand Accent Color' : 'Workspace Accent Color'}
           </label>
           <div className="flex flex-wrap items-center gap-3">
             {ACCENT_COLORS.map((c) => (
@@ -356,7 +583,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {/* Email Notification Trigger Toggle */}
-        <div className="pt-4 border-t border-gray-100 flex items-center justify-between">
+        <div className="pt-4 border-t border-gray-100 flex items-center justify-between gap-4">
           <div>
             <div className="text-xs font-bold text-gray-900">
               Automatic Attendee Confirmation Emails
@@ -374,7 +601,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 enableEmailConfirmations: !formData.enableEmailConfirmations,
               })
             }
-            className="cursor-pointer text-indigo-600 p-1"
+            className="cursor-pointer text-indigo-600 p-1 shrink-0"
           >
             {formData.enableEmailConfirmations ? (
               <ToggleRight className="w-8 h-8 text-indigo-600" />
@@ -384,33 +611,184 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        {/* Custom Footer Text */}
-        <div className="pt-2 border-t border-gray-100">
-          <label className="block text-xs font-bold text-gray-700 mb-1.5">
-            Website Footer Notice
-          </label>
-          <input
-            type="text"
-            value={formData.footerText}
-            onChange={(e) => setFormData({ ...formData, footerText: e.target.value })}
-            className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
-          />
-        </div>
+        {/* Custom Footer Text (Universal Admin Only) */}
+        {isUniversalAdmin && (
+          <div className="pt-2 border-t border-gray-100">
+            <label className="block text-xs font-bold text-gray-700 mb-1.5">
+              Website Footer Notice
+            </label>
+            <input
+              type="text"
+              value={formData.footerText}
+              onChange={(e) => setFormData({ ...formData, footerText: e.target.value })}
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+            />
+          </div>
+        )}
       </form>
 
-      {/* Dedicated Gmail SMTP Configuration Module */}
+      {/* SECTION 2: WORKSPACE SCREEN LOCK PIN & AUTO-LOCK TIMEOUT (FOR EVERY USER ACCOUNT) */}
+      {activeUid && (
+        <form
+          onSubmit={handleSaveLockConfig}
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-indigo-600" />
+                  Workspace Lock PIN & Auto-Lock Timer
+                </h3>
+                {hasActivePin ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
+                    <Lock className="w-3 h-3" />
+                    PIN Lock Enabled
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 text-slate-600 border border-slate-200 rounded-full text-[11px] font-bold">
+                    PIN Not Set
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500">
+                Protect your account dashboard with a private screen lock PIN and choose when idle sessions lock automatically.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {hasActivePin && onLockWorkspace && (
+                <button
+                  type="button"
+                  onClick={onLockWorkspace}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-2xl text-xs font-bold transition cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Lock Workspace Now
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={pinSaving}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                {pinSaving ? 'Saving...' : 'Save Lock Settings'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                {hasActivePin ? 'Change Lock PIN (Optional)' : 'Create Lock PIN (4–8 chars)'}
+              </label>
+              <div className="relative">
+                <input
+                  type={showPinFields ? 'text' : 'password'}
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder={hasActivePin ? '•••• (leave blank to keep)' : 'e.g. 4829'}
+                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPinFields((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                  aria-label={showPinFields ? 'Hide PIN' : 'Show PIN'}
+                >
+                  {showPinFields ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Confirm Lock PIN
+              </label>
+              <input
+                type={showPinFields ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={8}
+                value={confirmPin}
+                onChange={(e) => setConfirmPin(e.target.value)}
+                placeholder={hasActivePin ? 'Re-enter new PIN' : 'Confirm PIN'}
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                Auto-Lock Timeout
+              </label>
+              <select
+                value={autoLockMinutes}
+                onChange={(e) => setAutoLockMinutes(Number(e.target.value))}
+                className="w-full px-4 py-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              >
+                {AUTO_LOCK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {hasActivePin && (
+            <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-gray-500">
+                Your PIN is salted and hashed with SHA-256 before syncing. Forgot your PIN? You can always sign out and re-authenticate with your account password.
+              </p>
+
+              {!confirmDisablePin ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDisablePin(true)}
+                  className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                >
+                  Disable PIN Lock
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDisablePinLock}
+                    disabled={pinSaving}
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Confirm Disable
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDisablePin(false)}
+                    className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* SECTION 3: DEDICATED GMAIL / OUTGOING SMTP CONFIGURATION */}
       <form
         onSubmit={handleSaveSMTP}
         className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
           <div>
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
                 <Mail className="w-5 h-5 text-indigo-600" />
                 Gmail & Outgoing SMTP Server Configuration
               </h3>
-              {/* Visual Status Indicator Badge */}
               {verificationStatus === 'verified' && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -438,7 +816,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
             <p className="text-xs text-gray-500">
-              Securely configure administrator email delivery credentials directly in the application interface.
+              {isUniversalAdmin
+                ? 'Securely configure administrator email delivery credentials directly in the application interface.'
+                : 'Configure your account’s encrypted outgoing email delivery server so attendee passes and announcements send cleanly.'}
             </p>
           </div>
 
@@ -490,14 +870,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* Quick Setup Guide Banner */}
         <div className="bg-indigo-50/80 border border-indigo-200/90 rounded-2xl p-4 text-xs text-indigo-950 space-y-1">
           <div className="font-bold flex items-center gap-1.5 text-indigo-900">
             <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
             Gmail Credentials Guide
           </div>
           <p className="text-indigo-900/90 leading-relaxed">
-            For <strong>Gmail</strong>: Use Host <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">smtp.gmail.com</code> and Port <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">587</code>. Enter a <strong>16-character Google App Password</strong> as your password (generated in Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
+            For <strong>Gmail</strong>: Use Host{' '}
+            <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">
+              smtp.gmail.com
+            </code>{' '}
+            and Port{' '}
+            <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">
+              587
+            </code>
+            . Enter a <strong>16-character Google App Password</strong> as your password (generated in Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
           </p>
         </div>
 
@@ -517,9 +904,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1.5">
-              Server Port
-            </label>
+            <label className="block text-xs font-bold text-gray-700 mb-1.5">Server Port</label>
             <input
               type="number"
               placeholder="587"
@@ -531,9 +916,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1.5">
-              Account Email
-            </label>
+            <label className="block text-xs font-bold text-gray-700 mb-1.5">Account Email</label>
             <input
               type="email"
               placeholder="you@gmail.com"
@@ -556,11 +939,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </label>
             <input
               type="password"
-              placeholder="16-character App Password"
+              placeholder={
+                smtpSettings.hasPassword
+                  ? '•••••••••••• (Saved securely — leave blank to keep)'
+                  : '16-character App Password'
+              }
               value={smtpSettings.pass}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
               className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-              required
+              required={!smtpSettings.hasPassword}
             />
           </div>
 
@@ -594,79 +981,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </form>
 
-      {/* Role-Based Access Control Switcher */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-4">
-        <div>
-          <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-indigo-600" />
-            Role-Based Access Control (RBAC) Simulator
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Test how different members of your event team interact with EventForm.
-          </p>
-        </div>
+      {/* SECTION 4: RBAC SIMULATOR (UNIVERSAL ADMIN ONLY) */}
+      {isUniversalAdmin && (
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-4">
+          <div>
+            <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-indigo-600" />
+              Role-Based Access Control (RBAC) Simulator
+            </h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Test how different members of your event team interact with EventForm.
+            </p>
+          </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
-          {[
-            {
-              role: 'super_admin' as UserRole,
-              title: 'Administrator',
-              desc: 'Protected by administrator lock. Full access to forms, records, and configuration.',
-              url: '/admin',
-            },
-            {
-              role: 'agent' as UserRole,
-              title: 'Registration Agent',
-              desc: 'Dedicated rapid multi-attendee registration mode for reception agents.',
-              url: '/Agent',
-            },
-            {
-              role: 'event_officer' as UserRole,
-              title: 'Event Officer',
-              desc: 'Access to forms and responses; view attendee data & export CSV.',
-              url: '/Eventofficer',
-            },
-            {
-              role: 'checkin_officer' as UserRole,
-              title: 'Check-In Officer',
-              desc: 'Fast QR camera scanner, search by name/ref, and entry verification.',
-              url: '/checkiofficer',
-            },
-          ].map((item) => (
-            <button
-              key={item.role}
-              type="button"
-              onClick={() => {
-                onRoleChange(item.role);
-                showToast(`Switched active role to: ${item.title}`, 'info');
-              }}
-              className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
-                currentRole === item.role
-                  ? 'bg-indigo-50/80 border-indigo-500 ring-2 ring-indigo-500 shadow-xs'
-                  : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-black text-xs text-gray-900">{item.title}</span>
-                  {currentRole === item.role && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />
-                  )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+            {[
+              {
+                role: 'super_admin' as UserRole,
+                title: 'Administrator',
+                desc: 'Protected by administrator lock. Full access to forms, records, and configuration.',
+                url: '/admin',
+              },
+              {
+                role: 'agent' as UserRole,
+                title: 'Registration Agent',
+                desc: 'Dedicated rapid multi-attendee registration mode for reception agents.',
+                url: '/Agent',
+              },
+              {
+                role: 'event_officer' as UserRole,
+                title: 'Event Officer',
+                desc: 'Access to forms and responses; view attendee data & export CSV.',
+                url: '/Eventofficer',
+              },
+              {
+                role: 'checkin_officer' as UserRole,
+                title: 'Check-In Officer',
+                desc: 'Fast QR camera scanner, search by name/ref, and entry verification.',
+                url: '/checkiofficer',
+              },
+            ].map((item) => (
+              <button
+                key={item.role}
+                type="button"
+                onClick={() => {
+                  onRoleChange(item.role);
+                  showToast(`Switched active role to: ${item.title}`, 'info');
+                }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                  currentRole === item.role
+                    ? 'bg-indigo-50/80 border-indigo-500 ring-2 ring-indigo-500 shadow-xs'
+                    : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-black text-xs text-gray-900">{item.title}</span>
+                    {currentRole === item.role && (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-gray-500 leading-relaxed">{item.desc}</p>
+                  <div className="text-[10px] text-indigo-600 font-mono font-semibold mt-1">
+                    {item.url}
+                  </div>
                 </div>
-                <p className="text-[11px] text-gray-500 leading-relaxed">{item.desc}</p>
-                <div className="text-[10px] text-indigo-600 font-mono font-semibold mt-1">
-                  {item.url}
-                </div>
-              </div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-700 mt-3 block">
-                {currentRole === item.role ? 'Active Role' : 'Switch to this'}
-              </span>
-            </button>
-          ))}
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-700 mt-3 block">
+                  {currentRole === item.role ? 'Active Role' : 'Switch to this'}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Data Backup & Restore System */}
+      {/* SECTION 5: WORKSPACE DATA BACKUP & RECOVERY */}
       <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-100">
           <div>
@@ -675,7 +1064,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Data Backup & Recovery System
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
-              Automated data persistence with resilient offline caching and submission queuing.
+              Export or restore your workspace forms, attendee registrations, and settings.
             </p>
           </div>
 
@@ -687,7 +1076,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Hidden File Input for Restoring */}
         <input
           type="file"
           ref={restoreFileInputRef}
@@ -697,15 +1085,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Export Card */}
           <div className="p-5 bg-slate-50 rounded-2xl border border-gray-200 flex flex-col justify-between space-y-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-gray-900 mb-1">
                 <Download className="w-4 h-4 text-emerald-600" />
-                Export Full Data Backup
+                Export Workspace Data Backup
               </div>
               <p className="text-[11px] text-gray-500 leading-relaxed">
-                Download a clean, structured JSON archive of all forms, attendee registrations, questions, and transmission logs.
+                Download a clean, structured JSON archive of your forms, attendee registrations, questions, and email logs.
               </p>
             </div>
 
@@ -719,7 +1106,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
 
-          {/* Import / Restore Card */}
           <div className="p-5 bg-slate-50 rounded-2xl border border-gray-200 flex flex-col justify-between space-y-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-gray-900 mb-1">
@@ -753,8 +1139,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Admin Data Deletion & Purge Controls */}
-      {(currentRole === 'super_admin' || currentRole === 'admin') && (
+      {/* SECTION 6: ADMINISTRATIVE DATA CLEANUP (UNIVERSAL ADMIN ONLY) */}
+      {isUniversalAdmin && (
         <div className="bg-rose-50/50 rounded-3xl p-6 sm:p-8 border border-rose-200 shadow-xs space-y-4">
           <div>
             <h3 className="text-base font-black text-rose-900 flex items-center gap-2">
@@ -762,47 +1148,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Administrative Data Cleanup
             </h3>
             <p className="text-xs text-rose-700 mt-0.5">
-              Admin controls to purge attendee records, clean test registrations, or reset transmission logs.
+              Universal Admin controls to purge attendee records across forms or reset transmission logs.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-            <div className="p-4 bg-white rounded-2xl border border-rose-200 space-y-2">
+            <div className="p-4 bg-white rounded-2xl border border-rose-200 space-y-2.5">
               <div className="font-bold text-xs text-gray-900">Clear All Attendee Responses</div>
               <p className="text-[11px] text-gray-500">
                 Purge all registrant submissions across all event forms while preserving form configurations.
               </p>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (window.confirm('Are you sure you want to delete ALL attendee responses?')) {
-                    const count = await dbService.clearAllResponses();
-                    showToast(`Purged ${count} attendee records`, 'info');
-                  }
-                }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition cursor-pointer"
-              >
-                Purge All Responses
-              </button>
+              {!confirmPurgeResponses ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmPurgeResponses(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Purge All Responses
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const count = await dbService.clearAllResponses(ownerId);
+                      setConfirmPurgeResponses(false);
+                      showToast(`Purged ${count} attendee records`, 'info');
+                    }}
+                    className="px-3.5 py-2 bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Confirm Purge All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPurgeResponses(false)}
+                    className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="p-4 bg-white rounded-2xl border border-rose-200 space-y-2">
+            <div className="p-4 bg-white rounded-2xl border border-rose-200 space-y-2.5">
               <div className="font-bold text-xs text-gray-900">Clear Email Delivery Logs</div>
               <p className="text-[11px] text-gray-500">
                 Delete all previous transmission logs and delivery history records.
               </p>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (window.confirm('Delete all email transmission logs?')) {
-                    await dbService.clearEmailLogs();
-                    showToast('Email delivery logs cleared successfully', 'info');
-                  }
-                }}
-                className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
-              >
-                Clear Email Logs
-              </button>
+              {!confirmClearEmailLogs ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearEmailLogs(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Email Logs
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await dbService.clearEmailLogs(ownerId);
+                      setConfirmClearEmailLogs(false);
+                      showToast('Email delivery logs cleared successfully', 'info');
+                    }}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Confirm Clear Logs
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearEmailLogs(false)}
+                    className="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

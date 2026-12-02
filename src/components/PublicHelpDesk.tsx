@@ -367,7 +367,7 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-400 flex items-center gap-1 font-medium mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              <span>Official Event Concierge</span>
+              <span>Official Event Concierge • Powered by Forgex Network</span>
             </p>
           </div>
         </div>

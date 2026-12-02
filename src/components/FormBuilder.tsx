@@ -48,13 +48,15 @@ import { useToast } from '../context/ToastContext';
 
 interface FormBuilderProps {
   initialFormId?: string | null;
+  ownerId?: string;
+  ownerEmail?: string;
   onFormSaved?: (form: EventForm) => void;
   onOpenPublicLink?: (slug: string) => void;
 }
 
 const PRESET_BANNERS = [
   {
-    name: 'Worship & Praise',
+    name: 'Main Stage & Gathering',
     url: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=1600&q=80',
   },
   {
@@ -94,7 +96,7 @@ const QUESTION_TYPE_INFO: Record<
   { label: string; icon: React.ComponentType<{ className?: string }>; description: string }
 > = {
   short_answer: { label: 'Short Answer', icon: Type, description: 'Single-line text (e.g. name, role)' },
-  paragraph: { label: 'Paragraph', icon: AlignLeft, description: 'Longer feedback or prayers' },
+  paragraph: { label: 'Paragraph', icon: AlignLeft, description: 'Longer notes or attendee feedback' },
   email: { label: 'Email', icon: Mail, description: 'Email address with format validation' },
   phone: { label: 'Phone Number', icon: Phone, description: 'Contact / WhatsApp telephone number' },
   number: { label: 'Number', icon: Hash, description: 'Numeric values like age or quantity' },
@@ -109,10 +111,53 @@ const QUESTION_TYPE_INFO: Record<
 
 export const FormBuilder: React.FC<FormBuilderProps> = ({
   initialFormId,
+  ownerId,
+  ownerEmail,
   onFormSaved,
   onOpenPublicLink,
 }) => {
   const { showToast } = useToast();
+  const buildBlankForm = (): EventForm => ({
+    id: `form-${Date.now()}`,
+    slug: `event-${Date.now().toString().slice(-4)}`,
+    title: 'Untitled Event Registration',
+    description: 'Provide an overview of your event, programme schedule, and attendance guidelines.',
+    status: 'draft',
+    eventDate: '2026-12-01T10:00',
+    eventLocation: 'City Convention Centre, Main Hall',
+    coverImage: PRESET_BANNERS[0].url,
+    themeColor: '#4f46e5',
+    accentColor: '#fbbf24',
+    confirmationMessage: 'Thank you for registering! Your delegate pass has been generated.',
+    ownerId: ownerId || 'admin-1',
+    ownerEmail: ownerEmail || '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    questions: [
+      {
+        id: `q-${Date.now()}-1`,
+        type: 'short_answer',
+        title: 'Full Name',
+        placeholder: 'e.g. John Doe',
+        required: true,
+      },
+      {
+        id: `q-${Date.now()}-2`,
+        type: 'email',
+        title: 'Email Address',
+        placeholder: 'john@example.com',
+        required: true,
+      },
+      {
+        id: `q-${Date.now()}-3`,
+        type: 'phone',
+        title: 'Phone Number',
+        placeholder: '+1 (555) 123-4567',
+        required: true,
+      },
+    ],
+  });
+
   const [form, setForm] = useState<EventForm>(() => {
     const targetId =
       initialFormId ||
@@ -123,48 +168,10 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
 
     if (targetId) {
       const existing = dbService.getCachedForm(targetId);
-      if (existing) return existing;
+      if (existing && (!ownerId || existing.ownerId === ownerId)) return existing;
     }
 
-    return {
-      id: `form-${Date.now()}`,
-      slug: `event-${Date.now().toString().slice(-4)}`,
-      title: 'Untitled Event Registration',
-      description: 'Provide an overview of your event, programme schedule, and attendance guidelines.',
-      status: 'draft',
-      eventDate: '2026-12-01T10:00',
-      eventLocation: 'City Convention Centre, Main Hall',
-      coverImage: PRESET_BANNERS[0].url,
-      themeColor: '#4f46e5',
-      accentColor: '#fbbf24',
-      confirmationMessage: 'Thank you for registering! Your delegate pass has been generated.',
-      ownerId: 'admin-1',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      questions: [
-        {
-          id: `q-${Date.now()}-1`,
-          type: 'short_answer',
-          title: 'Full Name',
-          placeholder: 'e.g. John Doe',
-          required: true,
-        },
-        {
-          id: `q-${Date.now()}-2`,
-          type: 'email',
-          title: 'Email Address',
-          placeholder: 'john@example.com',
-          required: true,
-        },
-        {
-          id: `q-${Date.now()}-3`,
-          type: 'phone',
-          title: 'Phone Number',
-          placeholder: '+1 (555) 123-4567',
-          required: true,
-        },
-      ],
-    };
+    return buildBlankForm();
   });
 
   const [activeTab, setActiveTab] = useState<'edit' | 'preview' | 'settings'>('edit');
@@ -195,20 +202,27 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
 
   // Load form from database on mount or ID change
   useEffect(() => {
-    const formIdToLoad = initialFormId || sessionStorage.getItem('eventform_editing_form_id');
+    const formIdToLoad = initialFormId === null ? null : (initialFormId || sessionStorage.getItem('eventform_editing_form_id'));
     if (formIdToLoad) {
       setIsLoadingForm(true);
-      dbService.getFormBySlug(formIdToLoad).then((found) => {
-        if (found) {
+      dbService.getFormBySlug(formIdToLoad, ownerId).then((found) => {
+        if (found && (!ownerId || found.ownerId === ownerId)) {
           setForm(found);
           setSaveStatus('saved');
           setIsDirty(false);
           setLastSavedTimestamp(new Date(found.updatedAt || Date.now()).toLocaleTimeString());
+        } else if (ownerId && found && found.ownerId !== ownerId) {
+          showToast('You do not have permission to edit another account’s event.', 'error');
+          setForm(buildBlankForm());
         }
         setIsLoadingForm(false);
       });
+    } else if (initialFormId === null) {
+      setForm(buildBlankForm());
+      setSaveStatus('dirty');
+      setIsDirty(false);
     }
-  }, [initialFormId]);
+  }, [initialFormId, ownerId]);
 
   // Mark form as dirty on edits
   const updateFormState = (updater: (prev: EventForm) => EventForm) => {
@@ -439,8 +453,13 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
   // Critical persistent save to Cloud Firestore
   const handleSave = async (statusOverride?: FormStatus) => {
     setSaveStatus('saving');
+    const resolvedOwnerId = ownerId || form.ownerId || 'admin-1';
+    const resolvedOwnerEmail =
+      (ownerId ? ownerEmail : form.ownerEmail || ownerEmail) || '';
     const toSave: EventForm = {
       ...form,
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
       status: statusOverride || form.status,
       updatedAt: new Date().toISOString(),
     };
@@ -508,7 +527,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       />
 
       {/* Top Builder Control Header */}
-      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-4 sticky top-18 z-30 backdrop-blur-md bg-white/95">
+      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <span
             className="w-4 h-4 rounded-full ring-2 ring-white shadow-2xs"
@@ -768,7 +787,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   type="text"
                   value={form.title}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, title: e.target.value }))}
-                  placeholder="e.g. Worship Encounter 3"
+                  placeholder="e.g. Annual Innovation Summit 2026"
                   className="w-full text-2xl sm:text-3xl font-black text-gray-900 border-0 border-b-2 border-transparent focus:border-indigo-600 focus:ring-0 px-0 pb-2 transition placeholder:text-gray-300"
                 />
               </div>
@@ -1032,7 +1051,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
               Return to Editor
             </button>
           </div>
-          <PublicForm slugOrId={form.slug} isPreview={true} />
+          <PublicForm slugOrId={form.slug} initialForm={form} isPreview={true} />
         </div>
       )}
 

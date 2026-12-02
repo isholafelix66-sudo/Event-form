@@ -2,39 +2,750 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Public connection test
-    match /test/connection {
-      allow read, write: if true;
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
     }
 
-    // Forms collection
+    // =====================================================================
+    // GLOBAL HELPERS & IDENTITY GATES
+    // =====================================================================
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isUniversalAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'isholafelix609@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isNotSuspended() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'suspended'
+      );
+    }
+
+    function isOwner(data) {
+      return isSignedIn() && 'ownerId' in data && data.ownerId is string && data.ownerId == request.auth.uid;
+    }
+
+    function isFormOwner(formId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/forms/$(formId))
+        && 'ownerId' in get(/databases/$(database)/documents/forms/$(formId)).data
+        && get(/databases/$(database)/documents/forms/$(formId)).data.ownerId == request.auth.uid;
+    }
+
+    function matchesParentFormOwner(formId, ownerId) {
+      return exists(/databases/$(database)/documents/forms/$(formId)) && (
+        ('ownerId' in get(/databases/$(database)/documents/forms/$(formId)).data
+          && get(/databases/$(database)/documents/forms/$(formId)).data.ownerId == ownerId)
+        || (!('ownerId' in get(/databases/$(database)/documents/forms/$(formId)).data)
+          && ownerId == 'admin-1')
+      );
+    }
+
+    function isParentFormPublished(formId) {
+      return exists(/databases/$(database)/documents/forms/$(formId))
+        && get(/databases/$(database)/documents/forms/$(formId)).data.status == 'published';
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNum(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is int || data[key] is float);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    // =====================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =====================================================================
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'email', 'status', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'organizationName', 'status', 'role',
+          'smtpConfigured', 'lockEnabled', 'lockPinHash', 'lockAutoMinutes',
+          'createdAt', 'lastLogin', 'updatedAt', 'photoURL'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 254
+        && data.status in ['active', 'suspended']
+        && (!('role' in data) || data.role == null || data.role in ['user', 'universal_admin'])
+        && isOptStr(data, 'displayName', 160)
+        && isOptStr(data, 'organizationName', 200)
+        && isOptBool(data, 'smtpConfigured')
+        && isOptBool(data, 'lockEnabled')
+        && isOptStr(data, 'lockPinHash', 128)
+        && isOptNum(data, 'lockAutoMinutes')
+        && (!('lockAutoMinutes' in data) || data.lockAutoMinutes == null || (data.lockAutoMinutes >= 0 && data.lockAutoMinutes <= 1440))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && isOptStr(data, 'lastLogin', 64)
+        && isOptStr(data, 'updatedAt', 64)
+        && isOptStr(data, 'photoURL', 1000);
+    }
+
+    function isValidForm(data) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'status', 'ownerId'])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'description', 'status', 'eventDate', 'eventLocation',
+          'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage',
+          'questions', 'ownerId', 'ownerEmail', 'responseCount', 'maxAttendees',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isOptStr(data, 'description', 5000)
+        && data.status in ['draft', 'published', 'closed', 'archived']
+        && isOptStr(data, 'eventDate', 64)
+        && isOptStr(data, 'eventLocation', 500)
+        && isOptStr(data, 'coverImage', 1000000)
+        && isOptStr(data, 'themeColor', 32)
+        && isOptStr(data, 'accentColor', 32)
+        && isOptStr(data, 'fontFamily', 64)
+        && isOptStr(data, 'confirmationMessage', 2000)
+        && (!('questions' in data) || data.questions == null || (data.questions is list && data.questions.size() <= 100))
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && isOptNum(data, 'responseCount')
+        && isOptNum(data, 'maxAttendees')
+        && isOptStr(data, 'createdAt', 64)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidResponse(data) {
+      return data.keys().hasAll(['id', 'formId', 'reference', 'ownerId', 'status', 'checkedIn', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'formId', 'formTitle', 'formSlug', 'ownerId', 'ownerEmail',
+          'reference', 'fullName', 'email', 'phone', 'answers', 'checkedIn',
+          'checkedInAt', 'checkedInBy', 'agentId', 'agentName', 'status',
+          'parent_registration_id', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.formId)
+        && isOptStr(data, 'formTitle', 300)
+        && isOptStr(data, 'formSlug', 128)
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && data.reference is string && data.reference.size() >= 3 && data.reference.size() <= 64
+        && isOptStr(data, 'fullName', 200)
+        && isOptStr(data, 'email', 254)
+        && isOptStr(data, 'phone', 64)
+        && (!('answers' in data) || data.answers == null || data.answers is map)
+        && data.checkedIn is bool
+        && isOptStr(data, 'checkedInAt', 64)
+        && isOptStr(data, 'checkedInBy', 160)
+        && isOptStr(data, 'agentId', 128)
+        && isOptStr(data, 'agentName', 160)
+        && data.status in ['confirmed', 'pending', 'attended', 'cancelled']
+        && isOptStr(data, 'parent_registration_id', 64)
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPassLookup(data) {
+      return data.keys().hasAll(['reference', 'responseId', 'formId', 'ownerId', 'fullName', 'status', 'checkedIn', 'createdAt'])
+        && data.keys().hasOnly([
+          'reference', 'responseId', 'formId', 'formSlug', 'formTitle', 'ownerId',
+          'fullName', 'parent_registration_id', 'childReferences', 'status',
+          'checkedIn', 'createdAt'
+        ])
+        && isValidId(data.reference)
+        && isValidId(data.responseId)
+        && isValidId(data.formId)
+        && isOptStr(data, 'formSlug', 128)
+        && isOptStr(data, 'formTitle', 300)
+        && isValidId(data.ownerId)
+        && data.fullName is string && data.fullName.size() <= 200
+        && isOptStr(data, 'parent_registration_id', 64)
+        && (!('childReferences' in data) || data.childReferences == null || (data.childReferences is list && data.childReferences.size() <= 50))
+        && data.status in ['confirmed', 'pending', 'attended', 'cancelled']
+        && data.checkedIn is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidEmailLog(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'subject', 'status', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'subject', 'recipientsCount', 'successCount', 'failedCount',
+          'formId', 'formTitle', 'status', 'recipientType', 'recipientEmail',
+          'errorMessage', 'timestamp', 'sender'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.subject is string && data.subject.size() <= 400
+        && isOptNum(data, 'recipientsCount')
+        && isOptNum(data, 'successCount')
+        && isOptNum(data, 'failedCount')
+        && isOptStr(data, 'formId', 128)
+        && isOptStr(data, 'formTitle', 300)
+        && data.status in ['sent', 'failed', 'queued', 'simulated']
+        && (!('recipientType' in data) || data.recipientType == null || data.recipientType in ['all', 'form_specific', 'unattended', 'single'])
+        && isOptStr(data, 'recipientEmail', 254)
+        && isOptStr(data, 'errorMessage', 1000)
+        && data.timestamp is string && data.timestamp.size() <= 64
+        && isOptStr(data, 'sender', 254);
+    }
+
+    function isValidSmtpConfig(data) {
+      return data.keys().hasAll(['ownerId', 'host', 'port', 'enabled'])
+        && data.keys().hasOnly([
+          'ownerId', 'host', 'port', 'user', 'passEncrypted',
+          'fromName', 'fromEmail', 'enabled', 'hasPassword', 'updatedAt'
+        ])
+        && !('pass' in data)
+        && isValidId(data.ownerId)
+        && data.host is string && data.host.size() <= 255
+        && (data.port is int || data.port is float)
+        && isOptStr(data, 'user', 254)
+        && isOptStr(data, 'passEncrypted', 1024)
+        && isOptStr(data, 'fromName', 200)
+        && isOptStr(data, 'fromEmail', 254)
+        && data.enabled is bool
+        && isOptBool(data, 'hasPassword')
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['siteName', 'organizationName'])
+        && data.keys().hasOnly([
+          'ownerId', 'siteName', 'siteTagline', 'organizationName', 'contactEmail',
+          'accentColor', 'allowPublicRegistration', 'enableEmailConfirmations', 'footerText'
+        ])
+        && isOptStr(data, 'ownerId', 128)
+        && data.siteName is string && data.siteName.size() <= 160
+        && isOptStr(data, 'siteTagline', 240)
+        && data.organizationName is string && data.organizationName.size() <= 200
+        && isOptStr(data, 'contactEmail', 254)
+        && isOptStr(data, 'accentColor', 32)
+        && isOptBool(data, 'allowPublicRegistration')
+        && isOptBool(data, 'enableEmailConfirmations')
+        && isOptStr(data, 'footerText', 300);
+    }
+
+    function isValidKnowledgeBase(data) {
+      return data.keys().hasAll(['eventId', 'eventTitle', 'ownerId', 'faqs', 'updatedAt'])
+        && data.keys().hasOnly([
+          'eventId', 'eventSlug', 'eventTitle', 'ownerId', 'overview',
+          'venueDetails', 'scheduleDetails', 'dressCode', 'venueImage',
+          'galleryImages', 'contactPhone', 'contactEmail', 'whatsappLink',
+          'socialLink', 'fallbackMessage', 'fallbackLink', 'sections',
+          'contacts', 'faqs', 'updatedAt'
+        ])
+        && isValidId(data.eventId)
+        && isOptStr(data, 'eventSlug', 128)
+        && data.eventTitle is string && data.eventTitle.size() <= 300
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'overview', 5000)
+        && isOptStr(data, 'venueDetails', 3000)
+        && isOptStr(data, 'scheduleDetails', 3000)
+        && isOptStr(data, 'dressCode', 1000)
+        && isOptStr(data, 'venueImage', 500000)
+        && (!('galleryImages' in data) || data.galleryImages == null || (data.galleryImages is list && data.galleryImages.size() <= 20))
+        && isOptStr(data, 'contactPhone', 64)
+        && isOptStr(data, 'contactEmail', 254)
+        && isOptStr(data, 'whatsappLink', 500)
+        && isOptStr(data, 'socialLink', 500)
+        && isOptStr(data, 'fallbackMessage', 1000)
+        && isOptStr(data, 'fallbackLink', 500)
+        && (!('sections' in data) || data.sections == null || (data.sections is list && data.sections.size() <= 40))
+        && (!('contacts' in data) || data.contacts == null || (data.contacts is list && data.contacts.size() <= 20))
+        && data.faqs is list && data.faqs.size() <= 150
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidHelpDeskAnalytics(data) {
+      return data.keys().hasAll(['uniqueUsers', 'responsesDelivered'])
+        && data.keys().hasOnly(['ownerId', 'uniqueUsers', 'responsesDelivered'])
+        && isOptStr(data, 'ownerId', 128)
+        && (data.uniqueUsers is int || data.uniqueUsers is float)
+        && (data.responsesDelivered is int || data.responsesDelivered is float);
+    }
+
+    function isValidInteraction(data) {
+      return data.keys().hasAll(['id', 'question', 'answer', 'timestamp'])
+        && data.keys().hasOnly(['id', 'ownerId', 'question', 'answer', 'timestamp'])
+        && isValidId(data.id)
+        && isOptStr(data, 'ownerId', 128)
+        && data.question is string && data.question.size() <= 2000
+        && data.answer is string && data.answer.size() <= 6000
+        && data.timestamp is string && data.timestamp.size() <= 64;
+    }
+
+    function isValidSupportRequest(data) {
+      return data.keys().hasAll(['id', 'eventId', 'name', 'email', 'query', 'status', 'timestamp'])
+        && data.keys().hasOnly(['id', 'eventId', 'ownerId', 'name', 'email', 'query', 'status', 'timestamp'])
+        && isValidId(data.id)
+        && isValidId(data.eventId)
+        && isOptStr(data, 'ownerId', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.query is string && data.query.size() >= 1 && data.query.size() <= 3000
+        && data.status in ['pending', 'replied']
+        && data.timestamp is string && data.timestamp.size() <= 64;
+    }
+
+    function isValidPlatformSupportTicket(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerEmail', 'subject', 'category',
+          'priority', 'description', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerEmail', 'ownerName', 'subject', 'category',
+          'priority', 'description', 'status', 'adminResponse', 'resolvedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 254
+        && isOptStr(data, 'ownerName', 160)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.category in ['smtp_email', 'form_builder', 'account_security', 'checkin_passes', 'bug_other']
+        && data.priority in ['low', 'normal', 'high', 'urgent']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 4000
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && isOptStr(data, 'adminResponse', 4000)
+        && isOptStr(data, 'resolvedBy', 160)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidPlatformUpdate(data) {
+      return data.keys().hasAll(['id', 'version', 'title', 'summary', 'category', 'published', 'publishedAt'])
+        && data.keys().hasOnly([
+          'id', 'version', 'title', 'summary', 'category', 'published', 'publishedAt', 'createdBy'
+        ])
+        && isValidId(data.id)
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000
+        && data.category in ['feature', 'security', 'improvement', 'fix']
+        && data.published is bool
+        && data.publishedAt is string && data.publishedAt.size() <= 64
+        && isOptStr(data, 'createdBy', 160);
+    }
+
+    // =====================================================================
+    // COLLECTION MATCH BLOCKS
+    // =====================================================================
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isUniversalAdmin());
+      allow list: if isUniversalAdmin();
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserAccount(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().uid == request.auth.uid
+            && incoming().status == 'active'
+            && (!('role' in incoming()) || incoming().role == null || incoming().role == 'user')
+          )
+        );
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserAccount(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            request.auth.uid == userId
+            && isNotSuspended()
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'email', 'displayName', 'organizationName', 'lockEnabled', 'lockPinHash',
+              'lockAutoMinutes', 'lastLogin', 'updatedAt', 'photoURL'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isUniversalAdmin();
+    }
+
     match /forms/{formId} {
-      allow read, create, update, delete: if true;
-      
-      // Nested responses subcollection
+      allow get: if isValidId(formId)
+        && (existing().status == 'published' || isOwner(existing()) || isUniversalAdmin());
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || isUniversalAdmin();
+      allow create: if isValidId(formId)
+        && isSignedIn()
+        && isValidForm(incoming())
+        && incoming().id == formId
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(formId)
+        && isSignedIn()
+        && isValidForm(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'title', 'description', 'status', 'eventDate', 'eventLocation',
+              'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage',
+              'questions', 'ownerEmail', 'responseCount', 'maxAttendees', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(formId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+
       match /responses/{responseId} {
-        allow read, create, update, delete: if true;
+        allow get: if isValidId(formId) && isValidId(responseId)
+          && (isFormOwner(formId) || isOwner(existing()) || isUniversalAdmin());
+        allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+        allow create: if isValidId(formId) && isValidId(responseId)
+          && isValidResponse(incoming())
+          && incoming().id == responseId
+          && incoming().formId == formId
+          && (
+            isUniversalAdmin()
+            || (
+              matchesParentFormOwner(formId, incoming().ownerId)
+              && (isParentFormPublished(formId) || (isSignedIn() && incoming().ownerId == request.auth.uid && isNotSuspended()))
+              && incoming().status in ['confirmed', 'pending']
+              && incoming().checkedIn == false
+            )
+          );
+        allow update: if isValidId(formId) && isValidId(responseId)
+          && isSignedIn()
+          && isValidResponse(incoming())
+          && (
+            isUniversalAdmin()
+            || (
+              (isOwner(existing()) || isFormOwner(formId))
+              && isNotSuspended()
+              && incoming().ownerId == existing().ownerId
+              && incoming().formId == existing().formId
+              && incoming().id == existing().id
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'fullName', 'email', 'phone', 'answers', 'checkedIn',
+                'checkedInAt', 'checkedInBy', 'status', 'parent_registration_id'
+              ])
+            )
+          );
+        allow delete: if isValidId(formId) && isValidId(responseId)
+          && isSignedIn()
+          && (((isOwner(existing()) || isFormOwner(formId)) && isNotSuspended()) || isUniversalAdmin());
+      }
+
+      match /support_requests/{requestId} {
+        allow get: if isValidId(formId) && isValidId(requestId)
+          && (isFormOwner(formId) || isOwner(existing()) || isUniversalAdmin());
+        allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+        allow create: if isValidId(formId) && isValidId(requestId)
+          && isValidSupportRequest(incoming())
+          && incoming().id == requestId
+          && incoming().eventId == formId
+          && incoming().status == 'pending'
+          && (
+            !('ownerId' in incoming())
+            || incoming().ownerId == null
+            || matchesParentFormOwner(formId, incoming().ownerId)
+          );
+        allow update: if isValidId(formId) && isValidId(requestId)
+          && isSignedIn()
+          && isValidSupportRequest(incoming())
+          && (
+            isUniversalAdmin()
+            || (
+              isFormOwner(formId)
+              && isNotSuspended()
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+            )
+          );
+        allow delete: if isValidId(formId) && isValidId(requestId)
+          && isSignedIn()
+          && ((isFormOwner(formId) && isNotSuspended()) || isUniversalAdmin());
       }
     }
 
-    // Top-level responses collection (for global search, QR check-in & analytics)
     match /responses/{responseId} {
-      allow read, create, update, delete: if true;
+      allow get: if isValidId(responseId) && (isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(responseId)
+        && isValidResponse(incoming())
+        && incoming().id == responseId
+        && (
+          isUniversalAdmin()
+          || (
+            matchesParentFormOwner(incoming().formId, incoming().ownerId)
+            && (isParentFormPublished(incoming().formId) || (isSignedIn() && incoming().ownerId == request.auth.uid && isNotSuspended()))
+            && incoming().status in ['confirmed', 'pending']
+            && incoming().checkedIn == false
+          )
+        );
+      allow update: if isValidId(responseId)
+        && isSignedIn()
+        && isValidResponse(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().formId == existing().formId
+            && incoming().id == existing().id
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'email', 'phone', 'answers', 'checkedIn',
+              'checkedInAt', 'checkedInBy', 'status', 'parent_registration_id'
+            ])
+          )
+        );
+      allow delete: if isValidId(responseId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }
 
-    // Settings collection (SMTP settings, branding, email logs)
-    match /settings/{settingId} {
-      allow read, write: if true;
+    match /pass_lookups/{reference} {
+      allow get: if isValidId(reference);
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(reference)
+        && isValidPassLookup(incoming())
+        && incoming().reference == reference
+        && (
+          isUniversalAdmin()
+          || (
+            matchesParentFormOwner(incoming().formId, incoming().ownerId)
+            && (isParentFormPublished(incoming().formId) || (isSignedIn() && incoming().ownerId == request.auth.uid && isNotSuspended()))
+          )
+        );
+      allow update: if isValidId(reference)
+        && isValidPassLookup(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'checkedIn', 'parent_registration_id', 'childReferences'
+            ])
+          )
+          || (
+            incoming().ownerId == existing().ownerId
+            && incoming().formId == existing().formId
+            && incoming().responseId == existing().responseId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['childReferences'])
+            && (!('childReferences' in existing()) || existing().childReferences == null || incoming().childReferences.hasAll(existing().childReferences))
+          )
+        );
+      allow delete: if isValidId(reference)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }
 
-    // Email logs collection
     match /email_logs/{logId} {
-      allow read, write: if true;
+      allow get: if isValidId(logId) && (isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidEmailLog(incoming())
+        && incoming().id == logId
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow delete: if isValidId(logId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }
 
-    // Default catch-all
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    match /smtp_configs/{ownerId} {
+      allow get: if isValidId(ownerId) && isSignedIn() && (request.auth.uid == ownerId || isUniversalAdmin());
+      allow list: if isUniversalAdmin();
+      allow create: if isValidId(ownerId)
+        && isSignedIn()
+        && isValidSmtpConfig(incoming())
+        && incoming().ownerId == ownerId
+        && (isUniversalAdmin() || (request.auth.uid == ownerId && isNotSuspended() && !('passEncrypted' in incoming())));
+      allow update: if isValidId(ownerId)
+        && isSignedIn()
+        && isValidSmtpConfig(incoming())
+        && incoming().ownerId == ownerId
+        && (
+          isUniversalAdmin()
+          || (
+            request.auth.uid == ownerId
+            && isNotSuspended()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'host', 'port', 'user', 'fromName', 'fromEmail', 'enabled', 'hasPassword', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(ownerId)
+        && isSignedIn()
+        && ((request.auth.uid == ownerId && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId)
+        && (settingId == 'site' || (isSignedIn() && (settingId == 'site_' + request.auth.uid || isUniversalAdmin())));
+      allow list: if isUniversalAdmin();
+      allow create: if isValidId(settingId)
+        && isSignedIn()
+        && isValidSiteSettings(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            settingId == 'site_' + request.auth.uid
+            && isNotSuspended()
+            && (!('ownerId' in incoming()) || incoming().ownerId == request.auth.uid)
+            && incoming().siteName == 'EventForm'
+          )
+        );
+      allow update: if isValidId(settingId)
+        && isSignedIn()
+        && isValidSiteSettings(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            settingId == 'site_' + request.auth.uid
+            && isNotSuspended()
+            && (!('ownerId' in incoming()) || incoming().ownerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerId', 'organizationName', 'contactEmail',
+              'accentColor', 'allowPublicRegistration', 'enableEmailConfirmations'
+            ])
+          )
+        );
+      allow delete: if isValidId(settingId) && isUniversalAdmin();
+    }
+
+    match /knowledge_bases/{kbId} {
+      allow get: if isValidId(kbId);
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(kbId)
+        && isSignedIn()
+        && isValidKnowledgeBase(incoming())
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(kbId)
+        && isSignedIn()
+        && isValidKnowledgeBase(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().eventId == existing().eventId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'eventSlug', 'eventTitle', 'overview', 'venueDetails', 'scheduleDetails',
+              'dressCode', 'venueImage', 'galleryImages', 'contactPhone', 'contactEmail',
+              'whatsappLink', 'socialLink', 'fallbackMessage', 'fallbackLink',
+              'sections', 'contacts', 'faqs', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(kbId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /helpdesk_analytics/{eventId} {
+      allow get: if isValidId(eventId) && (isFormOwner(eventId) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(eventId)
+        && isValidHelpDeskAnalytics(incoming())
+        && exists(/databases/$(database)/documents/forms/$(eventId));
+      allow update: if isValidId(eventId)
+        && isValidHelpDeskAnalytics(incoming())
+        && exists(/databases/$(database)/documents/forms/$(eventId))
+        && (
+          isUniversalAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'uniqueUsers', 'responsesDelivered'])
+        );
+      allow delete: if isValidId(eventId) && isSignedIn() && (isFormOwner(eventId) || isUniversalAdmin());
+
+      match /interactions/{interactionId} {
+        allow get: if isValidId(eventId) && isValidId(interactionId) && (isFormOwner(eventId) || isUniversalAdmin());
+        allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+        allow create: if isValidId(eventId)
+          && isValidId(interactionId)
+          && isValidInteraction(incoming())
+          && incoming().id == interactionId
+          && exists(/databases/$(database)/documents/forms/$(eventId));
+        allow delete: if isValidId(eventId) && isValidId(interactionId) && isSignedIn() && (isFormOwner(eventId) || isUniversalAdmin());
+      }
+    }
+
+    match /platform_support_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(ticketId)
+        && isSignedIn()
+        && isValidPlatformSupportTicket(incoming())
+        && incoming().id == ticketId
+        && (
+          isUniversalAdmin()
+          || (
+            incoming().ownerId == request.auth.uid
+            && isNotSuspended()
+            && incoming().status == 'open'
+            && (!('adminResponse' in incoming()) || incoming().adminResponse == null || incoming().adminResponse == '')
+            && (!('resolvedBy' in incoming()) || incoming().resolvedBy == null || incoming().resolvedBy == '')
+          )
+        );
+      allow update: if isValidId(ticketId)
+        && isSignedIn()
+        && isValidPlatformSupportTicket(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subject', 'category', 'priority', 'description', 'status', 'updatedAt'
+            ])
+            && incoming().status in ['open', 'closed']
+          )
+        );
+      allow delete: if isValidId(ticketId) && isUniversalAdmin();
+    }
+
+    match /platform_updates/{updateId} {
+      allow get: if isValidId(updateId) && (existing().published == true || isUniversalAdmin());
+      allow list: if resource.data.published == true || isUniversalAdmin();
+      allow create: if isValidId(updateId)
+        && isUniversalAdmin()
+        && isValidPlatformUpdate(incoming())
+        && incoming().id == updateId;
+      allow update: if isValidId(updateId)
+        && isUniversalAdmin()
+        && isValidPlatformUpdate(incoming())
+        && incoming().id == updateId;
+      allow delete: if isValidId(updateId) && isUniversalAdmin();
     }
   }
 }
