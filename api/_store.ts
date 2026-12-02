@@ -1,0 +1,342 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+
+export interface ServerUserRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  organizationName?: string;
+  photoURL?: string;
+  status: 'active' | 'suspended';
+  role: 'user' | 'universal_admin';
+  authProvider: 'google' | 'email' | 'google+email';
+  emailVerified: boolean;
+  passwordHash?: string; // scrypt$<salt>$<hash> - server only, never exposed
+  hasPassword: boolean;
+  credentialLabel: string;
+  lockEnabled?: boolean;
+  loginCount: number;
+  lastLoginProvider?: string;
+  createdAt: string;
+  lastLogin: string;
+  updatedAt: string;
+}
+
+export interface ServerActivityRecord {
+  id: string;
+  ownerId?: string;
+  actorUid?: string;
+  actorEmail?: string;
+  actorName?: string;
+  action: string;
+  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support';
+  details: string;
+  authProvider?: string;
+  targetId?: string;
+  timestamp: string;
+}
+
+export interface ServerVisitRecord {
+  id: string;
+  sessionId: string;
+  path: string;
+  routeType: 'home' | 'auth' | 'public_form' | 'portal' | 'helpdesk' | 'dashboard' | 'admin';
+  eventSlug?: string;
+  visitorType: 'guest' | 'authenticated';
+  userUid?: string;
+  userEmail?: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  timestamp: string;
+}
+
+export interface AdminAuthPersistedState {
+  passcodeHash: string | null;
+  failedAttempts: number;
+  lockoutUntil: number | null;
+  isSuspended: boolean;
+  recoveryTokenHash: string | null;
+  recoveryTokenExpires: number | null;
+  logs: Array<{ timestamp: string; event: string; ip?: string; details?: string }>;
+}
+
+export interface PlatformStoreData {
+  users: Record<string, ServerUserRecord>;
+  forms: Record<string, any>;
+  responses: Record<string, any>;
+  activities: ServerActivityRecord[];
+  visits: ServerVisitRecord[];
+}
+
+const ADMIN_AUTH_FILE_CANDIDATES = [
+  path.resolve(process.cwd(), '.forgex_admin_auth.json'),
+  '/tmp/.forgex_admin_auth.json',
+];
+
+const PLATFORM_STORE_FILE_CANDIDATES = [
+  path.resolve(process.cwd(), '.forgex_platform_store.json'),
+  '/tmp/.forgex_platform_store.json',
+];
+
+export function hashSecretScrypt(secret: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifySecretScrypt(secret: string, storedHash: string | null | undefined): boolean {
+  if (!secret || !storedHash || !storedHash.startsWith('scrypt$')) return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3) return false;
+  const [, salt, hexDigest] = parts;
+  if (!salt || !hexDigest) return false;
+  try {
+    const derived = crypto.scryptSync(secret, salt, 64);
+    const expected = Buffer.from(hexDigest, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export function timingSafeEqualString(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+export function hashTokenSha256(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export function buildDeterministicUid(prefix: string, seed: string): string {
+  const hex = crypto.createHash('sha256').update(seed.toLowerCase().trim()).digest('hex').slice(0, 16);
+  return `${prefix}-${hex}`;
+}
+
+export class ServerStoreManager {
+  public adminAuthState: AdminAuthPersistedState = {
+    passcodeHash: null,
+    failedAttempts: 0,
+    lockoutUntil: null,
+    isSuspended: false,
+    recoveryTokenHash: null,
+    recoveryTokenExpires: null,
+    logs: [],
+  };
+
+  public platformData: PlatformStoreData = {
+    users: {},
+    forms: {},
+    responses: {},
+    activities: [],
+    visits: [],
+  };
+
+  private aesKey: Buffer;
+
+  constructor(aesKey: Buffer) {
+    this.aesKey = aesKey;
+    this.loadAdminAuthState();
+    this.loadPlatformData();
+  }
+
+  private encryptBlob(plain: string): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.aesKey, iv);
+    const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+  }
+
+  private decryptBlob(blob: string): string | null {
+    const parts = blob.split(':');
+    if (parts.length !== 3) return null;
+    try {
+      const iv = Buffer.from(parts[0], 'hex');
+      const tag = Buffer.from(parts[1], 'hex');
+      const enc = Buffer.from(parts[2], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.aesKey, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  private loadAdminAuthState() {
+    for (const filePath of ADMIN_AUTH_FILE_CANDIDATES) {
+      try {
+        if (fs.existsSync(filePath)) {
+          const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+          if (parsed && typeof parsed === 'object') {
+            this.adminAuthState = {
+              passcodeHash: parsed.passcodeHash || null,
+              failedAttempts: Number(parsed.failedAttempts) || 0,
+              lockoutUntil: parsed.lockoutUntil ? Number(parsed.lockoutUntil) : null,
+              isSuspended: Boolean(parsed.isSuspended),
+              recoveryTokenHash: parsed.recoveryTokenHash || null,
+              recoveryTokenExpires: parsed.recoveryTokenExpires ? Number(parsed.recoveryTokenExpires) : null,
+              logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, 200) : [],
+            };
+          }
+          break;
+        }
+      } catch {
+        // ignore read error
+      }
+    }
+  }
+
+  public persistAdminAuthState() {
+    const serialized = JSON.stringify(this.adminAuthState, null, 2);
+    for (const filePath of ADMIN_AUTH_FILE_CANDIDATES) {
+      try {
+        fs.writeFileSync(filePath, serialized, { mode: 0o600 });
+        return;
+      } catch {
+        // try next candidate
+      }
+    }
+  }
+
+  private loadPlatformData() {
+    for (const filePath of PLATFORM_STORE_FILE_CANDIDATES) {
+      try {
+        if (fs.existsSync(filePath)) {
+          const raw = fs.readFileSync(filePath, 'utf-8').trim();
+          if (!raw) break;
+          let jsonText = raw;
+          if (!raw.startsWith('{')) {
+            const dec = this.decryptBlob(raw);
+            if (!dec) break;
+            jsonText = dec;
+          } else {
+            const wrapper = JSON.parse(raw);
+            if (wrapper && typeof wrapper.encryptedPayload === 'string') {
+              const dec = this.decryptBlob(wrapper.encryptedPayload);
+              if (!dec) break;
+              jsonText = dec;
+            }
+          }
+          const parsed = JSON.parse(jsonText);
+          if (parsed && typeof parsed === 'object') {
+            this.platformData = {
+              users: parsed.users && typeof parsed.users === 'object' ? parsed.users : {},
+              forms: parsed.forms && typeof parsed.forms === 'object' ? parsed.forms : {},
+              responses: parsed.responses && typeof parsed.responses === 'object' ? parsed.responses : {},
+              activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+              visits: Array.isArray(parsed.visits) ? parsed.visits : [],
+            };
+          }
+          break;
+        }
+      } catch {
+        // ignore corrupted/unavailable file
+      }
+    }
+  }
+
+  public persistPlatformData() {
+    const encryptedPayload = this.encryptBlob(JSON.stringify(this.platformData));
+    const serialized = JSON.stringify({ v: 1, encryptedPayload });
+    for (const filePath of PLATFORM_STORE_FILE_CANDIDATES) {
+      try {
+        fs.writeFileSync(filePath, serialized, { mode: 0o600 });
+        return;
+      } catch {
+        // try next path
+      }
+    }
+  }
+
+  public findUserByEmail(email: string): ServerUserRecord | null {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return null;
+    for (const u of Object.values(this.platformData.users)) {
+      if (u.email?.toLowerCase() === clean) return u;
+    }
+    return null;
+  }
+
+  public upsertUser(record: ServerUserRecord): ServerUserRecord {
+    const existingByUid = this.platformData.users[record.uid];
+    const existingByEmail = this.findUserByEmail(record.email);
+    const base = existingByUid || existingByEmail;
+
+    const mergedProvider: ServerUserRecord['authProvider'] =
+      base && base.authProvider && base.authProvider !== record.authProvider
+        ? 'google+email'
+        : record.authProvider;
+
+    const merged: ServerUserRecord = {
+      ...(base || {}),
+      ...record,
+      uid: existingByUid?.uid || record.uid,
+      email: record.email.trim().toLowerCase(),
+      authProvider: mergedProvider,
+      emailVerified: Boolean(base?.emailVerified || record.emailVerified),
+      passwordHash: record.passwordHash || base?.passwordHash,
+      hasPassword: Boolean(record.passwordHash || base?.passwordHash || base?.hasPassword || record.hasPassword),
+      credentialLabel:
+        mergedProvider === 'google+email'
+          ? 'Google OAuth + Encrypted Password (scrypt)'
+          : mergedProvider === 'google'
+          ? 'Google OAuth 2.0 Verified'
+          : 'Encrypted Password (scrypt)',
+      status: base?.status || record.status || 'active',
+      role: record.role || base?.role || 'user',
+      loginCount: (base?.loginCount || 0) + (record.loginCount ? 1 : 0),
+      createdAt: base?.createdAt || record.createdAt || new Date().toISOString(),
+      lastLogin: record.lastLogin || base?.lastLogin || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Keep unified uid key if an email previously had a provisional uid
+    if (existingByEmail && existingByEmail.uid !== merged.uid) {
+      delete this.platformData.users[existingByEmail.uid];
+    }
+    this.platformData.users[merged.uid] = merged;
+    this.persistPlatformData();
+    return merged;
+  }
+
+  public sanitizeUser(u: ServerUserRecord, smtpMeta?: { smtpConfigured: boolean; smtpEmail?: string }) {
+    const { passwordHash: _ph, ...safe } = u;
+    return {
+      ...safe,
+      hasPassword: Boolean(_ph || u.hasPassword),
+      smtpConfigured: smtpMeta ? smtpMeta.smtpConfigured : false,
+      smtpEmail: smtpMeta?.smtpEmail || '',
+    };
+  }
+
+  public recordActivity(entry: Omit<ServerActivityRecord, 'id' | 'timestamp'>): ServerActivityRecord {
+    const item: ServerActivityRecord = {
+      ...entry,
+      id: `act-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+    };
+    this.platformData.activities.unshift(item);
+    if (this.platformData.activities.length > 1000) {
+      this.platformData.activities = this.platformData.activities.slice(0, 1000);
+    }
+    this.persistPlatformData();
+    return item;
+  }
+
+  public recordVisit(entry: Omit<ServerVisitRecord, 'id' | 'timestamp'>): ServerVisitRecord {
+    const item: ServerVisitRecord = {
+      ...entry,
+      id: `vis-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+    };
+    this.platformData.visits.unshift(item);
+    if (this.platformData.visits.length > 2000) {
+      this.platformData.visits = this.platformData.visits.slice(0, 2000);
+    }
+    this.persistPlatformData();
+    return item;
+  }
+}

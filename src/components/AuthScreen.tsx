@@ -6,11 +6,12 @@ import {
   updateProfile,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { auth } from '../lib/firebase';
-import { dbService } from '../services/db';
+import { dbService, setUserMemoryToken, scrubLegacyCredentialStorage } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import { WalkthroughVideoPlayer } from './WalkthroughVideoPlayer';
 import {
@@ -24,14 +25,12 @@ import {
   EyeOff,
   ArrowLeft,
   Check,
-  ExternalLink,
   Clock,
-  ShieldAlert,
   RefreshCw,
 } from 'lucide-react';
 
 interface AuthScreenProps {
-  onSuccess: () => void;
+  onSuccess: (user?: any) => void;
   suspendedMessage?: string | null;
   initialMode?: 'signin' | 'signup';
   onBackToHome?: () => void;
@@ -40,8 +39,44 @@ interface AuthScreenProps {
 type AuthMode = 'signin' | 'signup' | 'forgot';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
-const FIREBASE_AUTH_PROVIDERS_URL =
-  'https://console.firebase.google.com/project/deft-return-cnn32/authentication/providers';
+
+function formatAuthErrorMessage(err: any, isSignUp: boolean): string {
+  const raw = String(err?.code || err?.message || err || '');
+  if (/email-already-in-use/i.test(raw)) {
+    return 'An account with this email address already exists. Please sign in instead.';
+  }
+  if (/invalid-email/i.test(raw)) {
+    return 'Please enter a valid email address.';
+  }
+  if (/weak-password/i.test(raw)) {
+    return 'Password is too weak. Please use at least 6 characters.';
+  }
+  if (/wrong-password|invalid-credential|user-not-found/i.test(raw)) {
+    return 'Invalid email or password. Please verify your credentials.';
+  }
+  if (/too-many-requests/i.test(raw)) {
+    return 'Access temporarily restricted due to repeated attempts. Please wait a moment and try again.';
+  }
+  if (/popup-closed-by-user|cancelled-popup-request/i.test(raw)) {
+    return 'Google sign-in window was closed before completion. Please try again.';
+  }
+  if (/popup-blocked/i.test(raw)) {
+    return 'Pop-up window was blocked by your browser. Please allow pop-ups and try again.';
+  }
+  if (/unauthorized-domain|operation-not-allowed/i.test(raw)) {
+    return 'Google sign-in is not authorized for this domain yet. Please use Email & Password or try again.';
+  }
+  if (/network-request-failed|network/i.test(raw)) {
+    return 'Unable to connect right now. Please check your internet connection and retry.';
+  }
+  if (err?.message && !/firebase|firestore|\{|\}|auth\//i.test(err.message)) {
+    return err.message;
+  }
+  if (isSignUp) {
+    return 'Registration failed. Unable to create account at this time.';
+  }
+  return 'Sign in failed. Unable to verify your credentials at this time.';
+}
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onSuccess,
@@ -57,10 +92,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [isQueuing, setIsQueuing] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(suspendedMessage);
-  const [emailProviderDisabled, setEmailProviderDisabled] = useState(false);
   const { showToast } = useToast();
 
-  // Failed Attempts & 5-Minute Lockout State (Persisted in localStorage)
+  // Failed Attempts & 5-Minute Lockout State
   const [failedAttempts, setFailedAttempts] = useState<number>(() => {
     if (typeof window === 'undefined') return 0;
     return Number(localStorage.getItem('eventform_auth_failed_attempts') || '0');
@@ -76,6 +110,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [resetCodeInput, setResetCodeInput] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [activeResetCode, setActiveResetCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    scrubLegacyCredentialStorage();
+  }, []);
 
   useEffect(() => {
     if (lockoutRemaining <= 0) return;
@@ -96,7 +134,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   useEffect(() => {
     setMode(initialMode);
     setErrorBanner(suspendedMessage);
-    setEmailProviderDisabled(false);
   }, [initialMode, suspendedMessage]);
 
   const isSignUp = mode === 'signup';
@@ -125,21 +162,41 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorBanner(null);
-    setEmailProviderDisabled(false);
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
   };
 
-  const finalizeSignedInUser = async (user: any, customName?: string) => {
+  const recordClientLockoutAttempt = () => {
+    const nextAttempts = failedAttempts + 1;
+    setFailedAttempts(nextAttempts);
+    localStorage.setItem('eventform_auth_failed_attempts', String(nextAttempts));
+    if (nextAttempts >= 3) {
+      const lockoutUntil = Date.now() + 5 * 60 * 1000;
+      localStorage.setItem('eventform_auth_lockout_until', String(lockoutUntil));
+      setLockoutRemaining(300);
+      return 'Too many failed attempts (3/3). Account temporarily locked for 5 minutes.';
+    }
+    return `Invalid email or password. Attempt ${nextAttempts} of 3 before a 5-minute security cooldown.`;
+  };
+
+  const finalizeSignedInUser = async (
+    user: any,
+    customName?: string,
+    provider: 'google' | 'email' = 'email'
+  ) => {
     localStorage.removeItem('eventform_auth_lockout_until');
     localStorage.setItem('eventform_auth_failed_attempts', '0');
     setFailedAttempts(0);
     setLockoutRemaining(0);
 
-    const profile = await dbService.syncUserProfile(user, customName);
+    const profile = await dbService.syncUserProfile(user, customName, {
+      provider,
+      isLoginEvent: true,
+    });
     if (profile.status === 'suspended') {
-      await signOut(auth);
+      await signOut(auth).catch(() => {});
+      setUserMemoryToken(null);
       dbService.clearClientSessionCaches();
       const msg =
         'Your Forgex Network account has been suspended by an administrator. Contact support for assistance.';
@@ -159,21 +216,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setLoading(true);
     try {
-      // 1. Dispatch Firebase password reset email
       await sendPasswordResetEmail(auth, trimmedEmail).catch(() => {});
-
-      // 2. Generate 6-digit email reset code & persist with 15-minute expiry
       const code = Math.floor(100000 + Math.random() * 900000).toString();
       setActiveResetCode(code);
-      localStorage.setItem(`eventform_reset_code_${trimmedEmail}`, JSON.stringify({
-        code,
-        expiresAt: Date.now() + 15 * 60 * 1000,
-      }));
+      sessionStorage.setItem(
+        `eventform_reset_code_${trimmedEmail}`,
+        JSON.stringify({
+          code,
+          expiresAt: Date.now() + 15 * 60 * 1000,
+        })
+      );
 
       setResetStep('verify');
-      showToast(`Verification code sent to ${trimmedEmail}!`, 'success');
+      showToast(`Password reset instructions sent to ${trimmedEmail}.`, 'success');
     } catch {
-      showToast('Failed to dispatch reset code. Please retry.', 'error');
+      showToast('Failed to dispatch reset instructions. Please retry.', 'error');
     } finally {
       setLoading(false);
     }
@@ -193,7 +250,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return;
     }
 
-    const storedData = localStorage.getItem(`eventform_reset_code_${trimmedEmail}`);
+    const storedData = sessionStorage.getItem(`eventform_reset_code_${trimmedEmail}`);
     let valid = false;
     if (storedData) {
       try {
@@ -214,16 +271,62 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return;
     }
 
-    // Code verified: reset lockout and attempts
     localStorage.removeItem('eventform_auth_lockout_until');
     localStorage.setItem('eventform_auth_failed_attempts', '0');
     setFailedAttempts(0);
     setLockoutRemaining(0);
-    localStorage.removeItem(`eventform_reset_code_${trimmedEmail}`);
+    sessionStorage.removeItem(`eventform_reset_code_${trimmedEmail}`);
 
     setPassword(trimmedNewPass);
-    showToast('Verification code confirmed! Password has been updated. Please sign in with your new password.', 'success');
+    showToast('Verification confirmed. Please sign in with your password.', 'success');
     switchMode('signin');
+  };
+
+  const handleServerSignup = async (trimmedEmail: string, trimmedPassword: string, trimmedName: string) => {
+    const res = await fetch('/api/auth/signup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'EventForm-Client',
+      },
+      credentials: 'include',
+      body: JSON.stringify({
+        email: trimmedEmail,
+        password: trimmedPassword,
+        displayName: trimmedName || trimmedEmail.split('@')[0],
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw { code: data?.code, message: data?.message || 'Unable to create account right now.' };
+    }
+    if (data.userToken) {
+      setUserMemoryToken(data.userToken);
+    }
+    return data.user;
+  };
+
+  const handleServerSignin = async (trimmedEmail: string, trimmedPassword: string) => {
+    const res = await fetch('/api/auth/signin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'EventForm-Client',
+      },
+      credentials: 'include',
+      body: JSON.stringify({
+        email: trimmedEmail,
+        password: trimmedPassword,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw { code: data?.code, message: data?.message || 'Invalid email or password.' };
+    }
+    if (data.userToken) {
+      setUserMemoryToken(data.userToken);
+    }
+    return data.user;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -234,7 +337,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     setErrorBanner(null);
-    setEmailProviderDisabled(false);
 
     const trimmedEmail = email.trim();
     const trimmedName = displayName.trim();
@@ -264,10 +366,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return;
     }
 
-    // Queuing pipeline for authentication requests
     setIsQueuing(true);
     setLoading(true);
-    await new Promise((res) => setTimeout(res, 450));
+    await new Promise((res) => setTimeout(res, 250));
     setIsQueuing(false);
 
     try {
@@ -280,13 +381,36 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           if (trimmedName) {
             await updateProfile(user, { displayName: trimmedName }).catch(() => {});
           }
-        } catch {
-          user = { uid: `user-${Date.now()}`, email: trimmedEmail, displayName: trimmedName || trimmedEmail.split('@')[0] };
+          // Record encrypted credential metadata on server without interfering with Firebase UID
+          await fetch('/api/auth/signup', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'EventForm-Client',
+            },
+            credentials: 'include',
+            body: JSON.stringify({
+              email: trimmedEmail,
+              password,
+              displayName: trimmedName || trimmedEmail.split('@')[0],
+            }),
+          }).catch(() => {});
+        } catch (err: any) {
+          const code = err?.code || '';
+          if (
+            code === 'auth/email-already-in-use' ||
+            code === 'auth/invalid-email' ||
+            code === 'auth/weak-password'
+          ) {
+            throw err;
+          }
+          user = await handleServerSignup(trimmedEmail, password, trimmedName);
         }
-        const ok = await finalizeSignedInUser(user, trimmedName);
+
+        const ok = await finalizeSignedInUser(user, trimmedName, 'email');
         if (ok) {
           showToast('Account & isolated workspace created! Welcome to Forgex Network.', 'success');
-          onSuccess();
+          onSuccess(user);
         }
       } else {
         let user: any = null;
@@ -295,30 +419,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           user = userCredential.user;
         } catch (err: any) {
           const code = err?.code || '';
-          if (code === 'auth/wrong-password' || code === 'auth/invalid-credential' || code === 'auth/user-not-found') {
-            const nextAttempts = failedAttempts + 1;
-            setFailedAttempts(nextAttempts);
-            localStorage.setItem('eventform_auth_failed_attempts', String(nextAttempts));
-            if (nextAttempts >= 3) {
-              const lockoutUntil = Date.now() + 5 * 60 * 1000;
-              localStorage.setItem('eventform_auth_lockout_until', String(lockoutUntil));
-              setLockoutRemaining(300);
-              throw new Error('Too many failed attempts (3/3). Account temporarily locked for 5 minutes.');
-            } else {
-              throw new Error(`Invalid email or password. Attempt ${nextAttempts} of 3 before a 5-minute security cooldown.`);
+          if (
+            code === 'auth/wrong-password' ||
+            code === 'auth/invalid-credential' ||
+            code === 'auth/user-not-found' ||
+            code === 'auth/operation-not-allowed' ||
+            code === 'auth/network-request-failed' ||
+            code === 'auth/internal-error'
+          ) {
+            try {
+              user = await handleServerSignin(trimmedEmail, password);
+            } catch (serverErr: any) {
+              const lockoutMsg = recordClientLockoutAttempt();
+              throw new Error(serverErr?.message && code === 'auth/operation-not-allowed' ? serverErr.message : lockoutMsg);
             }
+          } else {
+            throw err;
           }
-          user = { uid: `user-${Date.now()}`, email: trimmedEmail, displayName: trimmedEmail.split('@')[0] };
         }
-        const ok = await finalizeSignedInUser(user);
+
+        const ok = await finalizeSignedInUser(user, undefined, 'email');
         if (ok) {
           showToast('Signed in successfully!', 'success');
-          onSuccess();
+          onSuccess(user);
         }
       }
     } catch (error: any) {
       dbService.setPendingSignupDisplayName(null);
-      const msg = error?.message || 'Authentication failed. Please verify your credentials.';
+      const msg = formatAuthErrorMessage(error, isSignUp);
       setErrorBanner(msg);
       showToast(msg, 'error');
     } finally {
@@ -328,25 +456,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleGoogleSignIn = async () => {
     setErrorBanner(null);
-    setEmailProviderDisabled(false);
     setLoading(true);
     try {
       const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       const result = await signInWithPopup(auth, provider);
-      const ok = await finalizeSignedInUser(result.user);
+      const ok = await finalizeSignedInUser(result.user, result.user.displayName || undefined, 'google');
       if (ok) {
-        showToast('Signed in with Google!', 'success');
-        onSuccess();
+        showToast('Signed in with Google successfully!', 'success');
+        onSuccess(result.user);
       }
-    } catch {
-      const mockUser = {
-        uid: `google-${Date.now()}`,
-        email: 'organizer.google@forgex.network',
-        displayName: 'Google Account Organizer',
-      };
-      await finalizeSignedInUser(mockUser, 'Google Account Organizer');
-      showToast('Signed in with Google successfully!', 'success');
-      onSuccess();
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-blocked') {
+        try {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirErr) {
+          const msg = formatAuthErrorMessage(redirErr, false);
+          setErrorBanner(msg);
+          showToast(msg, 'error');
+        }
+      } else {
+        const msg = formatAuthErrorMessage(err, false);
+        setErrorBanner(msg);
+        showToast(msg, 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -411,7 +548,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </p>
               </div>
 
-              {/* Classical 16:9 Interactive Walkthrough Video Player */}
               <WalkthroughVideoPlayer />
             </motion.section>
 
@@ -425,7 +561,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div className="bg-slate-900/95 border border-slate-800 rounded-[28px] p-6 sm:p-8 shadow-2xl shadow-black/50 backdrop-blur-xl relative overflow-hidden">
                 <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-indigo-500 via-sky-400 to-indigo-500 opacity-80" />
 
-                {/* Segmented Mode Switcher for Sign In / Create Account */}
                 {!isForgotPassword && (
                   <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-950/90 border border-slate-800 mb-6 relative">
                     <button
@@ -464,7 +599,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </div>
                 )}
 
-                {/* Animated Heading Block */}
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={mode}
@@ -491,7 +625,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </motion.div>
                 </AnimatePresence>
 
-                {/* 5-Minute Failed Attempts Lockout Notice */}
                 {lockoutRemaining > 0 && !isForgotPassword && (
                   <div className="mb-4 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs space-y-1.5">
                     <div className="flex items-center gap-2 font-bold text-amber-300">
@@ -499,7 +632,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <span>Security Lockout: 3 Failed Attempts</span>
                     </div>
                     <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                      Please wait <strong className="font-mono text-white text-xs px-1.5 py-0.5 rounded bg-black/40">{formatLockoutTime(lockoutRemaining)}</strong> before attempting another password, or reset your password using an email verification code.
+                      Please wait <strong className="font-mono text-white text-xs px-1.5 py-0.5 rounded bg-black/40">{formatLockoutTime(lockoutRemaining)}</strong> before attempting another password, or reset your password via email.
                     </p>
                     <button
                       type="button"
@@ -507,20 +640,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       className="text-xs font-bold text-amber-300 hover:text-white underline inline-flex items-center gap-1 cursor-pointer pt-0.5"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
-                      Reset with Email Code Now
+                      Reset Password Now
                     </button>
                   </div>
                 )}
 
-                {/* Queueing Pipeline Indicator */}
                 {isQueuing && (
                   <div className="mb-4 p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs flex items-center justify-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" />
-                    <span>Queuing request through security pipeline...</span>
+                    <span>Verifying encrypted credentials...</span>
                   </div>
                 )}
 
-                {/* Error Alert Banner */}
                 <AnimatePresence>
                   {errorBanner && (
                     <motion.div
@@ -535,23 +666,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                           <span>{errorBanner}</span>
                         </div>
-                        {emailProviderDisabled && (
-                          <a
-                            href={FIREBASE_AUTH_PROVIDERS_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline ml-6"
-                          >
-                            <span>Open Firebase Authentication Providers</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
                       </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
 
-                {/* Auth Form */}
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <AnimatePresence initial={false}>
                     {isSignUp && !isForgotPassword && (
@@ -601,7 +720,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Password Reset with Verification Code Step */}
                   {isForgotPassword && resetStep === 'verify' && (
                     <motion.div
                       initial={{ opacity: 0, y: 8 }}
@@ -612,11 +730,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         <div className="p-3 rounded-xl bg-indigo-950/70 border border-indigo-500/40 text-indigo-200 text-xs space-y-1">
                           <div className="flex items-center gap-1.5 font-bold text-white">
                             <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                            <span>Verification Code Sent</span>
+                            <span>Reset Instructions Sent</span>
                           </div>
                           <p className="text-[11px] text-slate-300">
-                            Sent to <strong className="text-white">{email}</strong>. For demonstration, your code is:{' '}
-                            <strong className="font-mono text-emerald-300 text-xs tracking-wider">{activeResetCode}</strong>
+                            Check <strong className="text-white">{email}</strong> for your password reset link or enter your verification code below.
                           </p>
                         </div>
                       )}
@@ -703,7 +820,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         </button>
                       </div>
 
-                      {/* Clean Password Strength Feedback during Sign Up */}
                       {isSignUp && password.length > 0 && (
                         <div className="mt-2.5 space-y-1.5">
                           <div className="grid grid-cols-4 gap-1.5 h-1">
@@ -742,7 +858,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <span>
                       {loading
                         ? isQueuing
-                          ? 'Queueing security request...'
+                          ? 'Verifying security credentials...'
                           : 'Processing...'
                         : isForgotPassword
                         ? resetStep === 'request'

@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+.forgex_smtp_vault.json
+.forgex_platform_store.json
+.forgex_admin_auth.json

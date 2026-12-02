@@ -64,7 +64,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const allNavItems = [
     { id: 'overview', label: 'Overview', icon: Sparkles, roles: ['super_admin', 'admin'], universalOnly: false },
-    { id: 'users', label: 'Users & Accounts', icon: Users, roles: ['super_admin'], universalOnly: true },
+    { id: 'users', label: 'Admin Manager Overall', icon: Users, roles: ['super_admin'], universalOnly: true },
     { id: 'forms', label: 'My Forms', icon: Layers, roles: ['super_admin', 'admin', 'event_officer'], universalOnly: false },
     { id: 'builder', label: 'Create Form', icon: Plus, roles: ['super_admin', 'admin'], universalOnly: false },
     { id: 'responses', label: 'Responses', icon: Users, roles: ['super_admin', 'admin', 'event_officer', 'agent'], universalOnly: false },
@@ -159,10 +159,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => onTabChange('support')}
                 title="Support & Bug Reports"
-                className="h-10 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                className="h-10 px-2.5 sm:px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
               >
                 <LifeBuoy className="w-4 h-4 shrink-0" />
-                <span className="hidden md:inline">Support</span>
+                <span className="text-[11px] sm:text-xs">Support</span>
               </button>
 
               {!isUniversalAdmin && !isRoleRestricted && onSignOut && (
@@ -170,10 +170,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={onSignOut}
                   title="Sign Out"
-                  className="h-10 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                  className="h-10 px-2.5 sm:px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-4 h-4 shrink-0" />
-                  <span className="hidden md:inline">Sign Out</span>
+                  <span className="text-[11px] sm:text-xs">Sign Out</span>
                 </button>
               )}
 

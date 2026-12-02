@@ -191,13 +191,29 @@ export const FormsList: React.FC<FormsListProps> = ({
         </div>
 
         {canManage && (
-          <button
-            onClick={onCreateNew}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Create New Form
-          </button>
+          <div className="flex items-center gap-2">
+            {isUniversalAdmin && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await dbService.restoreWorshipEncounterData();
+                  showToast('Worship Encounter 3.0 and attendee responses restored to admin!', 'success');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-2xl text-xs font-bold transition active:scale-95 cursor-pointer"
+                title="Restore Worship Encounter 3.0 event form and verified delegate passes"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Restore Worship Encounter</span>
+              </button>
+            )}
+            <button
+              onClick={onCreateNew}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Create New Form
+            </button>
+          </div>
         )}
       </div>
 

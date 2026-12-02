@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
-import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, getRedirectResult, User } from 'firebase/auth';
 import { auth, testConnection } from './lib/firebase';
-import { UserRole, SiteSettings, UserAccount } from './types';
+import { UserRole, SiteSettings, UserAccount, WebsiteVisitEntry } from './types';
 import {
   dbService,
   DEFAULT_SITE_SETTINGS,
@@ -11,6 +11,10 @@ import {
   setUserWorkspaceLockedFlag,
   touchUserWorkspaceActivity,
   getUserWorkspaceLastActivity,
+  setAdminMemoryToken,
+  getAdminMemoryToken,
+  setUserMemoryToken,
+  scrubLegacyCredentialStorage,
 } from './services/db';
 import { Navbar } from './components/Navbar';
 import { DashboardOverview } from './components/DashboardOverview';
@@ -33,11 +37,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { UserWorkspaceLockModal } from './components/UserWorkspaceLockModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
-import {
-  AdminAppLockModal,
-  isAdminSessionUnlocked,
-  setAdminSessionUnlocked,
-} from './components/AdminAppLockModal';
+import { AdminAppLockModal } from './components/AdminAppLockModal';
 import { ShieldAlert, LogOut, ShieldCheck } from 'lucide-react';
 
 type UnauthView = 'home' | 'signin' | 'signup';
@@ -73,7 +73,13 @@ function AppContent() {
     setIsUniversalAdminRoute(val);
   };
   const [showAdminLockModal, setShowAdminLockModal] = useState(false);
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(isAdminSessionUnlocked());
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [adminSessionChecked, setAdminSessionChecked] = useState(false);
+  const isAdminUnlockedRef = React.useRef<boolean>(false);
+  const updateAdminUnlocked = (val: boolean) => {
+    isAdminUnlockedRef.current = val;
+    setIsAdminUnlocked(val);
+  };
   const [isWorkspaceLocked, setIsWorkspaceLocked] = useState(false);
 
   // Public Routes State
@@ -208,19 +214,19 @@ function AppContent() {
 
     // 2. Staff Role Routes
     if (path === '/agent' || hash === '#agent') {
-      updateUniversalAdminRoute(isAdminSessionUnlocked());
+      updateUniversalAdminRoute(isAdminUnlockedRef.current);
       setCurrentRole('agent');
       setCurrentTab('bulk');
       return;
     }
     if (path === '/eventofficer' || hash === '#eventofficer') {
-      updateUniversalAdminRoute(isAdminSessionUnlocked());
+      updateUniversalAdminRoute(isAdminUnlockedRef.current);
       setCurrentRole('event_officer');
       setCurrentTab('forms');
       return;
     }
     if (path === '/checkiofficer' || hash === '#checkiofficer') {
-      updateUniversalAdminRoute(isAdminSessionUnlocked());
+      updateUniversalAdminRoute(isAdminUnlockedRef.current);
       setCurrentRole('checkin_officer');
       setCurrentTab('checkin');
       return;
@@ -235,12 +241,12 @@ function AppContent() {
 
     if (isMasterAdminUrl) {
       updateUniversalAdminRoute(true);
-      if (!isAdminSessionUnlocked()) {
+      if (!isAdminUnlockedRef.current) {
         setShowAdminLockModal(true);
       } else {
-        setIsAdminUnlocked(true);
         setShowAdminLockModal(false);
         setCurrentRole('super_admin');
+        dbService.restoreWorshipEncounterData().catch(() => {});
         if (hash === '#users') setCurrentTab('users');
         else if (hash === '#settings') setCurrentTab('settings');
         else if (hash === '#helpdesk') setCurrentTab('helpdesk');
@@ -261,8 +267,7 @@ function AppContent() {
     }
 
     // Standard account workspace routes on normal URL "/"
-    // Preserve Universal Admin mode only if actively unlocked inside /admin or #admin session
-    const stayUniversal = path === '/admin' || (isUniversalAdminRef.current && isAdminSessionUnlocked());
+    const stayUniversal = path === '/admin' || (isUniversalAdminRef.current && isAdminUnlockedRef.current);
     if (!stayUniversal) {
       updateUniversalAdminRoute(false);
       setShowAdminLockModal(false);
@@ -296,15 +301,58 @@ function AppContent() {
     else setCurrentTab('overview');
   };
 
-  // Initial connection check & Firebase Auth listener
+  // Initial connection check, Server Admin Session verification & Auth listener
   useEffect(() => {
+    scrubLegacyCredentialStorage();
     testConnection();
+
+    // Check server-issued HttpOnly admin session on startup
+    (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const memToken = getAdminMemoryToken();
+        if (memToken) headers['x-admin-token'] = memToken;
+        const res = await fetch('/api/admin/session', { headers, credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.authenticated) {
+            updateAdminUnlocked(true);
+            if (isUniversalAdminRef.current) {
+              setShowAdminLockModal(false);
+              setCurrentRole('super_admin');
+              dbService.restoreWorshipEncounterData().catch(() => {});
+              dbService.syncWorkspaceSnapshot().catch(() => {});
+            }
+          } else {
+            updateAdminUnlocked(false);
+          }
+        }
+      } catch {
+        updateAdminUnlocked(false);
+      } finally {
+        setAdminSessionChecked(true);
+      }
+    })();
+
+    // Complete Google redirect sign-in if returning from redirect flow
+    getRedirectResult(auth)
+      .then(async (redirRes) => {
+        if (redirRes?.user) {
+          await dbService.syncUserProfile(redirRes.user, redirRes.user.displayName || undefined, {
+            provider: 'google',
+            isLoginEvent: true,
+          });
+        }
+      })
+      .catch(() => {});
+
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      setAuthUser(user);
       if (user) {
+        setAuthUser(user);
         try {
           const profile = await dbService.syncUserProfile(user);
           setUserProfile(profile);
+          dbService.syncWorkspaceSnapshot(user.uid).catch(() => {});
         } catch {
           setUserProfile({
             uid: user.uid,
@@ -316,7 +364,35 @@ function AppContent() {
           });
         }
       } else {
-        setUserProfile(null);
+        // Check HttpOnly server session cookie for email/password accounts
+        let restoredUser: UserAccount | null = null;
+        try {
+          const res = await fetch('/api/auth/session', { credentials: 'include' });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.authenticated && data.user) {
+              if (data.userToken) {
+                setUserMemoryToken(data.userToken);
+              }
+              restoredUser = data.user as UserAccount;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        if (restoredUser && restoredUser.uid) {
+          setAuthUser({
+            uid: restoredUser.uid,
+            email: restoredUser.email,
+            displayName: restoredUser.displayName || restoredUser.email.split('@')[0],
+          } as any);
+          setUserProfile(restoredUser);
+          dbService.syncWorkspaceSnapshot(restoredUser.uid).catch(() => {});
+        } else {
+          setAuthUser(null);
+          setUserProfile(null);
+        }
       }
       setAuthReady(true);
     });
@@ -345,6 +421,50 @@ function AppContent() {
       window.removeEventListener('popstate', checkUrlRouting);
     };
   }, []);
+
+  // Real Website Visit Tracking (no demo/mock traffic)
+  useEffect(() => {
+    if (isUniversalAdminRoute && !adminSessionChecked) return;
+    if (!isUniversalAdminRoute && !publicFormSlug && !publicHelpDeskSlug && !isPortalRoute && !authReady) return;
+
+    let routeType: WebsiteVisitEntry['routeType'] = 'home';
+    let pathStr = window.location.pathname + (window.location.hash || '');
+    let eventSlug: string | undefined;
+
+    if (publicHelpDeskSlug) {
+      routeType = 'helpdesk';
+      eventSlug = publicHelpDeskSlug;
+    } else if (publicFormSlug) {
+      routeType = 'public_form';
+      eventSlug = publicFormSlug;
+    } else if (isPortalRoute) {
+      routeType = 'portal';
+    } else if (isUniversalAdminRoute) {
+      routeType = 'admin';
+    } else if (authUser) {
+      routeType = 'dashboard';
+      pathStr = `/dashboard#${currentTab}`;
+    } else if (unauthView === 'signin' || unauthView === 'signup') {
+      routeType = 'auth';
+      pathStr = `/#${unauthView}`;
+    } else {
+      routeType = 'home';
+      pathStr = '/';
+    }
+
+    dbService.recordWebsiteVisit({ path: pathStr, routeType, eventSlug });
+  }, [
+    publicHelpDeskSlug,
+    publicFormSlug,
+    isPortalRoute,
+    isUniversalAdminRoute,
+    isAdminUnlocked,
+    adminSessionChecked,
+    currentTab,
+    unauthView,
+    authUser?.uid,
+    authReady,
+  ]);
 
   const isUniversalAdmin = isUniversalAdminRoute && isAdminUnlocked;
   const workspaceOwnerId = isUniversalAdmin ? undefined : authUser?.uid;
@@ -528,7 +648,7 @@ function AppContent() {
       if (isUniversalAdminRoute || role === 'super_admin') {
         updateUniversalAdminRoute(true);
         window.location.hash = 'admin';
-        if (!isAdminSessionUnlocked()) {
+        if (!isAdminUnlockedRef.current) {
           setShowAdminLockModal(true);
           return;
         }
@@ -555,8 +675,13 @@ function AppContent() {
   };
 
   const handleLockAdmin = () => {
-    setAdminSessionUnlocked(false);
-    setIsAdminUnlocked(false);
+    setAdminMemoryToken(null);
+    updateAdminUnlocked(false);
+    fetch('/api/admin/logout', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'EventForm-Client' },
+      credentials: 'include',
+    }).catch(() => {});
     window.location.hash = 'admin';
     setShowAdminLockModal(true);
     showToast('Universal Administrator session locked', 'info');
@@ -564,9 +689,11 @@ function AppContent() {
 
   const handleAdminUnlockSuccess = () => {
     updateUniversalAdminRoute(true);
-    setIsAdminUnlocked(true);
+    updateAdminUnlocked(true);
     setShowAdminLockModal(false);
     setCurrentRole('super_admin');
+    dbService.restoreWorshipEncounterData().catch(() => {});
+    dbService.syncWorkspaceSnapshot().catch(() => {});
     if (window.location.hash.toLowerCase() === '#users') {
       setCurrentTab('users');
     } else {
@@ -579,8 +706,13 @@ function AppContent() {
     setShowAdminLockModal(false);
     if (role === 'user_portal') {
       updateUniversalAdminRoute(false);
-      setAdminSessionUnlocked(false);
-      setIsAdminUnlocked(false);
+      setAdminMemoryToken(null);
+      updateAdminUnlocked(false);
+      fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'EventForm-Client' },
+        credentials: 'include',
+      }).catch(() => {});
       if (window.location.pathname.toLowerCase() === '/admin') {
         window.history.replaceState({}, '', '/');
       }
@@ -606,7 +738,13 @@ function AppContent() {
   const handleSignOut = async () => {
     try {
       const uid = authUser?.uid;
-      await signOut(auth);
+      await fetch('/api/auth/signout', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'EventForm-Client' },
+        credentials: 'include',
+      }).catch(() => {});
+      await signOut(auth).catch(() => {});
+      setUserMemoryToken(null);
       dbService.clearClientSessionCaches();
       setUserWorkspaceLockedFlag(uid, false);
       setIsWorkspaceLocked(false);
@@ -635,15 +773,12 @@ function AppContent() {
       provider.setCustomParameters({ login_hint: UNIVERSAL_ADMIN_EMAIL });
       const res = await signInWithPopup(auth, provider);
       if (res.user.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
-        showToast('Cloud Firestore Universal Admin session linked!', 'success');
+        showToast('Administrator Google account linked successfully!', 'success');
       } else {
-        showToast(
-          `Signed in as ${res.user.email}. For full cross-tenant Firestore queries, use ${UNIVERSAL_ADMIN_EMAIL}.`,
-          'info'
-        );
+        showToast(`Signed in as ${res.user.email}.`, 'info');
       }
-    } catch (err: any) {
-      showToast(err?.message || 'Google sign-in popup cancelled', 'error');
+    } catch {
+      showToast('Google sign-in window was closed. Please try again.', 'error');
     }
   };
 
@@ -691,6 +826,15 @@ function AppContent() {
   // =========================================================================
   // 1. UNIVERSAL ADMIN GATEWAY (/admin or #admin or #users)
   // =========================================================================
+  if (isUniversalAdminRoute && !adminSessionChecked) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6">
+        <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-xs font-bold text-slate-300">Verifying security session...</p>
+      </div>
+    );
+  }
+
   if (isUniversalAdminRoute && !isAdminUnlocked) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
@@ -750,7 +894,29 @@ function AppContent() {
                   <AuthScreen
                     initialMode={unauthView}
                     onBackToHome={() => navigateUnauthView('home')}
-                    onSuccess={() => {
+                    onSuccess={async (signedInUser) => {
+                      if (signedInUser && !auth.currentUser) {
+                        setAuthUser({
+                          uid: signedInUser.uid,
+                          email: signedInUser.email || '',
+                          displayName: signedInUser.displayName || 'Workspace User',
+                        } as any);
+                        setAuthReady(true);
+                        try {
+                          const profile = await dbService.syncUserProfile(signedInUser);
+                          setUserProfile(profile);
+                          dbService.syncWorkspaceSnapshot(signedInUser.uid).catch(() => {});
+                        } catch {
+                          setUserProfile({
+                            uid: signedInUser.uid,
+                            email: signedInUser.email || '',
+                            displayName: signedInUser.displayName || 'Workspace User',
+                            status: 'active',
+                            role: 'user',
+                            createdAt: new Date().toISOString(),
+                          });
+                        }
+                      }
                       setCurrentRole('admin');
                       setCurrentTab('overview');
                     }}
@@ -865,9 +1031,9 @@ function AppContent() {
             <div className="flex items-start sm:items-center gap-3">
               <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
               <div className="text-xs leading-relaxed">
-                <strong className="font-bold text-white">Master Cloud Sync Recommended:</strong>{' '}
+                <strong className="font-bold text-white">Cloud Sync Recommended:</strong>{' '}
                 <span className="text-indigo-200">
-                  Link your verified <code className="text-amber-300">{UNIVERSAL_ADMIN_EMAIL}</code> Firebase session to enable live cross-tenant Firestore inspection and deletion.
+                  Link your verified administrator Google session to enable live cross-workspace inspection and deletion.
                 </span>
               </div>
             </div>

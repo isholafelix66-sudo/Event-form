@@ -86,20 +86,30 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'email', 'status', 'createdAt'])
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'organizationName', 'status', 'role',
-          'smtpConfigured', 'lockEnabled', 'lockPinHash', 'lockAutoMinutes',
-          'createdAt', 'lastLogin', 'updatedAt', 'photoURL'
+          'authProvider', 'emailVerified', 'hasPassword', 'credentialLabel',
+          'smtpConfigured', 'smtpEmail', 'lockEnabled', 'lockPinHash', 'lockAutoMinutes',
+          'loginCount', 'lastLoginProvider', 'createdAt', 'lastLogin', 'updatedAt', 'photoURL'
         ])
+        && !('passwordHash' in data)
         && isValidId(data.uid)
         && data.email is string && data.email.size() <= 254
         && data.status in ['active', 'suspended']
         && (!('role' in data) || data.role == null || data.role in ['user', 'universal_admin'])
+        && (!('authProvider' in data) || data.authProvider == null || data.authProvider in ['google', 'email', 'google+email'])
+        && isOptBool(data, 'emailVerified')
+        && isOptBool(data, 'hasPassword')
+        && isOptStr(data, 'credentialLabel', 120)
         && isOptStr(data, 'displayName', 160)
         && isOptStr(data, 'organizationName', 200)
         && isOptBool(data, 'smtpConfigured')
+        && isOptStr(data, 'smtpEmail', 254)
         && isOptBool(data, 'lockEnabled')
         && isOptStr(data, 'lockPinHash', 128)
         && isOptNum(data, 'lockAutoMinutes')
         && (!('lockAutoMinutes' in data) || data.lockAutoMinutes == null || (data.lockAutoMinutes >= 0 && data.lockAutoMinutes <= 1440))
+        && isOptNum(data, 'loginCount')
+        && (!('loginCount' in data) || data.loginCount == null || (data.loginCount >= 0 && data.loginCount <= 1000000))
+        && isOptStr(data, 'lastLoginProvider', 32)
         && data.createdAt is string && data.createdAt.size() <= 64
         && isOptStr(data, 'lastLogin', 64)
         && isOptStr(data, 'updatedAt', 64)
@@ -381,8 +391,9 @@ service cloud.firestore {
             && incoming().createdAt == existing().createdAt
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'email', 'displayName', 'organizationName', 'lockEnabled', 'lockPinHash',
-              'lockAutoMinutes', 'lastLogin', 'updatedAt', 'photoURL'
+              'email', 'displayName', 'organizationName', 'authProvider', 'emailVerified',
+              'hasPassword', 'credentialLabel', 'loginCount', 'lastLoginProvider',
+              'lockEnabled', 'lockPinHash', 'lockAutoMinutes', 'lastLogin', 'updatedAt', 'photoURL'
             ])
           )
         );

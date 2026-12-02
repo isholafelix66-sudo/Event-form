@@ -10,9 +10,12 @@ import {
   RefreshCw,
   Mail,
   Key,
+  ShieldCheck,
 } from 'lucide-react';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { auth } from '../lib/firebase';
 import { useToast } from '../context/ToastContext';
-import { ADMIN_TOKEN_SESSION_KEY } from '../services/db';
+import { setAdminMemoryToken, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
 
 interface AdminAppLockModalProps {
   isOpen: boolean;
@@ -20,43 +23,20 @@ interface AdminAppLockModalProps {
   onCancelToRole?: (role: string) => void;
 }
 
-export const ADMIN_SESSION_KEY = 'eventform_admin_unlocked';
-
-export const isAdminSessionUnlocked = (): boolean => {
-  try {
-    return sessionStorage.getItem(ADMIN_SESSION_KEY) === 'true';
-  } catch {
-    return false;
-  }
-};
-
-export const setAdminSessionUnlocked = (unlocked: boolean, adminToken?: string): void => {
-  try {
-    if (unlocked) {
-      sessionStorage.setItem(ADMIN_SESSION_KEY, 'true');
-      if (adminToken) {
-        sessionStorage.setItem(ADMIN_TOKEN_SESSION_KEY, adminToken);
-      }
-    } else {
-      sessionStorage.removeItem(ADMIN_SESSION_KEY);
-      sessionStorage.removeItem(ADMIN_TOKEN_SESSION_KEY);
-    }
-  } catch {
-    // ignore
-  }
-};
-
 export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   isOpen,
   onSuccess,
   onCancelToRole,
 }) => {
   const [passcode, setPasscode] = useState('');
+  const [confirmPasscode, setConfirmPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorShake, setErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
 
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
   const [lockoutRemainingMs, setLockoutRemainingMs] = useState<number>(0);
   const [isSuspended, setIsSuspended] = useState(false);
@@ -68,30 +48,69 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   const fetchSecurityStatus = async () => {
     try {
-      const res = await fetch('/api/admin/status');
+      const res = await fetch('/api/admin/status', { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
+        setNeedsBootstrap(Boolean(data.needsBootstrap));
         setFailedAttempts(data.failedAttempts || 0);
-        setIsSuspended(!!data.isSuspended);
-        setIsLocked(!!data.isLocked);
+        setIsSuspended(Boolean(data.isSuspended));
+        setIsLocked(Boolean(data.isLocked));
         if (data.lockoutRemainingMs && data.lockoutRemainingMs > 0) {
           setLockoutRemainingMs(data.lockoutRemainingMs);
         } else {
           setLockoutRemainingMs(0);
         }
-        if (data.message && data.isLocked) {
+        if (data.message && (data.isLocked || data.isSuspended)) {
           setServerMessage(data.message);
         }
       }
-    } catch (e) {
-      console.warn('Could not query admin security status from server:', e);
+    } catch {
+      setServerMessage('Authentication service is currently unreachable. Please retry shortly.');
+    }
+  };
+
+  const handleRecoveryWithToken = async (tokenToUse: string) => {
+    setIsSubmitting(true);
+    setServerMessage(null);
+    try {
+      const res = await fetch('/api/admin/recover', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ token: tokenToUse.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        showToast('Administrator access restored. You may now sign in.', 'success');
+        setIsSuspended(false);
+        setIsLocked(false);
+        setLockoutRemainingMs(0);
+        setFailedAttempts(0);
+        setServerMessage(null);
+        setShowRecoveryForm(false);
+        setManualToken('');
+
+        if (window.history && window.history.replaceState) {
+          const cleanUrl = window.location.pathname + (window.location.hash || '#admin');
+          window.history.replaceState(null, '', cleanUrl);
+        }
+      } else {
+        setServerMessage(data.message || 'Invalid or expired recovery token.');
+        showToast(data.message || 'Recovery failed.', 'error');
+      }
+    } catch {
+      setServerMessage('Failed to verify recovery token with security server.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const checkUrlRecoveryToken = async () => {
-    let token: string | null = null;
     const urlParams = new URLSearchParams(window.location.search);
-    token = urlParams.get('recovery_token') || urlParams.get('token');
+    let token = urlParams.get('recovery_token') || urlParams.get('token');
 
     if (!token && window.location.hash.includes('recovery_token=')) {
       const match = window.location.hash.match(/recovery_token=([^&]+)/);
@@ -105,6 +124,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      setPasscode('');
+      setConfirmPasscode('');
+      setServerMessage(null);
       fetchSecurityStatus();
       checkUrlRecoveryToken();
     }
@@ -137,51 +159,19 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleRecoveryWithToken = async (tokenToUse: string) => {
-    setIsSubmitting(true);
-    setServerMessage(null);
-    try {
-      const res = await fetch('/api/admin/recover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: tokenToUse.trim() }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        showToast('Admin account access successfully restored!', 'success');
-        setIsSuspended(false);
-        setIsLocked(false);
-        setLockoutRemainingMs(0);
-        setFailedAttempts(0);
-        setServerMessage(null);
-        setShowRecoveryForm(false);
-        setManualToken('');
-
-        if (window.history && window.history.replaceState) {
-          const cleanUrl = window.location.pathname + (window.location.hash || '#admin');
-          window.history.replaceState(null, '', cleanUrl);
-        }
-      } else {
-        setServerMessage(data.message || 'Invalid or expired recovery token.');
-        showToast(data.message || 'Recovery failed.', 'error');
-      }
-    } catch {
-      setServerMessage('Failed to verify recovery token with security server.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLocked || isSuspended) return;
-
     const trimmedPass = passcode.trim();
-    if (trimmedPass === 'Worship123') {
-      setAdminSessionUnlocked(true, 'local-token-worship123');
-      showToast('Universal Admin session unlocked successfully', 'success');
-      setPasscode('');
-      onSuccess();
+    const trimmedConfirm = confirmPasscode.trim();
+
+    if (trimmedPass.length < 8) {
+      setServerMessage('Administrator passcode must be at least 8 characters long.');
+      showToast('Passcode must be at least 8 characters.', 'error');
+      return;
+    }
+    if (trimmedPass !== trimmedConfirm) {
+      setServerMessage('Passcode and confirmation do not match.');
+      showToast('Passcodes do not match.', 'error');
       return;
     }
 
@@ -189,54 +179,145 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     setServerMessage(null);
 
     try {
+      const res = await fetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ passcode: trimmedPass }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.adminToken) {
+        setAdminMemoryToken(data.adminToken);
+        setNeedsBootstrap(false);
+        setPasscode('');
+        setConfirmPasscode('');
+        showToast('Administrator passcode configured and unlocked.', 'success');
+        onSuccess();
+      } else {
+        setServerMessage(data.message || 'Unable to configure administrator passcode.');
+        if (res.status === 409) {
+          setNeedsBootstrap(false);
+        }
+      }
+    } catch {
+      setServerMessage('Unable to reach authentication server. Please retry.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (needsBootstrap) {
+      await handleBootstrap(e);
+      return;
+    }
+    if (isLocked || isSuspended) return;
+
+    const trimmedPass = passcode.trim();
+    if (!trimmedPass) return;
+
+    setIsSubmitting(true);
+    setServerMessage(null);
+
+    try {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
         body: JSON.stringify({ passcode: trimmedPass }),
       });
 
       const data = await res.json();
 
-      if (res.ok && data.success) {
-        setAdminSessionUnlocked(true, data.adminToken);
-        showToast('Universal Admin session unlocked successfully', 'success');
+      if (res.ok && data.success && data.adminToken) {
+        setAdminMemoryToken(data.adminToken);
+        showToast('Universal Admin session verified and unlocked.', 'success');
         setPasscode('');
         onSuccess();
+      } else if (data?.needsBootstrap) {
+        setNeedsBootstrap(true);
+        setPasscode('');
+        setServerMessage('First-time setup: create a secure Universal Administrator passcode.');
       } else {
         setErrorShake(true);
         setTimeout(() => setErrorShake(false), 500);
         setPasscode('');
-
         setFailedAttempts(data.failedAttempts || failedAttempts + 1);
 
         if (data.status === 'locked' || data.isLocked) {
           setIsLocked(true);
-          const remaining = data.lockoutRemainingMs || 10 * 60 * 1000;
-          setLockoutRemainingMs(remaining);
-          setServerMessage(data.message || 'Login locked for 10 minutes due to failed attempts.');
-          showToast('Account locked for 10 minutes.', 'error');
+          setLockoutRemainingMs(data.lockoutRemainingMs || 10 * 60 * 1000);
+          setServerMessage(data.message || 'Login temporarily locked due to repeated failed attempts.');
+          showToast('Account temporarily locked for security.', 'error');
         } else if (data.status === 'suspended' || data.isSuspended) {
           setIsSuspended(true);
-          setServerMessage(data.message || 'Admin login suspended due to 4 failed attempts.');
-          showToast('Admin account suspended! Security email sent.', 'error');
+          setServerMessage(data.message || 'Admin login suspended due to repeated failed attempts.');
+          showToast('Administrator login suspended for security.', 'error');
         } else {
           setServerMessage(data.message || 'Incorrect passcode. Access denied.');
           showToast(data.message || 'Incorrect passcode.', 'error');
         }
       }
     } catch {
-      // If backend offline but passcode is correct Worship123 fallback
-      if (trimmedPass === 'Worship123') {
-        setAdminSessionUnlocked(true, 'local-token-worship123');
-        showToast('Universal Admin session unlocked successfully', 'success');
-        setPasscode('');
-        onSuccess();
-        return;
-      }
-      setServerMessage('Authentication failed. Please verify your passcode.');
-      showToast('Authentication failed.', 'error');
+      setServerMessage('Authentication service temporarily unavailable. Please try again.');
+      showToast('Authentication request failed.', 'error');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleAdminGoogleSignIn = async () => {
+    if (isSuspended || isLocked) return;
+    setIsGoogleLoading(true);
+    setServerMessage(null);
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({
+        prompt: 'select_account',
+        login_hint: UNIVERSAL_ADMIN_EMAIL,
+      });
+      const cred = await signInWithPopup(auth, provider);
+      const idToken = await cred.user.getIdToken();
+
+      const res = await fetch('/api/admin/login-google', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${idToken}`,
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ idToken }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success && data.adminToken) {
+        setAdminMemoryToken(data.adminToken);
+        showToast('Universal Administrator verified with Google.', 'success');
+        onSuccess();
+      } else {
+        setServerMessage(data.message || 'This Google account is not authorized as Universal Administrator.');
+        showToast(data.message || 'Administrator verification failed.', 'error');
+      }
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+        setServerMessage('Google sign-in window was closed before completing verification.');
+      } else if (code.includes('popup-blocked')) {
+        setServerMessage('Pop-up blocked by your browser. Please allow pop-ups or use passcode authentication.');
+      } else {
+        setServerMessage('Unable to verify administrator Google sign-in right now.');
+      }
+      showToast('Google verification was not completed.', 'error');
+    } finally {
+      setIsGoogleLoading(false);
     }
   };
 
@@ -248,7 +329,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200">
       <div
         className={`bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-100 relative overflow-hidden transition-all ${
           errorShake ? 'animate-shake ring-2 ring-rose-500' : ''
@@ -295,20 +376,24 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
             >
               <KeyRound className="w-3.5 h-3.5" />
               {isSuspended
-                ? 'Account Suspended (4 Failed Attempts)'
+                ? 'Gateway Suspended'
                 : isLocked
-                ? '10-Minute Lockout Active'
-                : 'Universal Admin Security Lock'}
+                ? 'Security Lockout Active'
+                : needsBootstrap
+                ? 'First-Time Admin Setup'
+                : 'Protected Admin Gateway'}
             </div>
             <h2 className="text-2xl font-black text-slate-900 tracking-tight">
               Universal Admin Gateway
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
               {isSuspended
-                ? 'Admin login access has been suspended. A single-use recovery link was sent to your administrator email.'
+                ? 'Login access has been suspended after repeated invalid attempts. Restore access using your single-use recovery token.'
                 : isLocked
-                ? 'Server security protocol engaged. Too many incorrect attempts.'
-                : 'Enter the universal administrator passcode to manage all Forgex Network accounts, forms, and settings.'}
+                ? 'Server security protocol engaged due to repeated invalid attempts.'
+                : needsBootstrap
+                ? 'Set the private Universal Administrator passcode stored encrypted on the server.'
+                : 'Server-verified administrator authentication is required before accessing overall management controls.'}
             </p>
           </div>
         </div>
@@ -337,44 +422,33 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               {formatCountdown(lockoutRemainingMs)}
             </div>
             <p className="text-[11px] text-amber-700 mt-1">
-              Backend enforced. Refreshing or changing browsers will not reset the timer.
+              Server enforced cooldown. Refreshing will not clear the timer.
             </p>
           </div>
         )}
 
-        {isSuspended ? (
-          <div className="mt-6 space-y-4">
-            <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 space-y-2">
-              <div className="flex items-center gap-2 font-bold text-rose-800">
-                <Mail className="w-4 h-4 text-rose-600" />
-                <span>Security Recovery Email Sent</span>
-              </div>
-              <p className="leading-relaxed">
-                Check your administrator email inbox for your 15-minute single-use recovery link.
-              </p>
+        {isSuspended && (
+          <div className="mt-4 p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-900 space-y-2">
+            <div className="flex items-center gap-2 font-bold text-rose-800">
+              <Mail className="w-4 h-4 text-rose-600" />
+              <span>Security Recovery Required</span>
             </div>
-
             {showRecoveryForm ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (manualToken) handleRecoveryWithToken(manualToken);
                 }}
-                className="space-y-3 pt-2"
+                className="space-y-3 pt-1"
               >
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Enter Recovery Token
-                  </label>
-                  <input
-                    type="text"
-                    value={manualToken}
-                    onChange={(e) => setManualToken(e.target.value)}
-                    placeholder="Paste single-use recovery token"
-                    className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-slate-300 rounded-xl font-mono tracking-wider text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    required
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={manualToken}
+                  onChange={(e) => setManualToken(e.target.value)}
+                  placeholder="Paste single-use recovery token"
+                  className="w-full px-4 py-2.5 text-xs bg-white border border-slate-300 rounded-xl font-mono tracking-wider text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  required
+                />
                 <button
                   type="submit"
                   disabled={isSubmitting || !manualToken.trim()}
@@ -388,63 +462,104 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowRecoveryForm(true)}
-                className="w-full py-2.5 text-xs text-indigo-600 hover:text-indigo-800 font-bold underline text-center cursor-pointer"
+                className="text-xs text-indigo-600 hover:text-indigo-800 font-bold underline cursor-pointer"
               >
-                Have a recovery token? Enter manually
+                Enter recovery token to restore access
               </button>
             )}
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                {needsBootstrap ? 'Create Admin Passcode' : 'Administrator Passcode'}
+              </label>
+              {!needsBootstrap && failedAttempts > 0 && !isSuspended && (
+                <span className="text-[11px] font-semibold text-amber-600 font-mono">
+                  Attempt {failedAttempts} of 5
+                </span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={passcode}
+                onChange={(e) => setPasscode(e.target.value)}
+                placeholder={needsBootstrap ? 'Minimum 8 characters' : 'Enter administrator passcode'}
+                disabled={isSubmitting || isLocked || isSuspended}
+                autoFocus
+                className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                disabled={isSubmitting || isLocked || isSuspended}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer disabled:opacity-40"
+                title={showPassword ? 'Hide passcode' : 'Show passcode'}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          {needsBootstrap && (
             <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Admin Passcode
-                </label>
-                {failedAttempts > 0 && (
-                  <span className="text-[11px] font-semibold text-amber-600 font-mono">
-                    Attempt {failedAttempts} of 4
-                  </span>
-                )}
-              </div>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter admin passcode"
-                  disabled={isLocked || isSubmitting}
-                  autoFocus
-                  className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  disabled={isLocked || isSubmitting}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer disabled:opacity-40"
-                  title={showPassword ? 'Hide passcode' : 'Show passcode'}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                Confirm Admin Passcode
+              </label>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={confirmPasscode}
+                onChange={(e) => setConfirmPasscode(e.target.value)}
+                placeholder="Re-enter administrator passcode"
+                disabled={isSubmitting}
+                className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900"
+                required
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSubmitting || isLocked || isSuspended || !passcode.trim()}
+            className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
+          >
+            {isSubmitting ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <span>{needsBootstrap ? 'Set Passcode & Enter' : 'Verify & Unlock Gateway'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
+          </button>
+        </form>
+
+        {!needsBootstrap && !isSuspended && !isLocked && (
+          <>
+            <div className="my-4 flex items-center gap-3 text-[11px] text-slate-400 font-semibold">
+              <div className="flex-1 h-px bg-slate-200" />
+              <span>OR VERIFY VIA GOOGLE</span>
+              <div className="flex-1 h-px bg-slate-200" />
             </div>
 
             <button
-              type="submit"
-              disabled={isLocked || isSubmitting || !passcode.trim()}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
+              type="button"
+              onClick={handleAdminGoogleSignIn}
+              disabled={isGoogleLoading || isSubmitting}
+              className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
             >
-              {isSubmitting ? (
+              {isGoogleLoading ? (
                 <RefreshCw className="w-4 h-4 animate-spin" />
               ) : (
-                <>
-                  <span>Unlock Universal Admin</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
               )}
+              <span>Sign In with Administrator Google Account</span>
             </button>
-          </form>
+          </>
         )}
 
         <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col items-center gap-3 text-center">
@@ -461,12 +576,12 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
             }}
             className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
           >
-            Go to User Account Sign In (Forgex Network)
+            Return to Standard Organizer Portal
           </button>
 
           {onCancelToRole && (
             <div className="w-full pt-2 border-t border-slate-100">
-              <p className="text-[11px] text-slate-400 mb-2">Looking for staff portals?</p>
+              <p className="text-[11px] text-slate-400 mb-2">Staff role portals</p>
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
                 <button
                   type="button"

@@ -685,26 +685,33 @@ export const WalkthroughVideoPlayer: React.FC = () => {
               )}
             </AnimatePresence>
 
-            {/* Professional Video Cover Poster & Play Overlay on initial idle state */}
+            {/* Professional Opaque Video Cover Thumbnail & Play Overlay on initial idle state */}
             {!isPlaying && currentTime === 0 && (
               <div className="absolute inset-0 z-20 bg-slate-950 overflow-hidden">
                 <img
                   src={videoCoverImg}
-                  alt="Walkthrough Video Cover"
-                  className="w-full h-full object-cover filter brightness-95 scale-100 select-none opacity-95"
+                  alt="Walkthrough Video Thumbnail"
+                  className="w-full h-full object-cover select-none opacity-100"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/70 to-slate-950/50" />
+                {/* Subtle gradient vignette at bottom only for text contrast */}
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/25 to-transparent pointer-events-none" />
+                
+                {/* Duration pill badge in top right */}
+                <div className="absolute top-4 right-4 z-30 px-2.5 py-1 rounded-lg bg-black/80 backdrop-blur-md border border-white/10 text-[11px] font-mono font-bold text-white shadow-md">
+                  3:20
+                </div>
+
                 <button
                   type="button"
                   onClick={handleTogglePlay}
                   aria-label="Play complete platform walkthrough video"
-                  className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3.5 p-4 cursor-pointer group text-center bg-slate-950/30 hover:bg-slate-950/20 transition-colors"
+                  className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3.5 p-4 cursor-pointer group text-center bg-black/20 hover:bg-black/10 transition-colors"
                 >
-                  <span className="w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-indigo-600 group-hover:bg-indigo-500 text-white shadow-2xl shadow-indigo-600/70 flex items-center justify-center transition-transform group-hover:scale-110 border-2 border-white/30">
-                    <Play className="w-8 h-8 ml-1 fill-current" />
+                  <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-indigo-600 group-hover:bg-indigo-500 text-white shadow-2xl shadow-indigo-600/70 flex items-center justify-center transition-all group-hover:scale-110 border-2 border-white/40">
+                    <Play className="w-7 h-7 sm:w-8 sm:h-8 ml-1 fill-current" />
                   </span>
                   <div>
-                    <div className="text-base sm:text-lg font-extrabold text-white tracking-tight drop-shadow-md">
+                    <div className="text-base sm:text-lg font-extrabold text-white tracking-tight drop-shadow-lg">
                       Play Full Walkthrough Video
                     </div>
                     <div className="text-xs text-slate-200 mt-0.5 drop-shadow">

@@ -103,13 +103,47 @@ export interface UserAccount {
   photoURL?: string;
   status: 'active' | 'suspended';
   role?: 'user' | 'universal_admin';
+  authProvider?: 'google' | 'email' | 'google+email';
+  emailVerified?: boolean;
+  hasPassword?: boolean;
+  credentialLabel?: string;
   smtpConfigured?: boolean;
+  smtpEmail?: string;
   lockEnabled?: boolean;
   lockPinHash?: string | null;
   lockAutoMinutes?: number;
+  loginCount?: number;
+  lastLoginProvider?: string;
   createdAt: string;
   lastLogin?: string;
   updatedAt?: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  ownerId?: string;
+  actorUid?: string;
+  actorEmail?: string;
+  actorName?: string;
+  action: string;
+  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support';
+  details: string;
+  authProvider?: string;
+  targetId?: string;
+  timestamp: string;
+}
+
+export interface WebsiteVisitEntry {
+  id: string;
+  sessionId: string;
+  path: string;
+  routeType: 'home' | 'auth' | 'public_form' | 'portal' | 'helpdesk' | 'dashboard' | 'admin';
+  eventSlug?: string;
+  visitorType: 'guest' | 'authenticated';
+  userUid?: string;
+  userEmail?: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  timestamp: string;
 }
 
 export interface EmailLog {

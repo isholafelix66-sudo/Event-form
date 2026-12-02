@@ -9,11 +9,20 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { GoogleGenAI } from '@google/genai';
 import { answerFromKnowledgeBaseUniversal } from '../src/services/aiHelpDeskEngine.js';
+import {
+  ServerStoreManager,
+  ServerUserRecord,
+  hashSecretScrypt,
+  verifySecretScrypt,
+  timingSafeEqualString,
+  hashTokenSha256,
+  buildDeterministicUid,
+} from './_store.js';
 
 dotenv.config();
 
 const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
-const UNIVERSAL_ADMIN_PASSCODE = process.env.UNIVERSAL_ADMIN_PASSCODE || 'Worship123';
+const ENV_ADMIN_PASSCODE = (process.env.UNIVERSAL_ADMIN_PASSCODE || '').trim();
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -52,14 +61,18 @@ try {
   console.warn('Firebase Admin init warning (falling back safely):', e);
 }
 
-// Encryption & signing keys derived safely on server
+// Encryption key for server-side encrypted vaults + random-fallback session signing key
 const KEY_MATERIAL =
   process.env.SMTP_ENCRYPTION_KEY ||
   process.env.SESSION_SECRET ||
   `${firebaseConfig.projectId}:${firebaseConfig.appId || 'eventform'}:forgex-network-v1`;
 
 const AES_KEY = crypto.createHash('sha256').update(KEY_MATERIAL).digest();
-const HMAC_SECRET = crypto.createHash('sha256').update(`hmac:${KEY_MATERIAL}`).digest();
+const HMAC_SECRET = process.env.SESSION_SECRET
+  ? crypto.createHash('sha256').update(`hmac:${process.env.SESSION_SECRET}`).digest()
+  : crypto.randomBytes(32);
+
+const serverStore = new ServerStoreManager(AES_KEY);
 
 export function encryptSecret(plainText: string): string {
   if (!plainText) return '';
@@ -288,6 +301,90 @@ function verifyAdminSessionToken(token: string | undefined): boolean {
   }
 }
 
+function signUserSessionToken(user: { uid: string; email: string; role: string }): string {
+  const payload = {
+    uid: user.uid,
+    email: user.email,
+    role: user.role,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', HMAC_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyUserSessionToken(token: string | undefined): { uid: string; email: string; role: string } | null {
+  if (!token || !token.includes('.')) return null;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (typeof payload.uid === 'string' && typeof payload.email === 'string' && typeof payload.exp === 'number' && payload.exp > Date.now()) {
+      return { uid: payload.uid, email: payload.email, role: payload.role || 'user' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(req: express.Request): Record<string, string> {
+  const header = req.headers.cookie;
+  const result: Record<string, string> = {};
+  if (!header) return result;
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx > 0) {
+      const key = part.slice(0, eqIdx).trim();
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
+    }
+  }
+  return result;
+}
+
+function setPartitionedCookie(res: express.Response, name: string, value: string, maxAgeSeconds: number) {
+  const serialized = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', [serialized]);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, serialized]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), serialized]);
+  }
+}
+
+function clearPartitionedCookie(res: express.Response, name: string) {
+  setPartitionedCookie(res, name, '', 0);
+}
+
+function verifyMutationOrigin(req: express.Request): boolean {
+  if (req.headers['x-requested-with'] === 'EventForm-Client') return true;
+  if (req.headers.authorization || req.headers['x-admin-token']) return true;
+  const origin = req.headers.origin;
+  const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host;
+      return originHost === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 interface VerifiedCaller {
   uid: string;
   email: string;
@@ -295,7 +392,8 @@ interface VerifiedCaller {
 }
 
 async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null> {
-  const adminTokenHeader = req.headers['x-admin-token'] as string | undefined;
+  const cookies = parseCookies(req);
+  const adminTokenHeader = (req.headers['x-admin-token'] as string | undefined) || cookies['ef_admin_session'];
   if (verifyAdminSessionToken(adminTokenHeader)) {
     return {
       uid: 'admin-1',
@@ -305,53 +403,59 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
   }
 
   const authHeader = req.headers.authorization || '';
-  if (authHeader.startsWith('Bearer ') && adminAuth) {
-    const idToken = authHeader.slice(7).trim();
-    if (idToken) {
-      try {
-        const decoded = await adminAuth.verifyIdToken(idToken);
-        const email = (decoded.email || '').toLowerCase();
-        const isUniversalAdmin =
-          email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      // Check server-issued user session token first
+      const verifiedUser = verifyUserSessionToken(token);
+      if (verifiedUser) {
+        const stored = serverStore.platformData.users[verifiedUser.uid];
+        if (stored?.status === 'suspended') return null;
         return {
-          uid: decoded.uid,
-          email: decoded.email || '',
-          isUniversalAdmin,
+          uid: verifiedUser.uid,
+          email: verifiedUser.email,
+          isUniversalAdmin: false,
         };
-      } catch {
-        return null;
       }
+      // Check Firebase ID token
+      if (adminAuth) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(token);
+          const email = (decoded.email || '').toLowerCase();
+          const isUniversalAdmin =
+            email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
+          return {
+            uid: decoded.uid,
+            email: decoded.email || '',
+            isUniversalAdmin,
+          };
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+
+  const userCookie = cookies['ef_user_session'];
+  if (userCookie) {
+    const verifiedCookieUser = verifyUserSessionToken(userCookie);
+    if (verifiedCookieUser) {
+      const stored = serverStore.platformData.users[verifiedCookieUser.uid];
+      if (stored?.status === 'suspended') return null;
+      return {
+        uid: verifiedCookieUser.uid,
+        email: verifiedCookieUser.email,
+        isUniversalAdmin: false,
+      };
     }
   }
 
   return null;
 }
 
-// Admin Security & Progressive Lockout Server State
-interface SecurityLog {
-  timestamp: string;
-  event: string;
-  ip?: string;
-  details?: string;
+function isAdminPasscodeConfigured(): boolean {
+  return Boolean(ENV_ADMIN_PASSCODE || serverStore.adminAuthState.passcodeHash);
 }
-
-interface AdminSecurityState {
-  failedAttempts: number;
-  lockoutUntil: number | null;
-  isSuspended: boolean;
-  recoveryToken: string | null;
-  recoveryTokenExpires: number | null;
-  logs: SecurityLog[];
-}
-
-const adminSecurityState: AdminSecurityState = {
-  failedAttempts: 0,
-  lockoutUntil: null,
-  isSuspended: false,
-  recoveryToken: null,
-  recoveryTokenExpires: null,
-  logs: [],
-};
 
 // Gemini Health Verification Cache
 let geminiVerified = false;
@@ -603,6 +707,7 @@ async function sendRecoveryEmail(token: string, req: express.Request) {
 
 export function createApiApp(): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));
 
   // 1. Private-Link Event Help Desk AI Endpoint
@@ -777,51 +882,125 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
   });
 
-  // 3. Admin Security Endpoints (/admin universal access gateway)
+  // 3. Hardened Admin Security Endpoints (/admin universal access gateway)
   app.get('/api/admin/status', adminRateLimit, (_req, res) => {
     const now = Date.now();
+    const state = serverStore.adminAuthState;
     let locked = false;
     let lockoutRemainingMs = 0;
 
-    if (adminSecurityState.lockoutUntil) {
-      if (now < adminSecurityState.lockoutUntil) {
+    if (state.lockoutUntil) {
+      if (now < state.lockoutUntil) {
         locked = true;
-        lockoutRemainingMs = adminSecurityState.lockoutUntil - now;
+        lockoutRemainingMs = state.lockoutUntil - now;
       } else {
-        adminSecurityState.lockoutUntil = null;
+        state.lockoutUntil = null;
+        serverStore.persistAdminAuthState();
       }
     }
 
     return res.status(200).json({
       success: true,
-      failedAttempts: adminSecurityState.failedAttempts,
+      needsBootstrap: !isAdminPasscodeConfigured(),
+      failedAttempts: state.failedAttempts,
       isLocked: locked,
       lockoutRemainingMs,
-      isSuspended: adminSecurityState.isSuspended,
-      message: adminSecurityState.isSuspended
-        ? 'Admin login is suspended due to 4 cumulative failed attempts.'
+      isSuspended: state.isSuspended,
+      message: state.isSuspended
+        ? 'Admin login is suspended due to repeated failed attempts.'
         : locked
-        ? `Login temporarily locked for 10 minutes.`
+        ? 'Login temporarily locked for 10 minutes.'
         : 'Admin security status OK',
     });
   });
 
+  app.get('/api/admin/session', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (caller?.isUniversalAdmin) {
+      return res.status(200).json({
+        success: true,
+        authenticated: true,
+        email: UNIVERSAL_ADMIN_EMAIL,
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      authenticated: false,
+    });
+  });
+
+  app.post('/api/admin/bootstrap', adminRateLimit, (req, res) => {
+    if (isAdminPasscodeConfigured()) {
+      return res.status(409).json({
+        success: false,
+        message: 'Universal Administrator passcode has already been initialized.',
+      });
+    }
+
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    if (passcode.length < 8 || passcode.length > 128) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please choose an administrator passcode between 8 and 128 characters.',
+      });
+    }
+
+    const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
+    serverStore.adminAuthState.passcodeHash = hashSecretScrypt(passcode);
+    serverStore.adminAuthState.failedAttempts = 0;
+    serverStore.adminAuthState.lockoutUntil = null;
+    serverStore.adminAuthState.isSuspended = false;
+    serverStore.adminAuthState.logs.unshift({
+      timestamp: new Date().toISOString(),
+      event: 'ADMIN_BOOTSTRAP_CLAIMED',
+      ip,
+    });
+    serverStore.persistAdminAuthState();
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: 'admin-1',
+      actorEmail: UNIVERSAL_ADMIN_EMAIL,
+      actorName: 'Universal Administrator',
+      action: 'ADMIN_BOOTSTRAP',
+      category: 'security',
+      details: 'Universal Administrator credential initialized and locked with scrypt hashing.',
+    });
+
+    const adminToken = signAdminSessionToken();
+    setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+    return res.status(200).json({
+      success: true,
+      adminToken,
+      message: 'Administrator credential set and session unlocked.',
+    });
+  });
+
   app.post('/api/admin/login', adminRateLimit, async (req, res) => {
-    const { passcode } = req.body;
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
     const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
+    const state = serverStore.adminAuthState;
 
-    if (adminSecurityState.isSuspended) {
+    if (!isAdminPasscodeConfigured()) {
+      return res.status(400).json({
+        success: false,
+        needsBootstrap: true,
+        message: 'Universal Administrator passcode has not been initialized yet.',
+      });
+    }
+
+    if (state.isSuspended) {
       return res.status(403).json({
         success: false,
         status: 'suspended',
         isSuspended: true,
-        message: 'Admin login is suspended due to 4 cumulative failed attempts. Check your recovery link.',
+        message: 'Admin login is suspended due to repeated failed attempts. Use your recovery token or verified Google admin login.',
       });
     }
 
-    if (adminSecurityState.lockoutUntil && now < adminSecurityState.lockoutUntil) {
-      const remainingMs = adminSecurityState.lockoutUntil - now;
+    if (state.lockoutUntil && now < state.lockoutUntil) {
+      const remainingMs = state.lockoutUntil - now;
       return res.status(429).json({
         success: false,
         status: 'locked',
@@ -831,13 +1010,30 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    if (passcode === UNIVERSAL_ADMIN_PASSCODE) {
-      adminSecurityState.failedAttempts = 0;
-      adminSecurityState.lockoutUntil = null;
-      adminSecurityState.isSuspended = false;
-      adminSecurityState.recoveryToken = null;
-      adminSecurityState.logs.push({ timestamp: new Date().toISOString(), event: 'LOGIN_SUCCESS', ip });
+    const matchesEnv = Boolean(ENV_ADMIN_PASSCODE && timingSafeEqualString(passcode, ENV_ADMIN_PASSCODE));
+    const matchesStored = verifySecretScrypt(passcode, state.passcodeHash);
+
+    if (matchesEnv || matchesStored) {
+      state.failedAttempts = 0;
+      state.lockoutUntil = null;
+      state.isSuspended = false;
+      state.recoveryTokenHash = null;
+      state.recoveryTokenExpires = null;
+      state.logs.unshift({ timestamp: new Date().toISOString(), event: 'LOGIN_SUCCESS', ip });
+      serverStore.persistAdminAuthState();
+
+      serverStore.recordActivity({
+        ownerId: 'admin-1',
+        actorUid: 'admin-1',
+        actorEmail: UNIVERSAL_ADMIN_EMAIL,
+        actorName: 'Universal Administrator',
+        action: 'ADMIN_SIGNIN',
+        category: 'security',
+        details: 'Universal Administrator authenticated via server-verified passcode.',
+      });
+
       const adminToken = signAdminSessionToken();
+      setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
       return res.status(200).json({
         success: true,
         adminToken,
@@ -845,62 +1041,160 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    adminSecurityState.failedAttempts += 1;
-    const attempts = adminSecurityState.failedAttempts;
+    state.failedAttempts += 1;
+    const attempts = state.failedAttempts;
+    state.logs.unshift({ timestamp: new Date().toISOString(), event: 'LOGIN_FAILED', ip, details: `Attempt ${attempts}` });
 
-    if (attempts === 2) {
-      adminSecurityState.lockoutUntil = now + 10 * 60 * 1000;
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorEmail: 'unknown',
+      actorName: 'Unverified Visitor',
+      action: 'ADMIN_LOGIN_FAILED',
+      category: 'security',
+      details: `Failed Universal Admin login attempt (${attempts} of 5).`,
+    });
+
+    if (attempts === 3) {
+      state.lockoutUntil = now + 10 * 60 * 1000;
+      serverStore.persistAdminAuthState();
       return res.status(429).json({
         success: false,
         status: 'locked',
         isLocked: true,
-        failedAttempts: 2,
+        failedAttempts: attempts,
         lockoutRemainingMs: 10 * 60 * 1000,
         message: 'Too many incorrect attempts. Login locked for 10 minutes.',
       });
     }
 
-    if (attempts >= 4) {
-      adminSecurityState.isSuspended = true;
-      adminSecurityState.lockoutUntil = null;
-      const token = crypto.randomBytes(8).toString('hex');
-      adminSecurityState.recoveryToken = token;
-      adminSecurityState.recoveryTokenExpires = now + 15 * 60 * 1000;
-      sendRecoveryEmail(token, req).catch((e) => console.error('Recovery email notice:', e));
+    if (attempts >= 5) {
+      state.isSuspended = true;
+      state.lockoutUntil = null;
+      const rawToken = crypto.randomBytes(16).toString('hex');
+      state.recoveryTokenHash = hashTokenSha256(rawToken);
+      state.recoveryTokenExpires = now + 15 * 60 * 1000;
+      serverStore.persistAdminAuthState();
+      sendRecoveryEmail(rawToken, req).catch((e) => console.error('Recovery email notice:', e));
       return res.status(403).json({
         success: false,
         status: 'suspended',
         isSuspended: true,
-        failedAttempts: 4,
-        message: 'Admin login suspended due to 4 cumulative failed attempts.',
+        failedAttempts: attempts,
+        message: 'Admin login suspended due to 5 cumulative failed attempts.',
       });
     }
 
+    serverStore.persistAdminAuthState();
     return res.status(401).json({
       success: false,
       status: 'incorrect',
       failedAttempts: attempts,
-      message: `Incorrect passcode. Attempt ${attempts} of 4.`,
+      message: `Incorrect passcode. Attempt ${attempts} of 5.`,
     });
   });
 
-  app.post('/api/admin/recover', adminRateLimit, (req, res) => {
-    const { token } = req.body;
-    const now = Date.now();
+  app.post('/api/admin/login-google', adminRateLimit, async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const idToken = bearerToken || (typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '');
+    if (!idToken || !adminAuth) {
+      return res.status(401).json({ success: false, message: 'Verified Google credential is required.' });
+    }
 
-    if (!token || typeof token !== 'string' || token.trim() !== adminSecurityState.recoveryToken) {
+    const state = serverStore.adminAuthState;
+    if (state.isSuspended) {
+      return res.status(403).json({
+        success: false,
+        status: 'suspended',
+        isSuspended: true,
+        message: 'Admin login is currently suspended. Please restore access with your recovery token.',
+      });
+    }
+
+    try {
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const email = (decoded.email || '').toLowerCase();
+      if (email !== UNIVERSAL_ADMIN_EMAIL.toLowerCase() || decoded.email_verified !== true) {
+        serverStore.recordActivity({
+          ownerId: 'admin-1',
+          actorUid: decoded.uid,
+          actorEmail: email || 'unknown',
+          actorName: decoded.name || 'Unauthorized Account',
+          action: 'ADMIN_GOOGLE_REJECTED',
+          category: 'security',
+          details: 'Non-administrator Google account attempted Universal Admin gateway access.',
+        });
+        return res.status(403).json({
+          success: false,
+          message: 'This Google account is not authorized as the Universal Administrator.',
+        });
+      }
+
+      state.failedAttempts = 0;
+      state.lockoutUntil = null;
+      serverStore.persistAdminAuthState();
+
+      serverStore.recordActivity({
+        ownerId: 'admin-1',
+        actorUid: decoded.uid,
+        actorEmail: UNIVERSAL_ADMIN_EMAIL,
+        actorName: decoded.name || 'Universal Administrator',
+        action: 'ADMIN_SIGNIN_GOOGLE',
+        category: 'security',
+        authProvider: 'google',
+        details: 'Universal Administrator authenticated via verified Google account.',
+      });
+
+      const adminToken = signAdminSessionToken();
+      setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+      return res.status(200).json({
+        success: true,
+        adminToken,
+        message: 'Universal Administrator verified via Google.',
+      });
+    } catch {
+      return res.status(401).json({ success: false, message: 'Unable to verify Google identity token.' });
+    }
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    clearPartitionedCookie(res, 'ef_admin_session');
+    return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/admin/recover', adminRateLimit, (req, res) => {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const now = Date.now();
+    const state = serverStore.adminAuthState;
+
+    if (!token || !state.recoveryTokenHash || !timingSafeEqualString(hashTokenSha256(token), state.recoveryTokenHash)) {
       return res.status(400).json({ success: false, message: 'Invalid or expired recovery token.' });
     }
-    if (adminSecurityState.recoveryTokenExpires && now > adminSecurityState.recoveryTokenExpires) {
-      adminSecurityState.recoveryToken = null;
+    if (state.recoveryTokenExpires && now > state.recoveryTokenExpires) {
+      state.recoveryTokenHash = null;
+      serverStore.persistAdminAuthState();
       return res.status(400).json({ success: false, message: 'Recovery token expired (15-minute limit).' });
     }
 
-    adminSecurityState.failedAttempts = 0;
-    adminSecurityState.isSuspended = false;
-    adminSecurityState.lockoutUntil = null;
-    adminSecurityState.recoveryToken = null;
-    adminSecurityState.recoveryTokenExpires = null;
+    state.failedAttempts = 0;
+    state.isSuspended = false;
+    state.lockoutUntil = null;
+    state.recoveryTokenHash = null;
+    state.recoveryTokenExpires = null;
+    serverStore.persistAdminAuthState();
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: 'admin-1',
+      actorEmail: UNIVERSAL_ADMIN_EMAIL,
+      actorName: 'Universal Administrator',
+      action: 'ADMIN_RECOVERED',
+      category: 'security',
+      details: 'Universal Administrator access restored via single-use recovery token.',
+    });
 
     return res.status(200).json({
       success: true,
@@ -908,43 +1202,619 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
   });
 
-  // 4. Universal Admin User Management API (Best-effort Admin SDK + safe IAM fallback notice)
+  // 3.5 Server-Verified User Authentication & Activity Sync (Email + Google)
+  app.post('/api/auth/signup', adminRateLimit, (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 160) : '';
+
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+      return res.status(400).json({ success: false, code: 'auth/invalid-email', message: 'Please enter a valid email address.' });
+    }
+    if (!password || password.length < 6 || password.length > 256) {
+      return res.status(400).json({ success: false, code: 'auth/weak-password', message: 'Password must be at least 6 characters long.' });
+    }
+
+    const existing = serverStore.findUserByEmail(rawEmail);
+    if (existing && existing.hasPassword) {
+      return res.status(409).json({
+        success: false,
+        code: 'auth/email-already-in-use',
+        message: 'An account with this email address already exists. Please sign in instead.',
+      });
+    }
+
+    const uid = existing?.uid || buildDeterministicUid('user', rawEmail);
+    const now = new Date().toISOString();
+    const isUniversalEmail = rawEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+
+    const userRecord = serverStore.upsertUser({
+      uid,
+      email: rawEmail,
+      displayName: displayName || rawEmail.split('@')[0],
+      organizationName: displayName || 'Forgex Network Workspace',
+      status: 'active',
+      role: isUniversalEmail ? 'universal_admin' : 'user',
+      authProvider: 'email',
+      emailVerified: false,
+      passwordHash: hashSecretScrypt(password),
+      hasPassword: true,
+      credentialLabel: 'Encrypted Password (scrypt)',
+      loginCount: 1,
+      lastLoginProvider: 'email',
+      createdAt: now,
+      lastLogin: now,
+      updatedAt: now,
+    });
+
+    serverStore.recordActivity({
+      ownerId: userRecord.uid,
+      actorUid: userRecord.uid,
+      actorEmail: userRecord.email,
+      actorName: userRecord.displayName || userRecord.email,
+      action: 'USER_SIGNUP',
+      category: 'auth',
+      authProvider: 'email',
+      details: `New organizer account created using Email & Password.`,
+    });
+
+    const userToken = signUserSessionToken({ uid: userRecord.uid, email: userRecord.email, role: userRecord.role });
+    setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
+
+    return res.status(200).json({
+      success: true,
+      userToken,
+      user: serverStore.sanitizeUser(userRecord),
+    });
+  });
+
+  app.post('/api/auth/signin', adminRateLimit, (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawEmail || !password) {
+      return res.status(400).json({ success: false, code: 'auth/invalid-credential', message: 'Please provide both email and password.' });
+    }
+
+    const existing = serverStore.findUserByEmail(rawEmail);
+    if (!existing || !existing.passwordHash || !verifySecretScrypt(password, existing.passwordHash)) {
+      serverStore.recordActivity({
+        actorEmail: rawEmail,
+        actorName: rawEmail,
+        action: 'USER_SIGNIN_FAILED',
+        category: 'security',
+        authProvider: 'email',
+        details: `Failed email sign-in attempt for ${rawEmail}.`,
+      });
+      return res.status(401).json({
+        success: false,
+        code: 'auth/invalid-credential',
+        message: 'Invalid email or password. Please verify your credentials.',
+      });
+    }
+
+    if (existing.status === 'suspended') {
+      return res.status(403).json({
+        success: false,
+        message: 'Your workspace account has been suspended by an administrator.',
+      });
+    }
+
+    const now = new Date().toISOString();
+    const updated = serverStore.upsertUser({
+      ...existing,
+      lastLogin: now,
+      lastLoginProvider: 'email',
+      loginCount: 1,
+      updatedAt: now,
+    });
+
+    serverStore.recordActivity({
+      ownerId: updated.uid,
+      actorUid: updated.uid,
+      actorEmail: updated.email,
+      actorName: updated.displayName || updated.email,
+      action: 'USER_SIGNIN',
+      category: 'auth',
+      authProvider: 'email',
+      details: 'Signed into organizer workspace with Email & Password.',
+    });
+
+    const userToken = signUserSessionToken({ uid: updated.uid, email: updated.email, role: updated.role });
+    setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
+
+    return res.status(200).json({
+      success: true,
+      userToken,
+      user: serverStore.sanitizeUser(updated),
+    });
+  });
+
+  app.post('/api/auth/sync', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const cookies = parseCookies(req);
+
+    let verifiedUid = '';
+    let verifiedEmail = '';
+    let verifiedName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 160) : '';
+    let photoURL = typeof req.body?.photoURL === 'string' ? req.body.photoURL.slice(0, 1000) : undefined;
+    let emailVerified = false;
+    let authProvider: 'google' | 'email' = req.body?.provider === 'google' ? 'google' : 'email';
+
+    // 1. Prefer verified Firebase ID Token
+    if (bearer && adminAuth) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(bearer);
+        verifiedUid = decoded.uid;
+        verifiedEmail = (decoded.email || '').toLowerCase();
+        verifiedName = verifiedName || decoded.name || verifiedEmail.split('@')[0];
+        photoURL = decoded.picture || photoURL;
+        emailVerified = Boolean(decoded.email_verified);
+        const signInProv = decoded.firebase?.sign_in_provider || '';
+        authProvider = signInProv.includes('google') ? 'google' : authProvider;
+      } catch {
+        // Check server-issued user token below
+      }
+    }
+
+    // 2. Fallback to server-issued HMAC userToken / HttpOnly cookie
+    if (!verifiedUid) {
+      const tokenCandidate = bearer || cookies['ef_user_session'];
+      const verifiedToken = verifyUserSessionToken(tokenCandidate);
+      if (verifiedToken) {
+        verifiedUid = verifiedToken.uid;
+        verifiedEmail = verifiedToken.email.toLowerCase();
+      }
+    }
+
+    if (!verifiedUid || !verifiedEmail) {
+      return res.status(401).json({ success: false, message: 'Verified authentication token is required.' });
+    }
+
+    const existing = serverStore.platformData.users[verifiedUid] || serverStore.findUserByEmail(verifiedEmail);
+    const now = new Date().toISOString();
+    const isExplicitLogin = Boolean(req.body?.isLoginEvent);
+    const isNewAccount = !existing;
+
+    const synced = serverStore.upsertUser({
+      uid: verifiedUid,
+      email: verifiedEmail,
+      displayName: verifiedName || existing?.displayName || verifiedEmail.split('@')[0],
+      organizationName:
+        (typeof req.body?.organizationName === 'string' && req.body.organizationName.trim().slice(0, 200)) ||
+        existing?.organizationName ||
+        'Forgex Network Workspace',
+      photoURL: photoURL || existing?.photoURL,
+      status: existing?.status || 'active',
+      role: verifiedEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : (existing?.role || 'user'),
+      authProvider,
+      emailVerified,
+      hasPassword: Boolean(existing?.hasPassword || authProvider === 'email'),
+      credentialLabel: authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Password',
+      lockEnabled: typeof req.body?.lockEnabled === 'boolean' ? req.body.lockEnabled : existing?.lockEnabled,
+      loginCount: isExplicitLogin ? 1 : 0,
+      lastLoginProvider: isExplicitLogin ? authProvider : existing?.lastLoginProvider,
+      createdAt: existing?.createdAt || now,
+      lastLogin: isExplicitLogin ? now : (existing?.lastLogin || now),
+      updatedAt: now,
+    });
+
+    if (isNewAccount || isExplicitLogin) {
+      serverStore.recordActivity({
+        ownerId: synced.uid,
+        actorUid: synced.uid,
+        actorEmail: synced.email,
+        actorName: synced.displayName || synced.email,
+        action: isNewAccount ? 'USER_SIGNUP' : 'USER_SIGNIN',
+        category: 'auth',
+        authProvider,
+        details: isNewAccount
+          ? `New organizer account created via ${authProvider === 'google' ? 'Google / Gmail' : 'Email'}.`
+          : `Signed in via ${authProvider === 'google' ? 'Google / Gmail' : 'Email'}.`,
+      });
+    }
+
+    const userToken = signUserSessionToken({ uid: synced.uid, email: synced.email, role: synced.role });
+    setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
+
+    const smtp = await getOwnerSmtpRecord(synced.uid);
+    return res.status(200).json({
+      success: true,
+      userToken,
+      user: serverStore.sanitizeUser(synced, {
+        smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
+        smtpEmail: smtp?.user || '',
+      }),
+    });
+  });
+
+  app.get('/api/auth/session', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller || caller.isUniversalAdmin) {
+      return res.status(200).json({ success: true, authenticated: false });
+    }
+    const stored = serverStore.platformData.users[caller.uid] || serverStore.findUserByEmail(caller.email);
+    if (!stored || stored.status === 'suspended') {
+      return res.status(200).json({ success: true, authenticated: false });
+    }
+    const userToken = signUserSessionToken({ uid: stored.uid, email: stored.email, role: stored.role });
+    const smtp = await getOwnerSmtpRecord(stored.uid);
+    return res.status(200).json({
+      success: true,
+      authenticated: true,
+      userToken,
+      user: serverStore.sanitizeUser(stored, {
+        smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
+        smtpEmail: smtp?.user || '',
+      }),
+    });
+  });
+
+  app.post('/api/auth/signout', async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (caller && !caller.isUniversalAdmin) {
+      serverStore.recordActivity({
+        ownerId: caller.uid,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.email,
+        action: 'USER_SIGNOUT',
+        category: 'auth',
+        details: 'Signed out of workspace.',
+      });
+    }
+    clearPartitionedCookie(res, 'ef_user_session');
+    return res.status(200).json({ success: true });
+  });
+
+  // 3.6 Real Website Visit & Workspace Cross-Tenant Sync Endpoints (Zero demo data)
+  app.post('/api/analytics/visit', adminRateLimit, async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      const pathStr = typeof req.body?.path === 'string' ? req.body.path.trim().slice(0, 200) : '/';
+      const allowedRouteTypes = ['home', 'auth', 'public_form', 'portal', 'helpdesk', 'dashboard', 'admin'] as const;
+      const rawRouteType = String(req.body?.routeType || 'home');
+      const routeType = (allowedRouteTypes as readonly string[]).includes(rawRouteType)
+        ? (rawRouteType as typeof allowedRouteTypes[number])
+        : 'home';
+      const eventSlug = typeof req.body?.eventSlug === 'string' ? req.body.eventSlug.trim().slice(0, 128) : undefined;
+      const sessionId = typeof req.body?.sessionId === 'string' && req.body.sessionId.trim()
+        ? req.body.sessionId.trim().slice(0, 64)
+        : `sess-${crypto.randomBytes(6).toString('hex')}`;
+      const deviceRaw = String(req.body?.deviceType || 'desktop');
+      const deviceType: 'mobile' | 'tablet' | 'desktop' =
+        deviceRaw === 'mobile' || deviceRaw === 'tablet' ? deviceRaw : 'desktop';
+
+      const visit = serverStore.recordVisit({
+        sessionId,
+        path: pathStr || '/',
+        routeType,
+        ...(eventSlug ? { eventSlug } : {}),
+        visitorType: caller ? 'authenticated' : 'guest',
+        ...(caller ? { userUid: caller.uid, userEmail: caller.email } : {}),
+        deviceType,
+      });
+
+      return res.status(200).json({ success: true, id: visit.id });
+    } catch {
+      return res.status(200).json({ success: false });
+    }
+  });
+
+  app.post('/api/workspace/sync-snapshot', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const forms = Array.isArray(req.body?.forms) ? req.body.forms : [];
+    const responses = Array.isArray(req.body?.responses) ? req.body.responses : [];
+    let changed = false;
+
+    for (const f of forms) {
+      if (f && typeof f.id === 'string' && (caller.isUniversalAdmin || f.ownerId === caller.uid)) {
+        if (!serverStore.platformData.forms[f.id]) {
+          serverStore.platformData.forms[f.id] = f;
+          changed = true;
+        }
+      }
+    }
+    for (const r of responses) {
+      if (r && typeof r.id === 'string' && (caller.isUniversalAdmin || r.ownerId === caller.uid)) {
+        if (!serverStore.platformData.responses[r.id]) {
+          serverStore.platformData.responses[r.id] = r;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      serverStore.persistPlatformData();
+    }
+    return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/workspace/forms', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const form = req.body?.form;
+    if (!form || typeof form.id !== 'string' || typeof form.title !== 'string') {
+      return res.status(400).json({ success: false, error: 'Valid form payload is required.' });
+    }
+    if (!caller.isUniversalAdmin && form.ownerId && form.ownerId !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account form modification is forbidden.' });
+    }
+    const existing = serverStore.platformData.forms[form.id];
+    const safeForm = {
+      ...form,
+      ownerId: caller.isUniversalAdmin ? (form.ownerId || 'admin-1') : caller.uid,
+      ownerEmail: caller.isUniversalAdmin ? (form.ownerEmail || UNIVERSAL_ADMIN_EMAIL) : caller.email,
+    };
+    serverStore.platformData.forms[safeForm.id] = safeForm;
+    serverStore.persistPlatformData();
+
+    serverStore.recordActivity({
+      ownerId: safeForm.ownerId,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: existing ? 'FORM_UPDATED' : 'FORM_CREATED',
+      category: 'form',
+      targetId: safeForm.id,
+      details: `${existing ? 'Updated' : 'Created'} event form "${safeForm.title}" (/f/${safeForm.slug}).`,
+    });
+
+    return res.status(200).json({ success: true, form: safeForm });
+  });
+
+  app.delete('/api/workspace/forms/:formId', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const { formId } = req.params;
+    const existing = serverStore.platformData.forms[formId];
+    if (existing && !caller.isUniversalAdmin && existing.ownerId !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account form deletion is forbidden.' });
+    }
+    if (existing) {
+      delete serverStore.platformData.forms[formId];
+      if (req.query.deleteResponses !== 'false') {
+        for (const [rId, r] of Object.entries(serverStore.platformData.responses)) {
+          if (r?.formId === formId) {
+            delete serverStore.platformData.responses[rId];
+          }
+        }
+      }
+      serverStore.persistPlatformData();
+      serverStore.recordActivity({
+        ownerId: existing.ownerId,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.email,
+        action: 'FORM_DELETED',
+        category: 'form',
+        targetId: formId,
+        details: `Deleted event form "${existing.title || formId}".`,
+      });
+    }
+    return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/public/responses', adminRateLimit, async (req, res) => {
+    const caller = await verifyCaller(req);
+    const response = req.body?.response;
+    if (!response || typeof response.id !== 'string' || typeof response.formId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Valid registration payload is required.' });
+    }
+    const storedForm = serverStore.platformData.forms[response.formId];
+    if (storedForm && storedForm.status !== 'published') {
+      if (!caller || (!caller.isUniversalAdmin && storedForm.ownerId !== caller.uid)) {
+        return res.status(403).json({ success: false, error: 'This registration form is not currently accepting submissions.' });
+      }
+    }
+
+    const ownerId = storedForm?.ownerId || response.ownerId || 'admin-1';
+    const ownerEmail = storedForm?.ownerEmail || response.ownerEmail || UNIVERSAL_ADMIN_EMAIL;
+    const savedResp = { ...response, ownerId, ownerEmail };
+    serverStore.platformData.responses[savedResp.id] = savedResp;
+    serverStore.persistPlatformData();
+
+    serverStore.recordActivity({
+      ownerId,
+      actorUid: caller?.uid || undefined,
+      actorEmail: savedResp.email || caller?.email || 'attendee',
+      actorName: savedResp.fullName || 'Attendee',
+      action: 'REGISTRATION_SUBMITTED',
+      category: 'registration',
+      targetId: savedResp.id,
+      details: `${savedResp.fullName || 'Attendee'} registered for "${savedResp.formTitle || savedResp.formId}" (${savedResp.reference}).`,
+    });
+
+    return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/workspace/responses/:responseId/status', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const { responseId } = req.params;
+    const existing = serverStore.platformData.responses[responseId];
+    if (existing && !caller.isUniversalAdmin && existing.ownerId !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account record modification is forbidden.' });
+    }
+    if (existing) {
+      const updates: Record<string, any> = {};
+      if (typeof req.body?.status === 'string') updates.status = req.body.status;
+      if (typeof req.body?.checkedIn === 'boolean') updates.checkedIn = req.body.checkedIn;
+      if (typeof req.body?.checkedInAt === 'string') updates.checkedInAt = req.body.checkedInAt;
+      if (typeof req.body?.checkedInBy === 'string') updates.checkedInBy = req.body.checkedInBy;
+      serverStore.platformData.responses[responseId] = { ...existing, ...updates };
+      serverStore.persistPlatformData();
+
+      serverStore.recordActivity({
+        ownerId: existing.ownerId,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.email,
+        action: updates.checkedIn ? 'ATTENDEE_CHECKED_IN' : 'RESPONSE_UPDATED',
+        category: updates.checkedIn ? 'checkin' : 'registration',
+        targetId: responseId,
+        details: `${updates.checkedIn ? 'Checked in' : 'Updated'} ${existing.fullName || 'attendee'} (${existing.reference}).`,
+      });
+    }
+    return res.status(200).json({ success: true });
+  });
+
+  // 4. Universal Admin Overall Manager & User Management APIs
+  async function buildMergedAdminOverview() {
+    const userMap = new Map<string, any>();
+    const formMap = new Map<string, any>();
+    const responseMap = new Map<string, any>();
+
+    // Start with server encrypted store records
+    for (const u of Object.values(serverStore.platformData.users)) {
+      userMap.set(u.uid, { ...u });
+    }
+    for (const f of Object.values(serverStore.platformData.forms)) {
+      if (f?.id) formMap.set(f.id, f);
+    }
+    for (const r of Object.values(serverStore.platformData.responses)) {
+      if (r?.id) responseMap.set(r.id, r);
+    }
+
+    let iamAvailable = false;
+    if (adminDb) {
+      try {
+        const [usersSnap, formsSnap, responsesSnap] = await Promise.all([
+          adminDb.collection('users').get(),
+          adminDb.collection('forms').get(),
+          adminDb.collection('responses').get(),
+        ]);
+        iamAvailable = true;
+        usersSnap.docs.forEach((d: any) => {
+          const data = d.data();
+          const uid = data.uid || d.id;
+          const prev = userMap.get(uid) || {};
+          userMap.set(uid, { ...prev, ...data, uid });
+        });
+        formsSnap.docs.forEach((d: any) => {
+          const data = d.data();
+          if (data?.id || d.id) formMap.set(data.id || d.id, data);
+        });
+        responsesSnap.docs.forEach((d: any) => {
+          const data = d.data();
+          if (data?.id || d.id) responseMap.set(data.id || d.id, data);
+        });
+      } catch {
+        // Starter Tier IAM unavailable — encrypted server store + client Firestore remain authoritative
+      }
+    }
+
+    if (adminAuth) {
+      try {
+        const authList = await adminAuth.listUsers(1000);
+        iamAvailable = true;
+        authList.users.forEach((au: any) => {
+          const prev = userMap.get(au.uid) || {};
+          const providers = Array.isArray(au.providerData) ? au.providerData.map((p: any) => p.providerId) : [];
+          const hasGoogle = providers.some((p: string) => p.includes('google'));
+          const hasEmailPass = providers.some((p: string) => p.includes('password'));
+          const authProvider = hasGoogle && hasEmailPass ? 'google+email' : hasGoogle ? 'google' : 'email';
+          userMap.set(au.uid, {
+            ...prev,
+            uid: au.uid,
+            email: (au.email || prev.email || '').toLowerCase(),
+            displayName: au.displayName || prev.displayName || (au.email ? au.email.split('@')[0] : 'Workspace User'),
+            photoURL: au.photoURL || prev.photoURL,
+            emailVerified: Boolean(au.emailVerified || prev.emailVerified),
+            authProvider: prev.authProvider || authProvider,
+            hasPassword: Boolean(hasEmailPass || prev.hasPassword),
+            credentialLabel:
+              authProvider === 'google+email'
+                ? 'Google OAuth + Password'
+                : authProvider === 'google'
+                ? 'Google OAuth 2.0 Verified'
+                : 'Firebase Email & Password',
+            status: au.disabled ? 'suspended' : (prev.status || 'active'),
+            role: (au.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : (prev.role || 'user'),
+            createdAt: prev.createdAt || au.metadata?.creationTime || new Date().toISOString(),
+            lastLogin: prev.lastLogin || au.metadata?.lastSignInTime || undefined,
+          });
+        });
+      } catch {
+        // Admin Auth listUsers requires IAM; server synced registry still includes all Gmail & Email users
+      }
+    }
+
+    // Strip any password/PIN hashes and attach safe SMTP indicator
+    const usersSanitized = await Promise.all(
+      Array.from(userMap.values()).map(async (u: any) => {
+        const smtp = await getOwnerSmtpRecord(u.uid);
+        const { passwordHash: _ph, lockPinHash: _lph, ...safe } = u;
+        return {
+          ...safe,
+          authProvider: safe.authProvider || 'email',
+          emailVerified: Boolean(safe.emailVerified),
+          hasPassword: Boolean(_ph || safe.hasPassword),
+          credentialLabel:
+            safe.credentialLabel ||
+            (safe.authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Credential'),
+          smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
+          smtpEmail: smtp?.user || '',
+          lockEnabled: Boolean(safe.lockEnabled || _lph),
+          loginCount: Number(safe.loginCount) || (safe.lastLogin ? 1 : 0),
+        };
+      })
+    );
+
+    const forms = Array.from(formMap.values()).sort(
+      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
+    );
+    const responses = Array.from(responseMap.values()).sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+
+    return {
+      iamAvailable,
+      users: usersSanitized,
+      forms,
+      responses,
+      activities: serverStore.platformData.activities,
+      visits: serverStore.platformData.visits,
+    };
+  }
+
+  app.get('/api/admin/overview', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const overview = await buildMergedAdminOverview();
+    return res.status(200).json({
+      success: true,
+      ...overview,
+    });
+  });
+
   app.get('/api/admin/users', async (req, res) => {
     const caller = await verifyCaller(req);
     if (!caller?.isUniversalAdmin) {
       return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
     }
-    if (!adminDb) {
-      return res.status(200).json({ success: true, iamAvailable: false, users: [], forms: [], responses: [] });
-    }
-    try {
-      const [usersSnap, formsSnap, responsesSnap] = await Promise.all([
-        adminDb.collection('users').get(),
-        adminDb.collection('forms').get(),
-        adminDb.collection('responses').get(),
-      ]);
-      const users = usersSnap.docs.map((d: any) => d.data());
-      const forms = formsSnap.docs.map((d: any) => d.data());
-      const responses = responsesSnap.docs.map((d: any) => d.data());
-
-      // Annotate whether each owner has SMTP configured
-      const usersWithSmtp = await Promise.all(
-        users.map(async (u: any) => {
-          const smtp = await getOwnerSmtpRecord(u.uid);
-          return { ...u, smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted) };
-        })
-      );
-
-      return res.status(200).json({
-        success: true,
-        iamAvailable: true,
-        users: usersWithSmtp,
-        forms,
-        responses,
-      });
-    } catch {
-      return res.status(200).json({ success: true, iamAvailable: false, users: [], forms: [], responses: [] });
-    }
+    const overview = await buildMergedAdminOverview();
+    return res.status(200).json({
+      success: true,
+      iamAvailable: overview.iamAvailable,
+      users: overview.users,
+      forms: overview.forms,
+      responses: overview.responses,
+    });
   });
 
   app.post('/api/admin/users/:uid/status', async (req, res) => {
@@ -956,6 +1826,23 @@ If the question is outside this knowledge base, respond politely and include [FA
     const status = req.body?.status === 'suspended' ? 'suspended' : 'active';
     let dbUpdated = false;
     let authUpdated = false;
+
+    if (serverStore.platformData.users[uid]) {
+      serverStore.platformData.users[uid].status = status;
+      serverStore.platformData.users[uid].updatedAt = new Date().toISOString();
+      serverStore.persistPlatformData();
+    }
+
+    serverStore.recordActivity({
+      ownerId: uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: status === 'suspended' ? 'USER_SUSPENDED' : 'USER_ACTIVATED',
+      category: 'security',
+      targetId: uid,
+      details: `Account ${serverStore.platformData.users[uid]?.email || uid} marked ${status}.`,
+    });
 
     if (adminDb) {
       try {
@@ -985,6 +1872,31 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (uid === 'admin-1') {
       return res.status(400).json({ success: false, error: 'Cannot delete the primary Universal Administrator.' });
     }
+
+    const removedUser = serverStore.platformData.users[uid];
+    delete serverStore.platformData.users[uid];
+    for (const [fId, f] of Object.entries(serverStore.platformData.forms)) {
+      if (f?.ownerId === uid) {
+        delete serverStore.platformData.forms[fId];
+      }
+    }
+    for (const [rId, r] of Object.entries(serverStore.platformData.responses)) {
+      if (r?.ownerId === uid) {
+        delete serverStore.platformData.responses[rId];
+      }
+    }
+    serverStore.persistPlatformData();
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'USER_DELETED',
+      category: 'security',
+      targetId: uid,
+      details: `Removed workspace account ${removedUser?.email || uid}.`,
+    });
 
     memorySmtpVault.delete(uid);
     persistVaultToDisk();

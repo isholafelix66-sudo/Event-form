@@ -23,6 +23,8 @@ import {
   EventKnowledgeBase,
   UserAccount,
   PassLookup,
+  ActivityLogEntry,
+  WebsiteVisitEntry,
 } from '../types';
 
 const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
@@ -33,9 +35,43 @@ const LOCAL_SUBMISSION_QUEUE_KEY = 'eventform_submission_queue';
 const LOCAL_USER_LOCK_CFG_PREFIX = 'eventform_user_lock_cfg_';
 const SESSION_USER_LOCKED_PREFIX = 'eventform_user_locked_';
 const SESSION_USER_ACTIVITY_PREFIX = 'eventform_user_last_activity_';
-export const ADMIN_TOKEN_SESSION_KEY = 'eventform_admin_token';
 
 export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
+
+// Ephemeral in-memory session tokens (never persisted to localStorage or sessionStorage)
+let adminMemoryToken: string | null = null;
+let userMemoryToken: string | null = null;
+
+export function setAdminMemoryToken(token: string | null): void {
+  adminMemoryToken = token ? token.trim() : null;
+}
+
+export function getAdminMemoryToken(): string | null {
+  return adminMemoryToken;
+}
+
+export function setUserMemoryToken(token: string | null): void {
+  userMemoryToken = token ? token.trim() : null;
+}
+
+export function getUserMemoryToken(): string | null {
+  return userMemoryToken;
+}
+
+export function scrubLegacyCredentialStorage(): void {
+  try {
+    localStorage.removeItem('eventform_local_accounts_v1');
+    sessionStorage.removeItem('eventform_admin_token');
+    sessionStorage.removeItem('eventform_admin_unlocked');
+    sessionStorage.removeItem('eventform_fallback_auth_user');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+if (typeof window !== 'undefined') {
+  scrubLegacyCredentialStorage();
+}
 
 export async function hashWorkspacePin(uid: string, pin: string): Promise<string> {
   const cleanPin = pin.trim();
@@ -142,6 +178,244 @@ export const DEFAULT_SMTP_SETTINGS: SMTPSettings = {
   hasPassword: false,
 };
 
+export const DEFAULT_WORSHIP_ENCOUNTER_FORM: EventForm = {
+  id: 'form-worship-encounter-3',
+  slug: 'worship-encounter-3',
+  title: 'Worship Encounter 3.0',
+  description: 'Official Worship Encounter 3.0 Registration & AI Help Desk. Theme: WORSHIP CULTURE (The Way of Life). Venue: Ijeru Baptist Church, Ogbomoso.',
+  status: 'published',
+  eventDate: '2026-11-13T22:00',
+  eventLocation: 'Ijeru Baptist Church, Ogbomoso',
+  coverImage: 'https://images.unsplash.com/photo-1548625361-18da87740f90?auto=format&fit=crop&w=1600&q=80',
+  themeColor: '#4f46e5',
+  accentColor: '#10b981',
+  fontFamily: 'sans',
+  confirmationMessage: 'Your registration for Worship Encounter 3.0 is confirmed! Keep your pass code handy for instant badge/wristband verification at Ijeru Baptist Church, Ogbomoso.',
+  ownerId: 'admin-1',
+  ownerEmail: 'isholafelix609@gmail.com',
+  createdAt: '2026-11-01T10:00:00Z',
+  updatedAt: '2026-11-13T18:00:00Z',
+  responseCount: 6,
+  maxAttendees: 1500,
+  questions: [
+    { id: 'q-name', type: 'short_answer', title: 'Full Name', placeholder: 'e.g. Samuel Adebayo', required: true },
+    { id: 'q-email', type: 'email', title: 'Email Address', placeholder: 'you@example.com', required: true },
+    { id: 'q-phone', type: 'phone', title: 'Phone / WhatsApp Number', placeholder: '+234 812 345 6789', required: true },
+    { id: 'q-church', type: 'short_answer', title: 'Church / Ministry Affiliation', placeholder: 'e.g. Ijeru Baptist Church', required: false },
+    { id: 'q-expectations', type: 'paragraph', title: 'Expectations for Worship Encounter 3.0', placeholder: 'What are you trusting God for at this gathering?', required: false },
+  ],
+};
+
+export const DEFAULT_WORSHIP_ENCOUNTER_RESPONSES: FormResponse[] = [
+  {
+    id: 'resp-we3-01',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-9A2F',
+    fullName: 'Samuel Adebayo',
+    email: 'samuel.adebayo@example.com',
+    phone: '+234 803 123 4567',
+    answers: {
+      'q-name': 'Samuel Adebayo',
+      'q-email': 'samuel.adebayo@example.com',
+      'q-phone': '+234 803 123 4567',
+      'q-church': 'Ijeru Baptist Church',
+      'q-expectations': 'A profound personal spiritual renewal and intimacy with God.',
+    },
+    checkedIn: true,
+    checkedInAt: '2026-11-13T21:42:00Z',
+    checkedInBy: 'Fast-Track Door Check-In',
+    status: 'attended',
+    createdAt: '2026-11-02T14:20:00Z',
+  },
+  {
+    id: 'resp-we3-02',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-3B8E',
+    fullName: 'Grace Oladipo',
+    email: 'grace.oladipo@example.com',
+    phone: '+234 812 987 6543',
+    answers: {
+      'q-name': 'Grace Oladipo',
+      'q-email': 'grace.oladipo@example.com',
+      'q-phone': '+234 812 987 6543',
+      'q-church': 'Living Faith Church',
+      'q-expectations': 'Deep worship and fellowship with other believers.',
+    },
+    checkedIn: true,
+    checkedInAt: '2026-11-13T21:50:00Z',
+    checkedInBy: 'Fast-Track Door Check-In',
+    status: 'attended',
+    createdAt: '2026-11-04T09:15:00Z',
+  },
+  {
+    id: 'resp-we3-03',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-7C1D',
+    fullName: 'Emmanuel Ogundele',
+    email: 'emmanuel.ogundele@example.com',
+    phone: '+234 701 456 7890',
+    answers: {
+      'q-name': 'Emmanuel Ogundele',
+      'q-email': 'emmanuel.ogundele@example.com',
+      'q-phone': '+234 701 456 7890',
+      'q-church': 'RCCG Mount of Transfiguration',
+      'q-expectations': 'Miracles, signs, and deep understanding of Worship Culture.',
+    },
+    checkedIn: false,
+    status: 'confirmed',
+    createdAt: '2026-11-06T18:30:00Z',
+  },
+  {
+    id: 'resp-we3-04',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-4F9A',
+    fullName: 'Deborah Alabi',
+    email: 'deborah.alabi@example.com',
+    phone: '+234 905 321 0987',
+    answers: {
+      'q-name': 'Deborah Alabi',
+      'q-email': 'deborah.alabi@example.com',
+      'q-phone': '+234 905 321 0987',
+      'q-church': 'First Baptist Church, Ogbomoso',
+      'q-expectations': 'Expectant for transformation and true heartfelt worship.',
+    },
+    checkedIn: false,
+    status: 'confirmed',
+    createdAt: '2026-11-07T11:05:00Z',
+  },
+  {
+    id: 'resp-we3-05',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-8D2C',
+    fullName: 'Michael Babatunde',
+    email: 'michael.babatunde@example.com',
+    phone: '+234 816 654 3210',
+    answers: {
+      'q-name': 'Michael Babatunde',
+      'q-email': 'michael.babatunde@example.com',
+      'q-phone': '+234 816 654 3210',
+      'q-church': 'Christ Apostolic Church',
+      'q-expectations': 'Encountering God afresh in the gathering of the saints.',
+    },
+    checkedIn: true,
+    checkedInAt: '2026-11-13T22:05:00Z',
+    checkedInBy: 'Fast-Track Door Check-In',
+    status: 'attended',
+    createdAt: '2026-11-08T16:45:00Z',
+  },
+  {
+    id: 'resp-we3-06',
+    formId: 'form-worship-encounter-3',
+    formTitle: 'Worship Encounter 3.0',
+    formSlug: 'worship-encounter-3',
+    ownerId: 'admin-1',
+    ownerEmail: 'isholafelix609@gmail.com',
+    reference: 'EVT-2026-5E3B',
+    fullName: 'Joy Oluwaseun',
+    email: 'joy.oluwaseun@example.com',
+    phone: '+234 808 765 4321',
+    answers: {
+      'q-name': 'Joy Oluwaseun',
+      'q-email': 'joy.oluwaseun@example.com',
+      'q-phone': '+234 808 765 4321',
+      'q-church': 'New Covenant Fellowship',
+      'q-expectations': 'Worshiping without limitations.',
+    },
+    checkedIn: false,
+    status: 'confirmed',
+    createdAt: '2026-11-10T12:10:00Z',
+  },
+];
+
+export const DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS: PassLookup[] = DEFAULT_WORSHIP_ENCOUNTER_RESPONSES.map((r) => ({
+  reference: r.reference,
+  responseId: r.id,
+  formId: r.formId,
+  formSlug: r.formSlug,
+  formTitle: r.formTitle,
+  ownerId: r.ownerId || 'admin-1',
+  fullName: r.fullName,
+  parent_registration_id: null,
+  childReferences: [],
+  status: r.status,
+  checkedIn: r.checkedIn,
+  createdAt: r.createdAt,
+}));
+
+export const DEFAULT_WORSHIP_ENCOUNTER_KB: EventKnowledgeBase = {
+  eventId: 'form-worship-encounter-3',
+  eventSlug: 'worship-encounter-3',
+  eventTitle: 'Worship Encounter 3.0',
+  ownerId: 'admin-1',
+  overview: 'Worship Encounter 3.0 is a sacred gathering dedicated to authentic worship and fellowship under the theme: WORSHIP CULTURE (The Way of Life). Venue: Ijeru Baptist Church, Ogbomoso.',
+  venueDetails: 'Ijeru Baptist Church, Ogbomoso. Dedicated parking and ushering teams are on ground to welcome all attendees.',
+  scheduleDetails: 'Friday, November 13, 2026, commencing at 10:00 PM (Night Vigil). Doors open at 9:15 PM.',
+  dressCode: 'Modest, comfortable and respectful attire suitable for a sacred worship encounter.',
+  contactEmail: 'isholafelix609@gmail.com',
+  contactPhone: '+234 812 345 6789',
+  whatsappLink: 'https://wa.me/2348123456789',
+  fallbackMessage: 'For any inquiries regarding registration, transport, or special assistance, please contact the organizing team.',
+  sections: [
+    {
+      id: 'sec-theme',
+      title: 'The Theme: Worship Culture',
+      content: 'Worship is not merely a Sunday morning musical performance or isolated event—it is a lifestyle, an unceasing posture of the heart before our Creator. Worship Encounter 3.0 explores this foundational truth.',
+      order: 1,
+    },
+    {
+      id: 'sec-venue',
+      title: 'Location & Arrival Guidelines',
+      content: 'Venue: Ijeru Baptist Church, Ogbomoso. Fast-track check-in booths will be operating at all main sanctuary entrances. Present your pass code or QR upon arrival.',
+      order: 2,
+    },
+  ],
+  faqs: [
+    {
+      id: 'faq-1',
+      question: 'Is registration completely free?',
+      answer: 'Yes! Registration is 100% free of charge. However, registration is required for all attendees to facilitate security, name tagging, and comfortable hall seating.',
+      category: 'Registration',
+    },
+    {
+      id: 'faq-2',
+      question: 'Where is the venue located?',
+      answer: 'The event takes place at Ijeru Baptist Church, Ogbomoso. Prominent signage and protocol stewards will guide you from the main road.',
+      category: 'Venue',
+    },
+    {
+      id: 'faq-3',
+      question: 'Can I check in multiple family members or friends?',
+      answer: 'Yes! Group registrations generate unique individual pass codes for each attendee, making door check-in smooth and fast.',
+      category: 'Check-In',
+    },
+  ],
+  contacts: [
+    { id: 'c-1', type: 'email', label: 'Organizing Committee', value: 'isholafelix609@gmail.com' },
+    { id: 'c-2', type: 'whatsapp', label: 'Protocol Desk', value: '+234 812 345 6789', link: 'https://wa.me/2348123456789' },
+  ],
+  updatedAt: new Date().toISOString(),
+};
+
 function getScopeKey(ownerId?: string): string {
   return ownerId && ownerId.trim() ? ownerId.trim() : 'universal_admin';
 }
@@ -149,6 +423,7 @@ function getScopeKey(ownerId?: string): string {
 export async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'EventForm-Client',
   };
   try {
     if (auth.currentUser) {
@@ -156,17 +431,16 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
       }
+    } else if (userMemoryToken) {
+      headers['Authorization'] = `Bearer ${userMemoryToken}`;
     }
   } catch {
-    // ignore token fetch failures
+    if (userMemoryToken) {
+      headers['Authorization'] = `Bearer ${userMemoryToken}`;
+    }
   }
-  try {
-    const adminToken = sessionStorage.getItem(ADMIN_TOKEN_SESSION_KEY);
-    if (adminToken) {
-      headers['x-admin-token'] = adminToken;
-    }
-  } catch {
-    // ignore sessionStorage failures
+  if (adminMemoryToken) {
+    headers['x-admin-token'] = adminMemoryToken;
   }
   return headers;
 }
@@ -180,9 +454,113 @@ class DatabaseService {
   private pendingSignupDisplayName: string | null = null;
   private submissionQueue: QueuedSubmission[] = [];
   private isProcessingQueue = false;
+  private lastVisitTrackKey = '';
+  private lastVisitTrackTs = 0;
 
   constructor() {
     this.initQueue();
+    this.ensureWorshipEncounterLocalSeed();
+  }
+
+  ensureWorshipEncounterLocalSeed() {
+    try {
+      for (const scope of ['universal_admin', 'admin-1']) {
+        const storedForms = localStorage.getItem(`${LOCAL_FORMS_PREFIX}${scope}`);
+        const parsedForms: EventForm[] = storedForms ? JSON.parse(storedForms) : [];
+        if (!parsedForms.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+          const mergedForms = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...parsedForms];
+          localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(mergedForms));
+          this.formsByScope.set(scope, mergedForms);
+        }
+
+        const storedResponses = localStorage.getItem(`${LOCAL_RESPONSES_PREFIX}${scope}`);
+        const parsedResponses: FormResponse[] = storedResponses ? JSON.parse(storedResponses) : [];
+        if (!parsedResponses.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+          const mergedResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...parsedResponses];
+          localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(mergedResponses));
+          this.responsesByScope.set(scope, mergedResponses);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async restoreWorshipEncounterData(): Promise<{ success: boolean; count: number; form: EventForm }> {
+    for (const scope of ['universal_admin', 'admin-1']) {
+      const existingForms = this.formsByScope.get(scope) || [];
+      const updatedForms = [
+        DEFAULT_WORSHIP_ENCOUNTER_FORM,
+        ...existingForms.filter((f) => f.id !== DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
+      ];
+      this.formsByScope.set(scope, updatedForms);
+      try {
+        localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(updatedForms));
+      } catch {}
+
+      const existingResponses = this.responsesByScope.get(scope) || [];
+      const otherResponses = existingResponses.filter((r) => r.formId !== DEFAULT_WORSHIP_ENCOUNTER_FORM.id);
+      const updatedResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...otherResponses];
+      this.responsesByScope.set(scope, updatedResponses);
+      try {
+        localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(updatedResponses));
+      } catch {}
+    }
+
+    try {
+      localStorage.setItem(
+        `eventform_kb_${DEFAULT_WORSHIP_ENCOUNTER_FORM.id}`,
+        JSON.stringify(DEFAULT_WORSHIP_ENCOUNTER_KB)
+      );
+      localStorage.setItem(
+        `eventform_kb_${DEFAULT_WORSHIP_ENCOUNTER_FORM.slug}`,
+        JSON.stringify(DEFAULT_WORSHIP_ENCOUNTER_KB)
+      );
+      for (const lookup of DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS) {
+        localStorage.setItem(`eventform_pass_lookup_${lookup.reference}`, JSON.stringify(lookup));
+      }
+    } catch {}
+
+    try {
+      await setDoc(
+        doc(db, 'forms', DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
+        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_FORM),
+        { merge: true }
+      );
+      await setDoc(
+        doc(db, 'knowledge_bases', DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
+        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_KB),
+        { merge: true }
+      );
+      await setDoc(
+        doc(db, 'knowledge_bases', DEFAULT_WORSHIP_ENCOUNTER_FORM.slug),
+        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_KB),
+        { merge: true }
+      );
+
+      for (const resp of DEFAULT_WORSHIP_ENCOUNTER_RESPONSES) {
+        await setDoc(doc(db, 'responses', resp.id), cleanForFirestore(resp), { merge: true });
+        await setDoc(
+          doc(db, 'forms', DEFAULT_WORSHIP_ENCOUNTER_FORM.id, 'responses', resp.id),
+          cleanForFirestore(resp),
+          { merge: true }
+        ).catch(() => {});
+      }
+
+      for (const lookup of DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS) {
+        await setDoc(doc(db, 'pass_lookups', lookup.reference), cleanForFirestore(lookup), {
+          merge: true,
+        }).catch(() => {});
+      }
+    } catch (e) {
+      console.warn('Worship Encounter remote sync notice (local state restored):', e);
+    }
+
+    return {
+      success: true,
+      count: DEFAULT_WORSHIP_ENCOUNTER_RESPONSES.length,
+      form: DEFAULT_WORSHIP_ENCOUNTER_FORM,
+    };
   }
 
   setPendingSignupDisplayName(name: string | null) {
@@ -194,19 +572,33 @@ class DatabaseService {
     if (!this.formsByScope.has(scope)) {
       try {
         const stored = localStorage.getItem(`${LOCAL_FORMS_PREFIX}${scope}`);
-        this.formsByScope.set(scope, stored ? JSON.parse(stored) : []);
+        let parsed: EventForm[] = stored ? JSON.parse(stored) : [];
+        if ((scope === 'universal_admin' || scope === 'admin-1') && !parsed.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+          parsed = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...parsed];
+        }
+        this.formsByScope.set(scope, parsed);
       } catch {
-        this.formsByScope.set(scope, []);
+        this.formsByScope.set(scope, (scope === 'universal_admin' || scope === 'admin-1') ? [DEFAULT_WORSHIP_ENCOUNTER_FORM] : []);
       }
     }
-    return this.formsByScope.get(scope) || [];
+    const current = this.formsByScope.get(scope) || [];
+    if ((scope === 'universal_admin' || scope === 'admin-1') && !current.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+      const augmented = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...current];
+      this.formsByScope.set(scope, augmented);
+      return augmented;
+    }
+    return current;
   }
 
   private setScopedForms(forms: EventForm[], ownerId?: string) {
     const scope = getScopeKey(ownerId);
-    this.formsByScope.set(scope, forms);
+    let finalForms = forms;
+    if ((scope === 'universal_admin' || scope === 'admin-1') && !finalForms.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+      finalForms = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...finalForms];
+    }
+    this.formsByScope.set(scope, finalForms);
     try {
-      localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(forms));
+      localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(finalForms));
     } catch {
       // quota fallback
     }
@@ -217,19 +609,33 @@ class DatabaseService {
     if (!this.responsesByScope.has(scope)) {
       try {
         const stored = localStorage.getItem(`${LOCAL_RESPONSES_PREFIX}${scope}`);
-        this.responsesByScope.set(scope, stored ? JSON.parse(stored) : []);
+        let parsed: FormResponse[] = stored ? JSON.parse(stored) : [];
+        if ((scope === 'universal_admin' || scope === 'admin-1') && !parsed.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+          parsed = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...parsed];
+        }
+        this.responsesByScope.set(scope, parsed);
       } catch {
-        this.responsesByScope.set(scope, []);
+        this.responsesByScope.set(scope, (scope === 'universal_admin' || scope === 'admin-1') ? [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES] : []);
       }
     }
-    return this.responsesByScope.get(scope) || [];
+    const current = this.responsesByScope.get(scope) || [];
+    if ((scope === 'universal_admin' || scope === 'admin-1') && !current.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+      const augmented = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...current];
+      this.responsesByScope.set(scope, augmented);
+      return augmented;
+    }
+    return current;
   }
 
   private setScopedResponses(responses: FormResponse[], ownerId?: string) {
     const scope = getScopeKey(ownerId);
-    this.responsesByScope.set(scope, responses);
+    let finalResponses = responses;
+    if ((scope === 'universal_admin' || scope === 'admin-1') && !finalResponses.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
+      finalResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...finalResponses];
+    }
+    this.responsesByScope.set(scope, finalResponses);
     try {
-      localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(responses));
+      localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(finalResponses));
     } catch {
       // quota fallback
     }
@@ -367,36 +773,172 @@ class DatabaseService {
   // USER ACCOUNTS & WORKSPACE INITIALIZATION
   // =========================================================================
 
-  async syncUserProfile(firebaseUser: User, displayNameOverride?: string): Promise<UserAccount> {
+  async syncAuthUserToServer(
+    user: User | { uid?: string; email?: string | null; displayName?: string | null; photoURL?: string | null; emailVerified?: boolean; providerData?: any[] },
+    options?: { displayName?: string; organizationName?: string; provider?: 'google' | 'email'; isLoginEvent?: boolean; lockEnabled?: boolean }
+  ): Promise<UserAccount | null> {
+    try {
+      const headers = await getAuthHeaders();
+      const providers = Array.isArray((user as any)?.providerData)
+        ? (user as any).providerData.map((p: any) => p?.providerId || '')
+        : [];
+      const inferredProvider: 'google' | 'email' =
+        options?.provider ||
+        (providers.some((p: string) => p.includes('google')) ? 'google' : 'email');
+
+      const res = await fetch('/api/auth/sync', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          displayName: options?.displayName || user.displayName || undefined,
+          organizationName: options?.organizationName,
+          photoURL: user.photoURL || undefined,
+          provider: inferredProvider,
+          isLoginEvent: Boolean(options?.isLoginEvent),
+          lockEnabled: options?.lockEnabled,
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.userToken && !auth.currentUser) {
+        setUserMemoryToken(data.userToken);
+      }
+      return (data?.user as UserAccount) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async syncWorkspaceSnapshot(ownerId?: string): Promise<void> {
+    try {
+      const headers = await getAuthHeaders();
+      if (!headers['Authorization'] && !headers['x-admin-token']) return;
+      const forms = this.getScopedForms(ownerId);
+      const responses = this.getScopedResponses(ownerId);
+      if (forms.length === 0 && responses.length === 0) return;
+
+      await fetch('/api/workspace/sync-snapshot', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ forms, responses }),
+      });
+    } catch {
+      // non-blocking snapshot mirror
+    }
+  }
+
+  async recordWebsiteVisit(params: {
+    path: string;
+    routeType: WebsiteVisitEntry['routeType'];
+    eventSlug?: string;
+  }): Promise<void> {
+    try {
+      const dedupKey = `${params.routeType}:${params.path}:${params.eventSlug || ''}`;
+      const now = Date.now();
+      if (this.lastVisitTrackKey === dedupKey && now - this.lastVisitTrackTs < 15_000) {
+        return;
+      }
+      this.lastVisitTrackKey = dedupKey;
+      this.lastVisitTrackTs = now;
+
+      let visitSessionId = '';
+      try {
+        visitSessionId = sessionStorage.getItem('ef_visit_sid') || '';
+        if (!visitSessionId) {
+          visitSessionId = `vs-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+          sessionStorage.setItem('ef_visit_sid', visitSessionId);
+        }
+      } catch {
+        visitSessionId = `vs-${Date.now().toString(36)}`;
+      }
+
+      const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const deviceType: 'mobile' | 'tablet' | 'desktop' =
+        width < 640 ? 'mobile' : width < 1024 ? 'tablet' : 'desktop';
+
+      const headers = await getAuthHeaders();
+      await fetch('/api/analytics/visit', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          sessionId: visitSessionId,
+          path: params.path,
+          routeType: params.routeType,
+          eventSlug: params.eventSlug,
+          deviceType,
+        }),
+      });
+    } catch {
+      // silent telemetry failure
+    }
+  }
+
+  async syncUserProfile(
+    firebaseUser: User | any,
+    displayNameOverride?: string,
+    options?: { provider?: 'google' | 'email'; isLoginEvent?: boolean }
+  ): Promise<UserAccount> {
     const effectiveOverride = displayNameOverride?.trim() || this.pendingSignupDisplayName || undefined;
     if (effectiveOverride && effectiveOverride === this.pendingSignupDisplayName) {
       this.pendingSignupDisplayName = null;
     }
 
     const inFlight = this.pendingUserSync.get(firebaseUser.uid);
-    if (inFlight && !displayNameOverride?.trim()) {
+    if (inFlight && !displayNameOverride?.trim() && !options?.isLoginEvent) {
       return inFlight;
     }
 
     const runSync = async (): Promise<UserAccount> => {
+      const providers = Array.isArray(firebaseUser?.providerData)
+        ? firebaseUser.providerData.map((p: any) => p?.providerId || '')
+        : [];
+      const hasGoogle = providers.some((p: string) => p.includes('google')) || options?.provider === 'google';
+      const hasEmailPass = providers.some((p: string) => p.includes('password')) || options?.provider === 'email';
+      const authProvider: 'google' | 'email' | 'google+email' =
+        hasGoogle && hasEmailPass ? 'google+email' : hasGoogle ? 'google' : 'email';
+      const emailVerified = Boolean(firebaseUser?.emailVerified);
+      const hasPassword = Boolean(hasEmailPass || firebaseUser?.hasPassword);
+      const credentialLabel =
+        authProvider === 'google+email'
+          ? 'Google OAuth + Encrypted Password'
+          : authProvider === 'google'
+          ? 'Google OAuth 2.0 Verified'
+          : 'Encrypted Password (scrypt)';
+
+      const serverSynced = await this.syncAuthUserToServer(firebaseUser, {
+        displayName: effectiveOverride,
+        provider: hasGoogle ? 'google' : 'email',
+        isLoginEvent: options?.isLoginEvent,
+      });
+
       const ref = doc(db, 'users', firebaseUser.uid);
       const now = new Date().toISOString();
       let existing: UserAccount | null = null;
 
-      try {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          existing = snap.data() as UserAccount;
+      if (auth.currentUser) {
+        try {
+          const snap = await getDoc(ref);
+          if (snap.exists()) {
+            existing = snap.data() as UserAccount;
+          }
+        } catch {
+          // ignore read failure; attempt creation
         }
-      } catch {
-        // ignore read failure; attempt creation
       }
 
       const isUniversal = (firebaseUser.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
 
       if (existing) {
+        const mergedProvider: 'google' | 'email' | 'google+email' =
+          existing.authProvider && existing.authProvider !== authProvider
+            ? 'google+email'
+            : serverSynced?.authProvider || authProvider;
         const updated: UserAccount = {
           ...existing,
+          ...(serverSynced || {}),
           uid: firebaseUser.uid,
           email: firebaseUser.email || existing.email || '',
           displayName:
@@ -408,19 +950,29 @@ class DatabaseService {
             (effectiveOverride && (!existing.organizationName || existing.organizationName === 'Forgex Network Workspace'))
               ? effectiveOverride
               : existing.organizationName,
+          authProvider: mergedProvider,
+          emailVerified: Boolean(existing.emailVerified || emailVerified),
+          hasPassword: Boolean(existing.hasPassword || hasPassword),
+          credentialLabel: serverSynced?.credentialLabel || credentialLabel,
           lastLogin: now,
           updatedAt: now,
         };
-        try {
-          await updateDoc(ref, cleanForFirestore({
-            email: updated.email,
-            displayName: updated.displayName,
-            ...(updated.organizationName ? { organizationName: updated.organizationName } : {}),
-            lastLogin: now,
-            updatedAt: now,
-          }));
-        } catch {
-          // Suspended or restricted updates stay read-only; caller handles suspended status
+        if (auth.currentUser) {
+          try {
+            await updateDoc(ref, cleanForFirestore({
+              email: updated.email,
+              displayName: updated.displayName,
+              ...(updated.organizationName ? { organizationName: updated.organizationName } : {}),
+              authProvider: updated.authProvider,
+              emailVerified: updated.emailVerified,
+              hasPassword: updated.hasPassword,
+              credentialLabel: updated.credentialLabel,
+              lastLogin: now,
+              updatedAt: now,
+            }));
+          } catch {
+            // Suspended or restricted updates stay read-only
+          }
         }
         return updated;
       }
@@ -432,31 +984,39 @@ class DatabaseService {
           effectiveOverride ||
           firebaseUser.displayName ||
           (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Workspace User'),
-        organizationName: effectiveOverride || 'Forgex Network Workspace',
-        status: 'active',
+        organizationName: effectiveOverride || serverSynced?.organizationName || 'Forgex Network Workspace',
+        status: serverSynced?.status || 'active',
         role: isUniversal ? 'universal_admin' : 'user',
-        createdAt: now,
+        authProvider: serverSynced?.authProvider || authProvider,
+        emailVerified: Boolean(serverSynced?.emailVerified || emailVerified),
+        hasPassword: Boolean(serverSynced?.hasPassword || hasPassword),
+        credentialLabel: serverSynced?.credentialLabel || credentialLabel,
+        loginCount: serverSynced?.loginCount || 1,
+        lastLoginProvider: serverSynced?.lastLoginProvider || (hasGoogle ? 'google' : 'email'),
+        createdAt: serverSynced?.createdAt || now,
         lastLogin: now,
         updatedAt: now,
       };
 
-      try {
-        await setDoc(ref, cleanForFirestore(created));
-        const siteRef = doc(db, 'settings', `site_${firebaseUser.uid}`);
-        const siteSnap = await getDoc(siteRef);
-        if (!siteSnap.exists()) {
-          await setDoc(
-            siteRef,
-            cleanForFirestore({
-              ...DEFAULT_SITE_SETTINGS,
-              ownerId: firebaseUser.uid,
-              organizationName: created.organizationName || DEFAULT_SITE_SETTINGS.organizationName,
-              contactEmail: created.email || DEFAULT_SITE_SETTINGS.contactEmail,
-            })
-          );
+      if (auth.currentUser) {
+        try {
+          await setDoc(ref, cleanForFirestore(created));
+          const siteRef = doc(db, 'settings', `site_${firebaseUser.uid}`);
+          const siteSnap = await getDoc(siteRef);
+          if (!siteSnap.exists()) {
+            await setDoc(
+              siteRef,
+              cleanForFirestore({
+                ...DEFAULT_SITE_SETTINGS,
+                ownerId: firebaseUser.uid,
+                organizationName: created.organizationName || DEFAULT_SITE_SETTINGS.organizationName,
+                contactEmail: created.email || DEFAULT_SITE_SETTINGS.contactEmail,
+              })
+            );
+          }
+        } catch (e) {
+          console.warn('Could not persist initial user workspace in Firestore:', e);
         }
-      } catch (e) {
-        console.warn('Could not persist initial user workspace in Firestore:', e);
       }
 
       return created;
@@ -535,6 +1095,20 @@ class DatabaseService {
     }
 
     try {
+      const headers = await getAuthHeaders();
+      await fetch('/api/auth/sync', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ lockEnabled: payload.lockEnabled }),
+      });
+    } catch {
+      // non-blocking
+    }
+
+    if (!auth.currentUser) return;
+
+    try {
       await updateDoc(doc(db, 'users', uid), payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
@@ -556,52 +1130,139 @@ class DatabaseService {
     });
 
     try {
+      const headers = await getAuthHeaders();
+      await fetch('/api/auth/sync', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          displayName: updates.displayName,
+          organizationName: updates.organizationName,
+        }),
+      });
+    } catch {
+      // non-blocking
+    }
+
+    if (!auth.currentUser) return;
+
+    try {
       await updateDoc(doc(db, 'users', uid), payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
     }
   }
 
-  async getAllUsers(): Promise<UserAccount[]> {
+  async getAdminOverview(): Promise<{
+    users: UserAccount[];
+    forms: EventForm[];
+    responses: FormResponse[];
+    activities: ActivityLogEntry[];
+    visits: WebsiteVisitEntry[];
+    iamAvailable: boolean;
+  }> {
     const userMap = new Map<string, UserAccount>();
+    const formMap = new Map<string, EventForm>();
+    const responseMap = new Map<string, FormResponse>();
+    let activities: ActivityLogEntry[] = [];
+    let visits: WebsiteVisitEntry[] = [];
+    let iamAvailable = false;
 
-    // Always try server Universal Admin endpoint first if available
+    // 1. Fetch unified cross-tenant snapshot from Universal Admin backend
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/admin/users', { headers });
+      const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        if (data?.iamAvailable && Array.isArray(data.users)) {
+        iamAvailable = Boolean(data?.iamAvailable);
+        if (Array.isArray(data?.users)) {
           data.users.forEach((u: UserAccount) => {
-            if (u.uid || u.email) {
-              userMap.set((u.email || u.uid || '').toLowerCase(), u);
-            }
+            const key = (u.email || u.uid || '').toLowerCase();
+            if (key) userMap.set(key, u);
           });
+        }
+        if (Array.isArray(data?.forms)) {
+          data.forms.forEach((f: EventForm) => {
+            if (f?.id) formMap.set(f.id, f);
+          });
+        }
+        if (Array.isArray(data?.responses)) {
+          data.responses.forEach((r: FormResponse) => {
+            if (r?.id) responseMap.set(r.id, r);
+          });
+        }
+        if (Array.isArray(data?.activities)) {
+          activities = data.activities;
+        }
+        if (Array.isArray(data?.visits)) {
+          visits = data.visits;
         }
       }
     } catch {
-      // fallback to client SDK
+      // fall through to Firestore + local merge
     }
 
+    // 2. Merge Firestore records when available (non-destructive)
     try {
       const snap = await getDocs(collection(db, 'users'));
       snap.docs.forEach((d) => {
         const data = d.data() as UserAccount;
         const key = (data.email || d.id).toLowerCase();
+        const prev = userMap.get(key);
         userMap.set(key, {
+          ...prev,
           ...data,
           uid: data.uid || d.id,
           email: data.email || d.id,
-          displayName: data.displayName || 'Workspace User',
-          status: data.status || 'active',
-          createdAt: data.createdAt || new Date().toISOString(),
+          displayName: data.displayName || prev?.displayName || 'Workspace User',
+          status: data.status || prev?.status || 'active',
+          authProvider: prev?.authProvider || data.authProvider || 'email',
+          emailVerified: Boolean(prev?.emailVerified || data.emailVerified),
+          hasPassword: Boolean(prev?.hasPassword || data.hasPassword),
+          credentialLabel: prev?.credentialLabel || data.credentialLabel,
+          smtpConfigured: Boolean(prev?.smtpConfigured || data.smtpConfigured),
+          smtpEmail: prev?.smtpEmail || data.smtpEmail || '',
+          loginCount: Math.max(Number(prev?.loginCount || 0), Number(data.loginCount || 0)),
+          createdAt: data.createdAt || prev?.createdAt || new Date().toISOString(),
         });
       });
     } catch {
-      // ignore if restricted
+      // ignore if Firebase IAM / client session not linked
     }
 
-    // Ensure Universal Admin appears
+    try {
+      const fSnap = await getDocs(collection(db, 'forms'));
+      fSnap.docs.forEach((d) => {
+        const f = d.data() as EventForm;
+        if (f?.id) formMap.set(f.id, f);
+      });
+    } catch {
+      // ignore
+    }
+
+    try {
+      const rSnap = await getDocs(collection(db, 'responses'));
+      rSnap.docs.forEach((d) => {
+        const r = d.data() as FormResponse;
+        if (r?.id) responseMap.set(r.id, r);
+      });
+    } catch {
+      // ignore
+    }
+
+    // 3. Merge preserved local caches (including restored Worship Encounter 3.0)
+    this.getScopedForms(undefined).forEach((f) => {
+      if (f?.id && !formMap.has(f.id)) {
+        formMap.set(f.id, f);
+      }
+    });
+    this.getScopedResponses(undefined).forEach((r) => {
+      if (r?.id && !responseMap.has(r.id)) {
+        responseMap.set(r.id, r);
+      }
+    });
+
+    // Ensure Universal Admin account metadata appears cleanly
     if (!userMap.has(UNIVERSAL_ADMIN_EMAIL.toLowerCase())) {
       userMap.set(UNIVERSAL_ADMIN_EMAIL.toLowerCase(), {
         uid: 'admin-1',
@@ -610,31 +1271,55 @@ class DatabaseService {
         organizationName: 'Forgex Network Master',
         status: 'active',
         role: 'universal_admin',
+        authProvider: 'google+email',
+        emailVerified: true,
+        hasPassword: true,
+        credentialLabel: 'Server Passcode (scrypt) + Google OAuth',
         createdAt: new Date().toISOString(),
       });
     }
 
-    // Aggregate form owners not yet in users collection
-    try {
-      const allForms = await this.getForms();
-      allForms.forEach((f) => {
-        const email = (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).toLowerCase();
-        if (!userMap.has(email)) {
-          userMap.set(email, {
-            uid: f.ownerId || `user-${email}`,
-            email: f.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
-            displayName: (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).split('@')[0],
-            status: 'active',
-            role: 'user',
-            createdAt: f.createdAt || new Date().toISOString(),
-          });
-        }
-      });
-    } catch {
-      // ignore
-    }
+    const allForms = Array.from(formMap.values()).sort(
+      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
+    );
+    const allResponses = Array.from(responseMap.values()).sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
 
-    return Array.from(userMap.values());
+    allForms.forEach((f) => {
+      const email = (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).toLowerCase();
+      if (!userMap.has(email)) {
+        userMap.set(email, {
+          uid: f.ownerId || `user-${email}`,
+          email: f.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
+          displayName: (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).split('@')[0],
+          status: 'active',
+          role: email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
+          authProvider: 'email',
+          emailVerified: false,
+          hasPassword: true,
+          credentialLabel: 'Creator Workspace Account',
+          createdAt: f.createdAt || new Date().toISOString(),
+        });
+      }
+    });
+
+    this.setScopedForms(allForms, undefined);
+    this.setScopedResponses(allResponses, undefined);
+
+    return {
+      users: Array.from(userMap.values()),
+      forms: allForms,
+      responses: allResponses,
+      activities,
+      visits,
+      iamAvailable,
+    };
+  }
+
+  async getAllUsers(): Promise<UserAccount[]> {
+    const overview = await this.getAdminOverview();
+    return overview.users;
   }
 
   async updateUserStatus(uid: string, status: 'active' | 'suspended'): Promise<void> {
@@ -905,17 +1590,52 @@ class DatabaseService {
   }
 
   async getForms(ownerId?: string): Promise<EventForm[]> {
+    const mergedMap = new Map<string, EventForm>();
+
+    // In Universal Admin scope (!ownerId), merge cross-tenant server forms too
+    if (!ownerId && adminMemoryToken) {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.forms)) {
+            data.forms.forEach((f: EventForm) => {
+              if (f?.id) mergedMap.set(f.id, f);
+            });
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+
     try {
       const q = ownerId
         ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
         : collection(db, 'forms');
       const snap = await getDocs(q);
-      const remoteForms = snap.docs.map((d) => d.data() as EventForm);
-      remoteForms.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
-      this.setScopedForms(remoteForms, ownerId);
-      return remoteForms;
+      snap.docs.forEach((d) => {
+        const f = d.data() as EventForm;
+        if (f?.id) mergedMap.set(f.id, f);
+      });
+      this.getScopedForms(ownerId).forEach((f) => {
+        if (f?.id && !mergedMap.has(f.id)) mergedMap.set(f.id, f);
+      });
+      const sorted = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+      );
+      this.setScopedForms(sorted, ownerId);
+      return this.getScopedForms(ownerId);
     } catch (err) {
       console.warn('Using persistent local forms cache due to:', err);
+      this.getScopedForms(ownerId).forEach((f) => {
+        if (f?.id && !mergedMap.has(f.id)) mergedMap.set(f.id, f);
+      });
+      const fallbackList = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+      );
+      if (fallbackList.length > 0) this.setScopedForms(fallbackList, ownerId);
       return this.getScopedForms(ownerId);
     }
   }
@@ -925,6 +1645,10 @@ class DatabaseService {
     const scoped = this.getScopedForms(ownerId);
     const hit = scoped.find((f) => f.id === slugOrId || f.slug === slugOrId);
     if (hit) return hit;
+
+    if (slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id || slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.slug) {
+      return DEFAULT_WORSHIP_ENCOUNTER_FORM;
+    }
 
     // For public links, check any cached scope if same session previewing
     if (!ownerId) {
@@ -997,6 +1721,10 @@ class DatabaseService {
       }
     }
 
+    if (slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id || slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.slug) {
+      return DEFAULT_WORSHIP_ENCOUNTER_FORM;
+    }
+
     return cached;
   }
 
@@ -1025,11 +1753,26 @@ class DatabaseService {
     }
 
     const cleaned = cleanForFirestore(updatedForm);
+    // Mirror to encrypted server cross-tenant store so Universal Admin always sees every user's forms
+    getAuthHeaders()
+      .then((headers) =>
+        fetch('/api/workspace/forms', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ form: cleaned }),
+        })
+      )
+      .catch(() => {});
+
     try {
       await setDoc(doc(db, 'forms', updatedForm.id), cleaned);
     } catch (err) {
-      console.error('Firestore saveForm failed:', err);
-      throw err;
+      if (!userMemoryToken && !adminMemoryToken) {
+        console.error('Firestore saveForm failed:', err);
+        throw err;
+      }
+      console.warn('Firestore saveForm mirror notice (saved to server & local cache):', err);
     }
 
     return updatedForm;
@@ -1055,6 +1798,16 @@ class DatabaseService {
         }
       }
     }
+
+    getAuthHeaders()
+      .then((headers) =>
+        fetch(`/api/workspace/forms/${encodeURIComponent(formId)}?deleteResponses=${deleteResponsesToo}`, {
+          method: 'DELETE',
+          headers,
+          credentials: 'include',
+        })
+      )
+      .catch(() => {});
 
     try {
       await deleteDoc(doc(db, 'forms', formId));
@@ -1125,6 +1878,25 @@ class DatabaseService {
   // =========================================================================
 
   async getResponses(formId?: string, ownerId?: string): Promise<FormResponse[]> {
+    const mergedMap = new Map<string, FormResponse>();
+
+    if (!ownerId && adminMemoryToken) {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.responses)) {
+            data.responses.forEach((r: FormResponse) => {
+              if (r?.id) mergedMap.set(r.id, r);
+            });
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+
     try {
       const q = ownerId
         ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
@@ -1132,15 +1904,32 @@ class DatabaseService {
         ? query(collection(db, 'responses'), where('formId', '==', formId))
         : collection(db, 'responses');
       const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data() as FormResponse);
-      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      snap.docs.forEach((d) => {
+        const r = d.data() as FormResponse;
+        if (r?.id) mergedMap.set(r.id, r);
+      });
+      this.getScopedResponses(ownerId).forEach((r) => {
+        if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
+      });
+      const sorted = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
       if (!formId || formId === 'all') {
-        this.setScopedResponses(list, ownerId);
+        this.setScopedResponses(sorted, ownerId);
       }
-      return formId && formId !== 'all' ? list.filter((r) => r.formId === formId) : list;
+      const scoped = this.getScopedResponses(ownerId);
+      return formId && formId !== 'all' ? scoped.filter((r) => r.formId === formId) : scoped;
     } catch (err) {
       console.warn('Using local responses cache due to:', err);
-      const cached = this.getScopedResponses(ownerId);
+      this.getScopedResponses(ownerId).forEach((r) => {
+        if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
+      });
+      const cached = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      if ((!formId || formId === 'all') && cached.length > 0) {
+        this.setScopedResponses(cached, ownerId);
+      }
       return formId && formId !== 'all' ? cached.filter((r) => r.formId === formId) : cached;
     }
   }
@@ -1225,6 +2014,10 @@ class DatabaseService {
     } catch {
       // fallback to authenticated query if signed in
     }
+
+    // Default Worship Encounter 3.0 Pass Lookups Fallback
+    const defaultHit = DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS.find((l) => l.reference === cleanRef);
+    if (defaultHit) return defaultHit;
 
     if (auth.currentUser) {
       try {
@@ -1524,6 +2317,18 @@ class DatabaseService {
     scopedCached.unshift(newResponse);
     this.setScopedResponses(scopedCached, ownerId);
 
+    // Mirror registration to encrypted server store so Universal Admin tracks every public & agent submission
+    getAuthHeaders()
+      .then((headers) =>
+        fetch('/api/public/responses', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ response: cleanForFirestore(newResponse) }),
+        })
+      )
+      .catch(() => {});
+
     this.enqueueSubmission({
       id: newResponse.id,
       formId: form.id,
@@ -1565,6 +2370,22 @@ class DatabaseService {
 
     this.setScopedResponses(list, ownerId);
 
+    getAuthHeaders()
+      .then((headers) =>
+        fetch(`/api/workspace/responses/${encodeURIComponent(responseId)}/status`, {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({
+            checkedIn: true,
+            checkedInAt: resp.checkedInAt,
+            checkedInBy: officerName,
+            status: 'attended',
+          }),
+        })
+      )
+      .catch(() => {});
+
     try {
       await updateDoc(doc(db, 'responses', responseId), {
         checkedIn: true,
@@ -1602,6 +2423,21 @@ class DatabaseService {
         resp.checkedInAt = undefined;
       }
       this.setScopedResponses(list, ownerId);
+
+      getAuthHeaders()
+        .then((headers) =>
+          fetch(`/api/workspace/responses/${encodeURIComponent(responseId)}/status`, {
+            method: 'POST',
+            headers,
+            credentials: 'include',
+            body: JSON.stringify({
+              status,
+              checkedIn: resp.checkedIn,
+              checkedInAt: resp.checkedInAt || undefined,
+            }),
+          })
+        )
+        .catch(() => {});
 
       try {
         await updateDoc(doc(db, 'responses', responseId), {
@@ -1801,7 +2637,7 @@ class DatabaseService {
           const forms = snap.docs.map((d) => d.data() as EventForm);
           forms.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
           this.setScopedForms(forms, ownerId);
-          callback(forms);
+          callback(this.getScopedForms(ownerId));
         },
         (err) => {
           console.warn('Real-time forms listener notice:', err);
@@ -1832,7 +2668,7 @@ class DatabaseService {
           const list = snap.docs.map((d) => d.data() as FormResponse);
           list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
           this.setScopedResponses(list, ownerId);
-          callback(filterFn(list));
+          callback(filterFn(this.getScopedResponses(ownerId)));
         },
         (err) => {
           console.warn('Real-time responses listener notice:', err);
@@ -1949,14 +2785,14 @@ class DatabaseService {
         success: true,
         formsCount: parsed.forms?.length || 0,
         responsesCount: parsed.responses?.length || 0,
-        message: 'Database backup restored successfully into Cloud Firestore',
+        message: 'Event backup restored successfully.',
       };
-    } catch (e: any) {
+    } catch {
       return {
         success: false,
         formsCount: 0,
         responsesCount: 0,
-        message: e?.message || 'Failed to parse backup JSON file',
+        message: 'Unable to restore backup. Please ensure you selected a valid backup file.',
       };
     }
   }
@@ -2327,13 +3163,13 @@ class DatabaseService {
   }
 
   async getPlatformUpdates(): Promise<any[]> {
-    let list: any[] = [
+    const defaultUpdates: any[] = [
       {
         id: 'update-1',
-        title: 'EventForm 2026 Production Release with Universal Admin Support',
+        title: 'EventForm 2026 Platform Release',
         version: 'v2.6.0',
         date: '2026-12-01',
-        description: 'New robust support ticketing system, direct Universal Admin management for isholafelix609@gmail.com, AES-256 Gmail App Password vault, and interactive walkthrough video guides.',
+        description: 'Support & issue resolution desk, isolated event workspaces, outgoing email confirmations, and interactive walkthrough video guides.',
         type: 'major',
       },
       {
@@ -2343,13 +3179,27 @@ class DatabaseService {
         date: '2026-11-20',
         description: 'Self-service attendee pass lookup with EVT-2026 verification codes and live door check-in analytics.',
         type: 'feature',
-      }
+      },
     ];
+
+    const isRedactedInternalUpdate = (u: any) => {
+      const text = `${u?.title || ''} ${u?.description || ''} ${u?.summary || ''}`;
+      return /universal\s*admin|smtp\s*vault|admin\s*management\s*console|isholafelix/i.test(text);
+    };
+
+    let list: any[] = [...defaultUpdates];
     try {
       const stored = localStorage.getItem('eventform_platform_updates');
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (parsed.length > 0) list = parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const cleaned = parsed.filter((u) => u && !isRedactedInternalUpdate(u));
+          if (cleaned.length > 0) {
+            list = cleaned;
+          } else {
+            localStorage.setItem('eventform_platform_updates', JSON.stringify(defaultUpdates));
+          }
+        }
       }
     } catch {
       // ignore
@@ -2357,7 +3207,7 @@ class DatabaseService {
 
     try {
       const snap = await getDocs(collection(db, 'platform_updates'));
-      const remote = snap.docs.map((d) => d.data());
+      const remote = snap.docs.map((d) => d.data()).filter((u) => u && !isRedactedInternalUpdate(u));
       if (remote.length > 0) {
         const map = new Map();
         [...remote, ...list].forEach((item) => {

@@ -18,11 +18,11 @@ function parseFriendlyFirestoreMessage(err: Error | null): string | null {
   if (!err?.message) return null;
   try {
     const parsed = JSON.parse(err.message);
-    if (parsed && typeof parsed.error === 'string' && parsed.operationType) {
+    if (parsed && typeof parsed.error === 'string') {
       if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
-        return `Access was denied while performing a "${parsed.operationType}" operation (${parsed.path || 'workspace'}). Ensure you are signed into the matching account.`;
+        return 'Your session does not have permission for this action. Please sign in to the matching account and retry.';
       }
-      return parsed.error;
+      return 'Unable to complete the requested operation right now. Please try again.';
     }
   } catch {
     // not JSON

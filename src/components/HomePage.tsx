@@ -14,6 +14,7 @@ import {
   UserPlus,
   Sparkles,
   X,
+  Menu,
   FileText,
   LifeBuoy,
   Send,
@@ -106,6 +107,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 }) => {
   const { showToast } = useToast();
   const [activeModal, setActiveModal] = useState<'terms' | 'privacy' | 'support' | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Public Support Inquiry State
   const [supportName, setSupportName] = useState('');
@@ -180,7 +182,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
         className="sticky top-0 z-40 w-full backdrop-blur-xl bg-[#070B14]/85 border-b border-slate-800/80"
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-3">
           {/* Zone 1: Brand Wordmark */}
           <a
             href="#top"
@@ -196,10 +198,10 @@ export const HomePage: React.FC<HomePageProps> = ({
             <span>EventForm</span>
           </a>
 
-          {/* Zone 2: Navigation (Video Guide, Attendee Portal, Support) */}
+          {/* Zone 2: Desktop Navigation (Video Guide, Attendee Portal, Support) */}
           <nav
             aria-label="Primary navigation"
-            className="flex items-center gap-3.5 sm:gap-6 text-xs font-semibold text-slate-300"
+            className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-300"
           >
             <button
               type="button"
@@ -228,12 +230,12 @@ export const HomePage: React.FC<HomePageProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Sign In + Create Account Actions */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Zone 3: Desktop CTA Actions */}
+          <div className="hidden sm:flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onSignIn}
-              className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[38px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Sign In
             </button>
@@ -243,13 +245,94 @@ export const HomePage: React.FC<HomePageProps> = ({
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.98 }}
               transition={{ duration: 0.15 }}
-              className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold shadow-lg shadow-indigo-600/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+              className="min-h-[38px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-bold shadow-lg shadow-indigo-600/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
             >
               <span>Create Account</span>
-              <ArrowRight className="w-3.5 h-3.5 hidden sm:inline shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </motion.button>
           </div>
+
+          {/* Mobile Right Controls: Sign In + Hamburger Toggle */}
+          <div className="flex sm:hidden items-center gap-2">
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-200 hover:text-white transition cursor-pointer"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle mobile navigation menu"
+              className="min-h-[36px] min-w-[36px] p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4 text-white" /> : <Menu className="w-4 h-4 text-white" />}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Dropdown Drawer Menu */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              className="sm:hidden border-t border-slate-800/80 bg-[#070B14] px-4 py-4 space-y-3"
+            >
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    scrollToSection('walkthrough-video');
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900 transition cursor-pointer"
+                >
+                  Video Guide
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenPortal();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-900 transition cursor-pointer"
+                >
+                  Attendee Portal & Passes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveModal('support');
+                    window.location.hash = 'support';
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-indigo-400 hover:text-indigo-300 hover:bg-indigo-950/30 transition cursor-pointer flex items-center gap-2"
+                >
+                  <LifeBuoy className="w-4 h-4 text-indigo-400" />
+                  <span>Support Desk</span>
+                </button>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreateAccount();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/30 transition text-center cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Create Free Account</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.header>
 
       {/* Main Content */}
@@ -763,18 +846,9 @@ export const HomePage: React.FC<HomePageProps> = ({
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-sm">
                 Dynamic event forms, automated QR verification passes, and encrypted Google SMTP delivery—built with strict per-organizer workspace isolation.
               </p>
-              <div className="pt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-400">
-                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block shrink-0" />
-                  Operational 2026
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 whitespace-nowrap">
-                  Powered by <strong className="text-white">Forgex</strong>
-                </span>
-              </div>
             </div>
 
-            {/* Col 2: Platform Features (Hidden on mobile footer) */}
+            {/* Col 2: Platform Features (Removed on mobile footer per requirement) */}
             <div className="hidden sm:block lg:col-span-2 space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-white">Platform</p>
               <ul className="space-y-2 text-xs">
@@ -890,18 +964,16 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </div>
 
-          {/* Bottom Bar: Copyright & Security Note */}
-          <div className="pt-6 border-t border-slate-800/60 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400 text-center sm:text-left">
-            <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2">
-              <span className="text-slate-400">© 2026 EventForm. All rights reserved.</span>
+          {/* Bottom Bar: Copyright & Brand Credit */}
+          <div className="pt-6 border-t border-slate-800/60 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs text-slate-400 text-center sm:text-left">
+            <div className="flex flex-col sm:flex-row items-center gap-1 sm:gap-2">
+              <span className="whitespace-nowrap">© 2026 EventForm</span>
               <span className="hidden sm:inline text-slate-600">·</span>
-              <span className="text-slate-300 font-medium">
-                Powered by <strong className="text-white">Forgex Network</strong>
-              </span>
+              <span className="text-slate-300 font-medium whitespace-nowrap">Powered by Forgex Network</span>
             </div>
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 flex-wrap">
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 whitespace-nowrap">
               <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              <span>Secure Workspace Encryption</span>
+              <span>Secure Multi-Tenant Architecture</span>
             </div>
           </div>
         </div>
