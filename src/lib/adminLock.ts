@@ -69,7 +69,8 @@ function sha256PureJs(ascii: string): string {
 }
 
 export async function hashAdminAppLockPasscode(passcode: string): Promise<string> {
-  const payload = `forgex-admin-applock-v1:${passcode.trim()}`;
+  const cleaned = passcode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const payload = `forgex-admin-applock-v1:${cleaned}`;
   if (typeof window !== 'undefined' && window.crypto?.subtle) {
     try {
       const encoded = new TextEncoder().encode(payload);

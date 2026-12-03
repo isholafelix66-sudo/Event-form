@@ -1150,7 +1150,10 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   app.post('/api/admin/login', adminRateLimit, async (req, res) => {
-    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    const passcode =
+      typeof req.body?.passcode === 'string'
+        ? req.body.passcode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+        : '';
     const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
     const state = serverStore.adminAuthState;
 
@@ -1236,7 +1239,10 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const passcode = typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.trim() : '';
+    const passcode =
+      typeof req.body?.newPasscode === 'string'
+        ? req.body.newPasscode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+        : '';
     if (passcode.length < 8 || passcode.length > 128) {
       return res.status(400).json({
         success: false,

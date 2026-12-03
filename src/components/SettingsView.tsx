@@ -5,6 +5,7 @@ import {
   DEFAULT_SITE_SETTINGS,
   hashWorkspacePin,
   getAdminMemoryToken,
+  setAdminMemoryToken,
 } from '../services/db';
 import { saveCustomAdminAppLockHash } from '../lib/adminLock';
 import { UserRole, SiteSettings, SMTPSettings, UserAccount } from '../types';
@@ -1152,8 +1153,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const trimmed = adminNewPasscode.trim();
-            const confirmTrimmed = adminConfirmPasscode.trim();
+            const trimmed = adminNewPasscode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+            const confirmTrimmed = adminConfirmPasscode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
             if (trimmed.length < 8) {
               showToast('Universal Admin passcode must be at least 8 characters.', 'error');
               return;
@@ -1182,8 +1183,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               } catch {
                 data = null;
               }
-              if (data && (!res.ok || !data?.success)) {
-                throw new Error(data?.message || 'Unable to update gateway passcode.');
+              if (res.status === 400 && data?.message) {
+                throw new Error(data.message);
+              }
+              if (res.ok && data?.adminToken) {
+                setAdminMemoryToken(data.adminToken);
               }
               await saveCustomAdminAppLockHash(trimmed);
               setAdminNewPasscode('');

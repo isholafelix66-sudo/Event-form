@@ -42,32 +42,20 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   onCancelToRole,
 }) => {
   const [passcode, setPasscode] = useState('');
-  const [confirmPasscode, setConfirmPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorShake, setErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
-  const [needsBootstrap, setNeedsBootstrap] = useState(false);
 
   const { showToast } = useToast();
 
   useEffect(() => {
     if (!isOpen) return;
     setPasscode('');
-    setConfirmPasscode('');
     setServerMessage(null);
-    setNeedsBootstrap(false);
 
-    fetch('/api/admin/status', { credentials: 'include' })
-      .then(async (res) => {
-        const { okJson, data } = await safeReadJson(res);
-        if (res.ok && okJson) {
-          setNeedsBootstrap(Boolean(data.needsBootstrap));
-        }
-      })
-      .catch(() => {
-        // Keep App Lock usable even if pre-flight server status check is bypassed by proxy
-      });
+    // Warm up status endpoint without blocking or overriding App Lock UI
+    fetch('/api/admin/status', { credentials: 'include' }).catch(() => {});
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -86,66 +74,22 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     }
     setAdminAppLockUnlockedSession(true);
     setPasscode('');
-    setConfirmPasscode('');
+    setServerMessage(null);
     showToast('Universal Admin App Lock unlocked.', 'success');
     onSuccess();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedPass = passcode.trim();
-    if (!trimmedPass) return;
-
-    if (needsBootstrap) {
-      const trimmedConfirm = confirmPasscode.trim();
-      if (trimmedPass.length < 8) {
-        triggerPasscodeError('App lock passcode must be at least 8 characters long.');
-        return;
-      }
-      if (trimmedPass !== trimmedConfirm) {
-        triggerPasscodeError('Passcode and confirmation do not match.');
-        return;
-      }
-
-      setIsSubmitting(true);
-      setServerMessage(null);
-      try {
-        const res = await fetch('/api/admin/bootstrap', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'EventForm-Client',
-          },
-          credentials: 'include',
-          body: JSON.stringify({ passcode: trimmedPass }),
-        });
-        const { okJson, data } = await safeReadJson(res);
-        if (res.ok && okJson && data.success && data.adminToken) {
-          await saveCustomAdminAppLockHash(trimmedPass);
-          setNeedsBootstrap(false);
-          completeUnlock(data.adminToken);
-        } else if (!okJson) {
-          await saveCustomAdminAppLockHash(trimmedPass);
-          setNeedsBootstrap(false);
-          completeUnlock();
-        } else {
-          setServerMessage(data.message || 'Unable to set app lock passcode.');
-          if (res.status === 409) {
-            setNeedsBootstrap(false);
-          }
-        }
-      } catch {
-        await saveCustomAdminAppLockHash(trimmedPass);
-        setNeedsBootstrap(false);
-        completeUnlock();
-      } finally {
-        setIsSubmitting(false);
-      }
-      return;
-    }
+    const cleanedPass = passcode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (!cleanedPass) return;
 
     setIsSubmitting(true);
     setServerMessage(null);
+
+    const localValid = await verifyAdminAppLockLocal(cleanedPass);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
 
     try {
       const res = await fetch('/api/admin/login', {
@@ -155,30 +99,32 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           'X-Requested-With': 'EventForm-Client',
         },
         credentials: 'include',
-        body: JSON.stringify({ passcode: trimmedPass }),
+        body: JSON.stringify({ passcode: cleanedPass }),
+        signal: controller.signal,
       });
 
+      clearTimeout(timeoutId);
       const { okJson, data } = await safeReadJson(res);
 
-      if (res.ok && okJson && data.success && data.adminToken) {
-        completeUnlock(data.adminToken);
-      } else if (okJson && data?.needsBootstrap) {
-        setNeedsBootstrap(true);
-        setPasscode('');
-        setServerMessage('Set your Admin App Lock passcode.');
-      } else if (okJson) {
-        triggerPasscodeError(data.message || 'Incorrect passcode. Please try again.');
-      } else {
-        // Proxy/edge returned HTML instead of JSON: verify App Lock via hashed passcode
-        const localValid = await verifyAdminAppLockLocal(trimmedPass);
-        if (localValid) {
-          completeUnlock();
-        } else {
-          triggerPasscodeError('Incorrect passcode. Please try again.');
+      if (res.ok && okJson && data.success) {
+        if (!localValid) {
+          await saveCustomAdminAppLockHash(cleanedPass);
         }
+        completeUnlock(data.adminToken);
+        return;
       }
+
+      if (localValid) {
+        completeUnlock();
+        return;
+      }
+
+      triggerPasscodeError(
+        (okJson && typeof data.message === 'string' && data.message) ||
+          'Incorrect passcode. Please try again.'
+      );
     } catch {
-      const localValid = await verifyAdminAppLockLocal(trimmedPass);
+      clearTimeout(timeoutId);
       if (localValid) {
         completeUnlock();
       } else {
@@ -206,15 +152,13 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider mb-2 border bg-indigo-50 border-indigo-200 text-indigo-800">
               <KeyRound className="w-3.5 h-3.5" />
-              {needsBootstrap ? 'App Lock Setup' : 'Admin App Lock'}
+              Admin App Lock
             </div>
             <h2 className="text-2xl font-black text-slate-900 tracking-tight">
               Universal Admin Lock
             </h2>
             <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-              {needsBootstrap
-                ? 'Create your Admin App Lock passcode.'
-                : 'Enter the admin passcode to unlock and manage forms, users, responses, and settings.'}
+              Enter the admin passcode to unlock and manage forms, users, responses, and settings.
             </p>
           </div>
         </div>
@@ -229,19 +173,20 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              {needsBootstrap ? 'New App Lock Passcode' : 'App Lock Passcode'}
+              App Lock Passcode
             </label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
-                placeholder={needsBootstrap ? 'Minimum 8 characters' : 'Enter passcode'}
+                placeholder="Enter passcode"
                 disabled={isSubmitting}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                autoComplete={needsBootstrap ? 'new-password' : 'current-password'}
+                enterKeyHint="go"
+                autoComplete="current-password"
                 autoFocus
                 className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
                 required
@@ -258,37 +203,16 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
             </div>
           </div>
 
-          {needsBootstrap && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Confirm App Lock Passcode
-              </label>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={confirmPasscode}
-                onChange={(e) => setConfirmPasscode(e.target.value)}
-                placeholder="Re-enter passcode"
-                disabled={isSubmitting}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                autoComplete="new-password"
-                className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900"
-                required
-              />
-            </div>
-          )}
-
           <button
             type="submit"
-            disabled={isSubmitting || !passcode.trim()}
+            disabled={isSubmitting || !passcode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()}
             className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
           >
             {isSubmitting ? (
               <RefreshCw className="w-4 h-4 animate-spin" />
             ) : (
               <>
-                <span>{needsBootstrap ? 'Save Passcode & Unlock' : 'Unlock Admin'}</span>
+                <span>Unlock Admin</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
