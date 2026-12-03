@@ -49,9 +49,9 @@ interface SettingsViewProps {
 }
 
 const ACCENT_COLORS = [
-  { name: 'Royal Indigo', hex: '#4f46e5' },
+  { name: 'Electric Lime', hex: '#A3E635' },
   { name: 'Emerald', hex: '#059669' },
-  { name: 'Violet', hex: '#7c3aed' },
+  { name: 'Forest Lime', hex: '#4d7c0f' },
   { name: 'Sunset Amber', hex: '#d97706' },
   { name: 'Crimson Rose', hex: '#e11d48' },
   { name: 'Ocean Cyan', hex: '#0891b2' },
@@ -409,10 +409,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="max-w-4xl mx-auto space-y-6 pb-12">
       {/* Header */}
       <div>
-        <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
+        <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
           {isUniversalAdmin ? 'Platform & Website Settings' : 'Account Settings'}
         </h1>
-        <p className="text-xs sm:text-sm text-gray-500 mt-1">
+        <p className="text-xs sm:text-sm text-zinc-300 mt-1">
           {isUniversalAdmin
             ? 'Customize platform website name, global branding, SMTP, roles, and administrative data cleanup.'
             : 'Manage your account profile, workspace lock PIN & auto-lock timer, SMTP delivery, and data backups.'}
@@ -422,15 +422,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* SECTION 1: UNIVERSAL ADMIN PLATFORM BRANDING OR USER ACCOUNT PROFILE */}
       <form
         onSubmit={handleSaveSettings}
-        className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-6"
+        className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-6 text-gray-900"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
           <div>
             <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
               {isUniversalAdmin ? (
-                <Globe className="w-5 h-5 text-indigo-600" />
+                <Globe className="w-5 h-5 text-lime-700" />
               ) : (
-                <UserIcon className="w-5 h-5 text-indigo-600" />
+                <UserIcon className="w-5 h-5 text-lime-700" />
               )}
               {isUniversalAdmin
                 ? 'Website Branding & Global Content'
@@ -446,7 +446,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="submit"
             disabled={isSaving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50 shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition active:scale-95 cursor-pointer disabled:opacity-50 shrink-0"
           >
             <Save className="w-4 h-4" />
             {isSaving
@@ -459,19 +459,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Account Read-Only Summary for Regular Users */}
         {!isUniversalAdmin && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-lime-50/60 border border-lime-200/80 rounded-2xl p-4 text-xs">
             <div>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
                 Signed-In Account Email
               </span>
-              <span className="font-bold text-slate-800 break-all">{currentUserEmail}</span>
+              <span className="font-bold text-gray-800 break-all">{currentUserEmail}</span>
             </div>
             <div>
-              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
                 Platform Name (Managed by Administrator)
               </span>
-              <span className="font-bold text-indigo-700 inline-flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5" />
+              <span className="font-bold text-lime-800 inline-flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-lime-700" />
                 {DEFAULT_SITE_SETTINGS.siteName}
               </span>
             </div>
@@ -489,7 +489,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={formData.siteName}
                   onChange={(e) => setFormData({ ...formData, siteName: e.target.value })}
-                  className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                   required
                 />
                 <span className="text-[10px] text-gray-400 mt-1 block">
@@ -505,7 +505,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   type="text"
                   value={formData.siteTagline}
                   onChange={(e) => setFormData({ ...formData, siteTagline: e.target.value })}
-                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
                   required
                 />
                 <span className="text-[10px] text-gray-400 mt-1 block">
@@ -523,7 +523,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Your full name or coordinator name"
-                className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-4 py-2.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -537,7 +537,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="text"
               value={formData.organizationName}
               onChange={(e) => setFormData({ ...formData, organizationName: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -550,7 +550,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="email"
               value={formData.contactEmail}
               onChange={(e) => setFormData({ ...formData, contactEmail: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -569,13 +569,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => setFormData({ ...formData, accentColor: c.hex })}
                 className={`w-9 h-9 rounded-2xl flex items-center justify-center transition cursor-pointer ${
                   formData.accentColor === c.hex
-                    ? 'ring-3 ring-offset-2 ring-indigo-500 scale-105'
+                    ? 'ring-3 ring-offset-2 ring-lime-500 scale-105'
                     : 'hover:scale-105'
                 }`}
                 style={{ backgroundColor: c.hex }}
                 title={c.name}
               >
-                {formData.accentColor === c.hex && <Check className="w-4 h-4 text-white" />}
+                {formData.accentColor === c.hex && (
+                  <Check className={`w-4 h-4 ${c.hex.toUpperCase() === '#A3E635' ? 'text-[#050706]' : 'text-white'}`} />
+                )}
               </button>
             ))}
 
@@ -610,10 +612,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 enableEmailConfirmations: !formData.enableEmailConfirmations,
               })
             }
-            className="cursor-pointer text-indigo-600 p-1 shrink-0"
+            className="cursor-pointer text-lime-700 p-1 shrink-0"
           >
             {formData.enableEmailConfirmations ? (
-              <ToggleRight className="w-8 h-8 text-indigo-600" />
+              <ToggleRight className="w-8 h-8 text-lime-600" />
             ) : (
               <ToggleLeft className="w-8 h-8 text-gray-400" />
             )}
@@ -630,7 +632,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="text"
               value={formData.footerText}
               onChange={(e) => setFormData({ ...formData, footerText: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
             />
           </div>
         )}
@@ -640,22 +642,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {activeUid && (
         <form
           onSubmit={handleSaveLockConfig}
-          className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5"
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5 text-gray-900"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-                  <KeyRound className="w-5 h-5 text-indigo-600" />
+                  <KeyRound className="w-5 h-5 text-lime-700" />
                   Workspace Lock PIN & Auto-Lock Timer
                 </h3>
                 {hasActivePin ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
-                    <Lock className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-100 text-lime-900 border border-lime-300 rounded-full text-[11px] font-bold">
+                    <Lock className="w-3 h-3 text-lime-700" />
                     PIN Lock Enabled
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-100 text-slate-600 border border-slate-200 rounded-full text-[11px] font-bold">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F8FAF6] text-gray-600 border border-gray-200 rounded-full text-[11px] font-bold">
                     PIN Not Set
                   </span>
                 )}
@@ -680,7 +682,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="submit"
                 disabled={pinSaving}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
                 {pinSaving ? 'Saving...' : 'Save Lock Settings'}
@@ -701,7 +703,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value)}
                   placeholder={hasActivePin ? '•••• (leave blank to keep)' : 'e.g. 4829'}
-                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest"
+                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono tracking-widest"
                 />
                 <button
                   type="button"
@@ -725,19 +727,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={confirmPin}
                 onChange={(e) => setConfirmPin(e.target.value)}
                 placeholder={hasActivePin ? 'Re-enter new PIN' : 'Confirm PIN'}
-                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono tracking-widest"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                <Clock className="w-3.5 h-3.5 text-lime-700" />
                 Auto-Lock Timeout
               </label>
               <select
                 value={autoLockMinutes}
                 onChange={(e) => setAutoLockMinutes(Number(e.target.value))}
-                className="w-full px-4 py-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                className="w-full px-4 py-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 cursor-pointer"
               >
                 {AUTO_LOCK_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -789,19 +791,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* SECTION 3: DEDICATED GMAIL / OUTGOING SMTP CONFIGURATION */}
       <form
         onSubmit={handleSaveSMTP}
-        className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5"
+        className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5 text-gray-900"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-                <Mail className="w-5 h-5 text-indigo-600" />
+                <Mail className="w-5 h-5 text-lime-700" />
                 Gmail & Outgoing SMTP Server Configuration
               </h3>
               {verificationStatus === 'verified' && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-100 text-lime-900 border border-lime-300 rounded-full text-[11px] font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-lime-700" />
                   SMTP Active & Verified
                 </span>
               )}
@@ -812,8 +813,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               )}
               {verificationStatus === 'testing' && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-[11px] font-bold">
-                  <div className="w-3 h-3 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-50 text-lime-800 border border-lime-200 rounded-full text-[11px] font-bold">
+                  <div className="w-3 h-3 border-2 border-lime-700 border-t-transparent rounded-full animate-spin" />
                   Verifying...
                 </span>
               )}
@@ -836,16 +837,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               onClick={handleTestSMTP}
               disabled={smtpTesting}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-2xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-2xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
               {smtpTesting ? (
                 <>
-                  <div className="w-3.5 h-3.5 border-2 border-slate-700 border-t-transparent rounded-full animate-spin" />
+                  <div className="w-3.5 h-3.5 border-2 border-lime-700 border-t-transparent rounded-full animate-spin" />
                   Testing...
                 </>
               ) : (
                 <>
-                  <Send className="w-3.5 h-3.5" />
+                  <Send className="w-3.5 h-3.5 text-lime-700" />
                   Test Connection
                 </>
               )}
@@ -854,7 +855,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="submit"
               disabled={smtpSaving}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
               {smtpSaving ? 'Saving...' : 'Save SMTP Settings'}
@@ -879,18 +880,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        <div className="bg-indigo-50/80 border border-indigo-200/90 rounded-2xl p-4 text-xs text-indigo-950 space-y-1">
-          <div className="font-bold flex items-center gap-1.5 text-indigo-900">
-            <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+        <div className="bg-lime-50/80 border border-lime-200/90 rounded-2xl p-4 text-xs text-gray-900 space-y-1">
+          <div className="font-bold flex items-center gap-1.5 text-lime-800">
+            <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
             Gmail Credentials Guide
           </div>
-          <p className="text-indigo-900/90 leading-relaxed">
+          <p className="text-gray-700 leading-relaxed">
             For <strong>Gmail</strong>: Use Host{' '}
-            <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">
+            <code className="bg-lime-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-gray-900">
               smtp.gmail.com
             </code>{' '}
             and Port{' '}
-            <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">
+            <code className="bg-lime-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-gray-900">
               587
             </code>
             . Enter a <strong>16-character Google App Password</strong> as your password (generated in Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
@@ -907,7 +908,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               placeholder="smtp.gmail.com"
               value={smtpSettings.host}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, host: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -919,7 +920,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               placeholder="587"
               value={smtpSettings.port}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, port: Number(e.target.value) })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -937,7 +938,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   fromEmail: smtpSettings.fromEmail || e.target.value,
                 })
               }
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -955,7 +956,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
               value={smtpSettings.pass}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
               required={!smtpSettings.hasPassword}
             />
           </div>
@@ -969,7 +970,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               placeholder="Event Notifications"
               value={smtpSettings.fromName}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, fromName: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -983,7 +984,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               placeholder="you@gmail.com"
               value={smtpSettings.fromEmail}
               onChange={(e) => setSmtpSettings({ ...smtpSettings, fromEmail: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
               required
             />
           </div>
@@ -992,10 +993,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* SECTION 4: RBAC SIMULATOR (UNIVERSAL ADMIN ONLY) */}
       {isUniversalAdmin && (
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-4">
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-4 text-gray-900">
           <div>
             <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-indigo-600" />
+              <ShieldCheck className="w-5 h-5 text-lime-700" />
               Role-Based Access Control (RBAC) Simulator
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
@@ -1039,7 +1040,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }}
                 className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between ${
                   currentRole === item.role
-                    ? 'bg-indigo-50/80 border-indigo-500 ring-2 ring-indigo-500 shadow-xs'
+                    ? 'bg-lime-50/80 border-lime-500 ring-2 ring-lime-500 shadow-xs'
                     : 'bg-gray-50 hover:bg-gray-100 border-gray-200'
                 }`}
               >
@@ -1047,15 +1048,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-black text-xs text-gray-900">{item.title}</span>
                     {currentRole === item.role && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-indigo-600" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-lime-700" />
                     )}
                   </div>
                   <p className="text-[11px] text-gray-500 leading-relaxed">{item.desc}</p>
-                  <div className="text-[10px] text-indigo-600 font-mono font-semibold mt-1">
+                  <div className="text-[10px] text-lime-700 font-mono font-semibold mt-1">
                     {item.url}
                   </div>
                 </div>
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-indigo-700 mt-3 block">
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-lime-800 mt-3 block">
                   {currentRole === item.role ? 'Active Role' : 'Switch to this'}
                 </span>
               </button>
@@ -1065,11 +1066,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* SECTION 5: WORKSPACE DATA BACKUP & RECOVERY */}
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5">
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5 text-gray-900">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-gray-100">
           <div>
             <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-              <Save className="w-5 h-5 text-emerald-600" />
+              <Save className="w-5 h-5 text-lime-700" />
               Data Backup & Recovery System
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
@@ -1078,8 +1079,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] font-bold">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-100 text-lime-900 border border-lime-300 rounded-full text-[11px] font-bold">
+              <CheckCircle2 className="w-3.5 h-3.5 text-lime-700" />
               System Active
             </span>
           </div>
@@ -1094,10 +1095,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-5 bg-slate-50 rounded-2xl border border-gray-200 flex flex-col justify-between space-y-3">
+          <div className="p-5 bg-[#F8FAF6] rounded-2xl border border-lime-200/80 flex flex-col justify-between space-y-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-gray-900 mb-1">
-                <Download className="w-4 h-4 text-emerald-600" />
+                <Download className="w-4 h-4 text-lime-700" />
                 Export Workspace Data Backup
               </div>
               <p className="text-[11px] text-gray-500 leading-relaxed">
@@ -1108,17 +1109,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadBackup}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold shadow-xs transition active:scale-95 cursor-pointer"
             >
               <Download className="w-4 h-4" />
               Export JSON Backup
             </button>
           </div>
 
-          <div className="p-5 bg-slate-50 rounded-2xl border border-gray-200 flex flex-col justify-between space-y-3">
+          <div className="p-5 bg-[#F8FAF6] rounded-2xl border border-lime-200/80 flex flex-col justify-between space-y-3">
             <div>
               <div className="flex items-center gap-2 text-xs font-bold text-gray-900 mb-1">
-                <UploadCloud className="w-4 h-4 text-indigo-600" />
+                <UploadCloud className="w-4 h-4 text-lime-700" />
                 Restore Data from Backup
               </div>
               <p className="text-[11px] text-gray-500 leading-relaxed">
@@ -1130,11 +1131,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={restoring}
               onClick={() => restoreFileInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition active:scale-95 cursor-pointer disabled:opacity-50"
             >
               {restoring ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <div className="w-4 h-4 border-2 border-[#050706] border-t-transparent rounded-full animate-spin" />
                   Restoring Data...
                 </>
               ) : (
@@ -1199,12 +1200,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               setSavingAdminPasscode(false);
             }
           }}
-          className="bg-white rounded-3xl p-6 sm:p-8 border border-indigo-200/80 shadow-xs space-y-5"
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-lime-200/80 shadow-xs space-y-5 text-gray-900"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
             <div>
               <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
-                <KeyRound className="w-5 h-5 text-indigo-600" />
+                <KeyRound className="w-5 h-5 text-lime-700" />
                 Universal Admin Gateway Passcode
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
@@ -1231,7 +1232,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={adminNewPasscode}
                 onChange={(e) => setAdminNewPasscode(e.target.value)}
                 placeholder="Enter new admin passcode"
-                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
                 required
               />
             </div>
@@ -1244,7 +1245,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 value={adminConfirmPasscode}
                 onChange={(e) => setAdminConfirmPasscode(e.target.value)}
                 placeholder="Re-enter new admin passcode"
-                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
                 required
               />
             </div>
@@ -1254,7 +1255,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="submit"
               disabled={savingAdminPasscode || !adminNewPasscode.trim()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-2xl text-xs font-bold shadow-sm transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer"
             >
               <Lock className="w-4 h-4" />
               {savingAdminPasscode ? 'Updating...' : 'Save New Admin Passcode'}
@@ -1324,9 +1325,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmClearEmailLogs(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0D110E] hover:bg-[#1a221c] text-white border border-lime-500/30 text-xs font-bold rounded-xl transition cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3.5 h-3.5 text-[#A3E635]" />
                   Clear Email Logs
                 </button>
               ) : (
@@ -1338,7 +1339,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setConfirmClearEmailLogs(false);
                       showToast('Email delivery logs cleared successfully', 'info');
                     }}
-                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    className="px-3.5 py-2 bg-[#0D110E] hover:bg-[#1a221c] text-[#A3E635] text-xs font-bold rounded-xl transition cursor-pointer"
                   >
                     Confirm Clear Logs
                   </button>

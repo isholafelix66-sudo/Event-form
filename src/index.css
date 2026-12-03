@@ -23,3 +23,42 @@
 .animate-shake {
   animation: shake 0.4s ease-in-out;
 }
+
+/* Global text contrast enforcement: inputs, textareas, selects default to crisp dark text */
+input, select, textarea {
+  color: #111827;
+}
+
+/* White and light cards default to dark text so children never inherit white on white */
+.bg-white,
+.bg-gray-50,
+.bg-slate-50,
+.bg-lime-50 {
+  color: #111827;
+}
+
+/* Obsidian surfaces default to white text */
+.bg-\[\#050706\],
+.bg-\[\#0D110E\],
+.bg-black {
+  color: #ffffff;
+}
+
+/* Dark surface inputs keep pure white text */
+input[class*="bg-black"],
+input[class*="bg-[#050706]"],
+input[class*="bg-[#0D110E]"],
+input[class*="bg-white/"],
+input[class*="bg-zinc"],
+textarea[class*="bg-black"],
+textarea[class*="bg-[#050706]"],
+textarea[class*="bg-[#0D110E]"],
+textarea[class*="bg-white/"],
+textarea[class*="bg-zinc"],
+select[class*="bg-black"],
+select[class*="bg-[#050706]"],
+select[class*="bg-[#0D110E]"],
+select[class*="bg-white/"],
+select[class*="bg-zinc"] {
+  color: #ffffff !important;
+}

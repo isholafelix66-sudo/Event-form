@@ -206,28 +206,28 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Header */}
-      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-[#0D110E] rounded-3xl p-6 border border-lime-500/30 text-white shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-[#A3E635] font-bold text-xs uppercase tracking-wider mb-1">
             <UserCheck className="w-4 h-4" />
             Registration Agent Desk Mode
           </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+          <h1 className="text-2xl font-black text-white tracking-tight">
             Bulk Event Registration
           </h1>
-          <p className="text-xs text-gray-500 mt-1">
+          <p className="text-xs text-zinc-300 mt-1">
             Register multiple attendees and church delegates directly into specific event forms with instant pass generation.
           </p>
         </div>
 
         {/* Active Agent Badge */}
-        <div className="bg-indigo-50 border border-indigo-100 px-3.5 py-2 rounded-2xl flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+        <div className="bg-lime-50 border border-lime-200 px-3.5 py-2 rounded-2xl flex items-center gap-3">
+          <div className="w-9 h-9 rounded-full bg-[#A3E635] text-[#050706] flex items-center justify-center font-extrabold text-xs shadow-xs">
             {currentAgentName.charAt(0)}
           </div>
           <div>
-            <div className="text-[10px] font-bold text-indigo-950 uppercase tracking-wider">Active Agent</div>
-            <div className="text-xs font-bold text-indigo-700">{currentAgentName}</div>
+            <div className="text-[10px] font-bold text-gray-600 uppercase tracking-wider">Active Agent</div>
+            <div className="text-xs font-extrabold text-lime-900">{currentAgentName}</div>
           </div>
         </div>
       </div>
@@ -235,14 +235,14 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
       {successResults ? (
         /* Results Table / Summary Screen */
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-xs space-y-6">
-          <div className="text-center py-6 bg-emerald-50 rounded-3xl border border-emerald-100 space-y-2">
-            <div className="w-14 h-14 bg-emerald-100 border border-emerald-200 rounded-2xl flex items-center justify-center text-emerald-600 mx-auto">
+          <div className="text-center py-6 bg-lime-50 rounded-3xl border border-lime-200 space-y-2">
+            <div className="w-14 h-14 bg-[#A3E635] border border-lime-500/40 rounded-2xl flex items-center justify-center text-[#050706] mx-auto">
               <CheckCircle2 className="w-8 h-8" />
             </div>
-            <h2 className="text-2xl font-black text-emerald-950">
+            <h2 className="text-2xl font-black text-gray-900">
               Successfully Registered {successResults.responses.length} Attendees!
             </h2>
-            <p className="text-xs text-emerald-700 max-w-lg mx-auto leading-relaxed">
+            <p className="text-xs text-gray-700 max-w-lg mx-auto leading-relaxed">
               All entries have been saved under event <span className="font-bold underline">{successResults.formTitle}</span>. Please remind each registrant to check their email for updates and individual registration passes.
             </p>
           </div>
@@ -260,9 +260,9 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {successResults.responses.map((res) => (
-                  <tr key={res.id} className="hover:bg-slate-50 transition">
-                    <td className="px-4 py-3 font-mono font-black text-indigo-700">
+                {successResults.responses.map((res, idx) => (
+                  <tr key={`${res.id}-${idx}`} className="hover:bg-lime-50/40 transition">
+                    <td className="px-4 py-3 font-mono font-black text-lime-700 tabular-nums">
                       {res.reference}
                     </td>
                     <td className="px-4 py-3 font-bold text-gray-900">{res.fullName}</td>
@@ -272,7 +272,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                       {res.answers['Church / Ministry'] || '-'}
                     </td>
                     <td className="px-4 py-3">
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-lime-100 text-lime-800 border border-lime-200">
                         CONFIRMED
                       </span>
                     </td>
@@ -300,7 +300,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                     window.location.hash = 'responses';
                   }
                 }}
-                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 <Eye className="w-4 h-4" />
                 <span>View in Event Responses</span>
@@ -309,7 +309,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
 
             <button
               onClick={handleResetForMore}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-6 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Register Another Batch</span>
@@ -320,10 +320,10 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
         /* The Bulk Entry Grid Form */
         <form onSubmit={handleSubmitBulk} className="space-y-6">
           {/* Target Event Selection Banner */}
-          <div className="bg-white rounded-3xl p-5 border border-indigo-100 shadow-xs space-y-4">
+          <div className="bg-white rounded-3xl p-5 border border-lime-200 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-xl bg-lime-100 text-lime-800 flex items-center justify-center font-bold">
                   <Calendar className="w-4 h-4" />
                 </div>
                 <div>
@@ -339,7 +339,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
               <select
                 value={selectedFormId}
                 onChange={(e) => setSelectedFormId(e.target.value)}
-                className="w-full sm:w-80 px-4 py-2 text-xs font-bold bg-indigo-50/70 border border-indigo-200 rounded-xl focus:ring-2 focus:ring-indigo-500 text-indigo-950 cursor-pointer"
+                className="w-full sm:w-80 px-4 py-2 text-xs font-bold bg-lime-50/70 border border-lime-200 rounded-xl focus:ring-2 focus:ring-lime-500 text-gray-900 cursor-pointer"
                 required
               >
                 {forms.map((f) => (
@@ -353,16 +353,16 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
             {/* Event Overview Pill & Default Batch Church Input */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
               {activeForm && (
-                <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs space-y-1">
-                  <div className="font-bold text-slate-900">{activeForm.title}</div>
+                <div className="p-3 bg-[#F8FAF6] rounded-2xl border border-gray-200 text-xs space-y-1">
+                  <div className="font-bold text-gray-900">{activeForm.title}</div>
                   {activeForm.eventDate && (
-                    <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                      <Calendar className="w-3 h-3 text-indigo-500" />
+                    <div className="text-[11px] text-gray-500 flex items-center gap-1">
+                      <Calendar className="w-3 h-3 text-lime-700" />
                       <span>{new Date(activeForm.eventDate).toLocaleString()}</span>
                     </div>
                   )}
                   {activeForm.eventLocation && (
-                    <div className="text-[11px] text-slate-500 flex items-center gap-1 line-clamp-1">
+                    <div className="text-[11px] text-gray-500 flex items-center gap-1 line-clamp-1">
                       <MapPin className="w-3 h-3 text-rose-500" />
                       <span>{activeForm.eventLocation}</span>
                     </div>
@@ -381,19 +381,19 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                   placeholder="e.g. Grace Chapel (auto-fills below)"
                   value={batchChurch}
                   onChange={(e) => handleBatchChurchChange(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-amber-200 rounded-xl focus:ring-1 focus:ring-amber-500 focus:outline-none text-slate-900"
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-amber-200 rounded-xl focus:ring-1 focus:ring-amber-500 focus:outline-none text-gray-900"
                 />
               </div>
 
               {/* Optional Parent Reference for the entire batch */}
-              <div className="p-3 bg-indigo-50/70 rounded-2xl border border-indigo-200/80 text-xs space-y-1.5 md:col-span-2">
+              <div className="p-3 bg-lime-50/70 rounded-2xl border border-lime-200/80 text-xs space-y-1.5 md:col-span-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 font-bold text-indigo-950">
-                    <Users className="w-3.5 h-3.5 text-indigo-600" />
+                  <div className="flex items-center gap-1.5 font-bold text-gray-900">
+                    <Users className="w-3.5 h-3.5 text-lime-700" />
                     <span>Link Batch under Parent Account (Optional)</span>
                   </div>
                   {batchParentRef && (
-                    <span className="text-[10px] font-mono font-bold text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200">
+                    <span className="text-[10px] font-mono font-bold text-lime-800 bg-white px-2 py-0.5 rounded border border-lime-200">
                       Parent: {batchParentRef.toUpperCase()}
                     </span>
                   )}
@@ -403,17 +403,17 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                   placeholder="Enter Parent Registration Reference (e.g. EVT-2026-W301) to link this batch as dependents"
                   value={batchParentRef}
                   onChange={(e) => setBatchParentRef(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-indigo-200 rounded-xl focus:ring-1 focus:ring-indigo-500 focus:outline-none font-mono text-slate-900 uppercase tracking-wider"
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-lime-200 rounded-xl focus:ring-1 focus:ring-lime-500 focus:outline-none font-mono text-gray-900 uppercase tracking-wider"
                 />
               </div>
             </div>
           </div>
 
           {/* Attendee Batch Entries Table */}
-          <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+          <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4 text-gray-900">
             <div className="flex items-center justify-between pb-2 border-b border-gray-100">
               <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-indigo-600" />
+                <Users className="w-4 h-4 text-lime-700" />
                 <span className="text-xs font-black text-gray-900 uppercase tracking-wider">
                   Attendee Entry Rows
                 </span>
@@ -451,7 +451,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                       placeholder="Full Name *"
                       value={row.fullName}
                       onChange={(e) => handleRowChange(row.id, 'fullName', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-indigo-500 focus:outline-none font-semibold text-gray-900"
+                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-lime-500 focus:outline-none font-semibold text-gray-900"
                       required={idx === 0}
                     />
                   </div>
@@ -463,7 +463,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                       placeholder="Email Address *"
                       value={row.email}
                       onChange={(e) => handleRowChange(row.id, 'email', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-indigo-500 focus:outline-none text-gray-900"
+                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-lime-500 focus:outline-none text-gray-900"
                       required={idx === 0}
                     />
                   </div>
@@ -475,7 +475,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                       placeholder="Phone Number"
                       value={row.phone}
                       onChange={(e) => handleRowChange(row.id, 'phone', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-indigo-500 focus:outline-none text-gray-900"
+                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-lime-500 focus:outline-none text-gray-900"
                     />
                   </div>
 
@@ -486,7 +486,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
                       placeholder="Church / Ministry"
                       value={row.church}
                       onChange={(e) => handleRowChange(row.id, 'church', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-indigo-500 focus:outline-none text-gray-900 font-medium"
+                      className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-lime-500 focus:outline-none text-gray-900 font-medium"
                     />
                   </div>
 
@@ -511,7 +511,7 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
               <button
                 type="button"
                 onClick={handleAddRow}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 transition"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-lime-800 hover:text-lime-950 cursor-pointer px-3 py-1.5 rounded-xl bg-lime-50 hover:bg-lime-100 border border-lime-200 transition"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Attendee Row</span>
@@ -528,11 +528,11 @@ export const BulkRegistration: React.FC<BulkRegistrationProps> = ({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="inline-flex items-center gap-2 px-8 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 px-8 py-3.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-2xl text-xs font-extrabold shadow-sm transition cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <div className="w-4 h-4 border-2 border-[#050706] border-t-transparent rounded-full animate-spin" />
                   <span>Registering Batch...</span>
                 </>
               ) : (

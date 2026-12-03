@@ -11,7 +11,7 @@ import {
   where,
   arrayUnion,
 } from 'firebase/firestore';
-import { User } from 'firebase/auth';
+import { User, onAuthStateChanged } from 'firebase/auth';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   EventForm,
@@ -161,7 +161,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTagline: 'Multi-User Event Registration Platform',
   organizationName: 'Forgex Network Conferences',
   contactEmail: UNIVERSAL_ADMIN_EMAIL,
-  accentColor: '#4f46e5',
+  accentColor: '#A3E635',
   allowPublicRegistration: true,
   enableEmailConfirmations: true,
   footerText: 'Powered by Forgex Network • Multi-Tenant Event Platform',
@@ -178,243 +178,32 @@ export const DEFAULT_SMTP_SETTINGS: SMTPSettings = {
   hasPassword: false,
 };
 
-export const DEFAULT_WORSHIP_ENCOUNTER_FORM: EventForm = {
-  id: 'form-worship-encounter-3',
-  slug: 'worship-encounter-3',
-  title: 'Worship Encounter 3.0',
-  description: 'Official Worship Encounter 3.0 Registration & AI Help Desk. Theme: WORSHIP CULTURE (The Way of Life). Venue: Ijeru Baptist Church, Ogbomoso.',
-  status: 'published',
-  eventDate: '2026-11-13T22:00',
-  eventLocation: 'Ijeru Baptist Church, Ogbomoso',
-  coverImage: 'https://images.unsplash.com/photo-1548625361-18da87740f90?auto=format&fit=crop&w=1600&q=80',
-  themeColor: '#4f46e5',
-  accentColor: '#10b981',
-  fontFamily: 'sans',
-  confirmationMessage: 'Your registration for Worship Encounter 3.0 is confirmed! Keep your pass code handy for instant badge/wristband verification at Ijeru Baptist Church, Ogbomoso.',
-  ownerId: 'admin-1',
-  ownerEmail: 'isholafelix609@gmail.com',
-  createdAt: '2026-11-01T10:00:00Z',
-  updatedAt: '2026-11-13T18:00:00Z',
-  responseCount: 6,
-  maxAttendees: 1500,
-  questions: [
-    { id: 'q-name', type: 'short_answer', title: 'Full Name', placeholder: 'e.g. Samuel Adebayo', required: true },
-    { id: 'q-email', type: 'email', title: 'Email Address', placeholder: 'you@example.com', required: true },
-    { id: 'q-phone', type: 'phone', title: 'Phone / WhatsApp Number', placeholder: '+234 812 345 6789', required: true },
-    { id: 'q-church', type: 'short_answer', title: 'Church / Ministry Affiliation', placeholder: 'e.g. Ijeru Baptist Church', required: false },
-    { id: 'q-expectations', type: 'paragraph', title: 'Expectations for Worship Encounter 3.0', placeholder: 'What are you trusting God for at this gathering?', required: false },
-  ],
-};
+export const REAL_WORSHIP_ENCOUNTER_FORM_ID = 'form-1793969365917';
+export const REAL_WORSHIP_ENCOUNTER_SLUG = 'event-5917';
 
-export const DEFAULT_WORSHIP_ENCOUNTER_RESPONSES: FormResponse[] = [
-  {
-    id: 'resp-we3-01',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-9A2F',
-    fullName: 'Samuel Adebayo',
-    email: 'samuel.adebayo@example.com',
-    phone: '+234 803 123 4567',
-    answers: {
-      'q-name': 'Samuel Adebayo',
-      'q-email': 'samuel.adebayo@example.com',
-      'q-phone': '+234 803 123 4567',
-      'q-church': 'Ijeru Baptist Church',
-      'q-expectations': 'A profound personal spiritual renewal and intimacy with God.',
-    },
-    checkedIn: true,
-    checkedInAt: '2026-11-13T21:42:00Z',
-    checkedInBy: 'Fast-Track Door Check-In',
-    status: 'attended',
-    createdAt: '2026-11-02T14:20:00Z',
-  },
-  {
-    id: 'resp-we3-02',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-3B8E',
-    fullName: 'Grace Oladipo',
-    email: 'grace.oladipo@example.com',
-    phone: '+234 812 987 6543',
-    answers: {
-      'q-name': 'Grace Oladipo',
-      'q-email': 'grace.oladipo@example.com',
-      'q-phone': '+234 812 987 6543',
-      'q-church': 'Living Faith Church',
-      'q-expectations': 'Deep worship and fellowship with other believers.',
-    },
-    checkedIn: true,
-    checkedInAt: '2026-11-13T21:50:00Z',
-    checkedInBy: 'Fast-Track Door Check-In',
-    status: 'attended',
-    createdAt: '2026-11-04T09:15:00Z',
-  },
-  {
-    id: 'resp-we3-03',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-7C1D',
-    fullName: 'Emmanuel Ogundele',
-    email: 'emmanuel.ogundele@example.com',
-    phone: '+234 701 456 7890',
-    answers: {
-      'q-name': 'Emmanuel Ogundele',
-      'q-email': 'emmanuel.ogundele@example.com',
-      'q-phone': '+234 701 456 7890',
-      'q-church': 'RCCG Mount of Transfiguration',
-      'q-expectations': 'Miracles, signs, and deep understanding of Worship Culture.',
-    },
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: '2026-11-06T18:30:00Z',
-  },
-  {
-    id: 'resp-we3-04',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-4F9A',
-    fullName: 'Deborah Alabi',
-    email: 'deborah.alabi@example.com',
-    phone: '+234 905 321 0987',
-    answers: {
-      'q-name': 'Deborah Alabi',
-      'q-email': 'deborah.alabi@example.com',
-      'q-phone': '+234 905 321 0987',
-      'q-church': 'First Baptist Church, Ogbomoso',
-      'q-expectations': 'Expectant for transformation and true heartfelt worship.',
-    },
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: '2026-11-07T11:05:00Z',
-  },
-  {
-    id: 'resp-we3-05',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-8D2C',
-    fullName: 'Michael Babatunde',
-    email: 'michael.babatunde@example.com',
-    phone: '+234 816 654 3210',
-    answers: {
-      'q-name': 'Michael Babatunde',
-      'q-email': 'michael.babatunde@example.com',
-      'q-phone': '+234 816 654 3210',
-      'q-church': 'Christ Apostolic Church',
-      'q-expectations': 'Encountering God afresh in the gathering of the saints.',
-    },
-    checkedIn: true,
-    checkedInAt: '2026-11-13T22:05:00Z',
-    checkedInBy: 'Fast-Track Door Check-In',
-    status: 'attended',
-    createdAt: '2026-11-08T16:45:00Z',
-  },
-  {
-    id: 'resp-we3-06',
-    formId: 'form-worship-encounter-3',
-    formTitle: 'Worship Encounter 3.0',
-    formSlug: 'worship-encounter-3',
-    ownerId: 'admin-1',
-    ownerEmail: 'isholafelix609@gmail.com',
-    reference: 'EVT-2026-5E3B',
-    fullName: 'Joy Oluwaseun',
-    email: 'joy.oluwaseun@example.com',
-    phone: '+234 808 765 4321',
-    answers: {
-      'q-name': 'Joy Oluwaseun',
-      'q-email': 'joy.oluwaseun@example.com',
-      'q-phone': '+234 808 765 4321',
-      'q-church': 'New Covenant Fellowship',
-      'q-expectations': 'Worshiping without limitations.',
-    },
-    checkedIn: false,
-    status: 'confirmed',
-    createdAt: '2026-11-10T12:10:00Z',
-  },
+const FAKE_SEED_FORM_IDS = new Set(['form-worship-encounter-3']);
+const FAKE_SEED_RESPONSE_IDS = new Set([
+  'resp-we3-01',
+  'resp-we3-02',
+  'resp-we3-03',
+  'resp-we3-04',
+  'resp-we3-05',
+  'resp-we3-06',
+]);
+const FAKE_SEED_PASS_REFS = [
+  'EVT-2026-9A2F',
+  'EVT-2026-3B8E',
+  'EVT-2026-7C1D',
+  'EVT-2026-4F9A',
+  'EVT-2026-8D2C',
+  'EVT-2026-5E3B',
 ];
 
-export const DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS: PassLookup[] = DEFAULT_WORSHIP_ENCOUNTER_RESPONSES.map((r) => ({
-  reference: r.reference,
-  responseId: r.id,
-  formId: r.formId,
-  formSlug: r.formSlug,
-  formTitle: r.formTitle,
-  ownerId: r.ownerId || 'admin-1',
-  fullName: r.fullName,
-  parent_registration_id: null,
-  childReferences: [],
-  status: r.status,
-  checkedIn: r.checkedIn,
-  createdAt: r.createdAt,
-}));
-
-export const DEFAULT_WORSHIP_ENCOUNTER_KB: EventKnowledgeBase = {
-  eventId: 'form-worship-encounter-3',
-  eventSlug: 'worship-encounter-3',
-  eventTitle: 'Worship Encounter 3.0',
-  ownerId: 'admin-1',
-  overview: 'Worship Encounter 3.0 is a sacred gathering dedicated to authentic worship and fellowship under the theme: WORSHIP CULTURE (The Way of Life). Venue: Ijeru Baptist Church, Ogbomoso.',
-  venueDetails: 'Ijeru Baptist Church, Ogbomoso. Dedicated parking and ushering teams are on ground to welcome all attendees.',
-  scheduleDetails: 'Friday, November 13, 2026, commencing at 10:00 PM (Night Vigil). Doors open at 9:15 PM.',
-  dressCode: 'Modest, comfortable and respectful attire suitable for a sacred worship encounter.',
-  contactEmail: 'isholafelix609@gmail.com',
-  contactPhone: '+234 812 345 6789',
-  whatsappLink: 'https://wa.me/2348123456789',
-  fallbackMessage: 'For any inquiries regarding registration, transport, or special assistance, please contact the organizing team.',
-  sections: [
-    {
-      id: 'sec-theme',
-      title: 'The Theme: Worship Culture',
-      content: 'Worship is not merely a Sunday morning musical performance or isolated event—it is a lifestyle, an unceasing posture of the heart before our Creator. Worship Encounter 3.0 explores this foundational truth.',
-      order: 1,
-    },
-    {
-      id: 'sec-venue',
-      title: 'Location & Arrival Guidelines',
-      content: 'Venue: Ijeru Baptist Church, Ogbomoso. Fast-track check-in booths will be operating at all main sanctuary entrances. Present your pass code or QR upon arrival.',
-      order: 2,
-    },
-  ],
-  faqs: [
-    {
-      id: 'faq-1',
-      question: 'Is registration completely free?',
-      answer: 'Yes! Registration is 100% free of charge. However, registration is required for all attendees to facilitate security, name tagging, and comfortable hall seating.',
-      category: 'Registration',
-    },
-    {
-      id: 'faq-2',
-      question: 'Where is the venue located?',
-      answer: 'The event takes place at Ijeru Baptist Church, Ogbomoso. Prominent signage and protocol stewards will guide you from the main road.',
-      category: 'Venue',
-    },
-    {
-      id: 'faq-3',
-      question: 'Can I check in multiple family members or friends?',
-      answer: 'Yes! Group registrations generate unique individual pass codes for each attendee, making door check-in smooth and fast.',
-      category: 'Check-In',
-    },
-  ],
-  contacts: [
-    { id: 'c-1', type: 'email', label: 'Organizing Committee', value: 'isholafelix609@gmail.com' },
-    { id: 'c-2', type: 'whatsapp', label: 'Protocol Desk', value: '+234 812 345 6789', link: 'https://wa.me/2348123456789' },
-  ],
-  updatedAt: new Date().toISOString(),
-};
+function isPermissionDeniedError(err: any): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('permission-denied') || msg.includes('insufficient permissions');
+}
 
 function getScopeKey(ownerId?: string): string {
   return ownerId && ownerId.trim() ? ownerId.trim() : 'universal_admin';
@@ -456,110 +245,152 @@ class DatabaseService {
   private isProcessingQueue = false;
   private lastVisitTrackKey = '';
   private lastVisitTrackTs = 0;
+  private authRefreshListeners = new Set<() => void>();
+  private responsesPermissionDenied = false;
+  private permissionDeniedListeners = new Set<(denied: boolean) => void>();
 
   constructor() {
     this.initQueue();
-    this.ensureWorshipEncounterLocalSeed();
+    this.scrubFakeSeedWorshipData();
+    if (typeof window !== 'undefined') {
+      try {
+        onAuthStateChanged(auth, () => {
+          this.setResponsesPermissionDenied(false);
+          this.notifyAuthRefreshed();
+        });
+      } catch {
+        // ignore if auth unavailable
+      }
+    }
   }
 
-  ensureWorshipEncounterLocalSeed() {
+  getResponsesPermissionDenied(): boolean {
+    return this.responsesPermissionDenied;
+  }
+
+  private setResponsesPermissionDenied(denied: boolean) {
+    if (this.responsesPermissionDenied !== denied) {
+      this.responsesPermissionDenied = denied;
+      this.permissionDeniedListeners.forEach((cb) => {
+        try {
+          cb(denied);
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }
+
+  subscribeResponsesPermissionDenied(cb: (denied: boolean) => void): () => void {
+    this.permissionDeniedListeners.add(cb);
+    cb(this.responsesPermissionDenied);
+    return () => {
+      this.permissionDeniedListeners.delete(cb);
+    };
+  }
+
+  notifyAuthRefreshed(): void {
+    this.authRefreshListeners.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  scrubFakeSeedWorshipData() {
     try {
       for (const scope of ['universal_admin', 'admin-1']) {
         const storedForms = localStorage.getItem(`${LOCAL_FORMS_PREFIX}${scope}`);
-        const parsedForms: EventForm[] = storedForms ? JSON.parse(storedForms) : [];
-        if (!parsedForms.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-          const mergedForms = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...parsedForms];
-          localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(mergedForms));
-          this.formsByScope.set(scope, mergedForms);
+        if (storedForms) {
+          const parsedForms: EventForm[] = JSON.parse(storedForms);
+          const cleanedForms = parsedForms.filter((f) => f && !FAKE_SEED_FORM_IDS.has(f.id));
+          if (cleanedForms.length !== parsedForms.length) {
+            localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(cleanedForms));
+          }
+          this.formsByScope.set(scope, cleanedForms);
         }
 
         const storedResponses = localStorage.getItem(`${LOCAL_RESPONSES_PREFIX}${scope}`);
-        const parsedResponses: FormResponse[] = storedResponses ? JSON.parse(storedResponses) : [];
-        if (!parsedResponses.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-          const mergedResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...parsedResponses];
-          localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(mergedResponses));
-          this.responsesByScope.set(scope, mergedResponses);
+        if (storedResponses) {
+          const parsedResponses: FormResponse[] = JSON.parse(storedResponses);
+          const cleanedResponses = parsedResponses.filter(
+            (r) => r && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)
+          );
+          if (cleanedResponses.length !== parsedResponses.length) {
+            localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(cleanedResponses));
+          }
+          this.responsesByScope.set(scope, cleanedResponses);
         }
       }
+
+      localStorage.removeItem('eventform_kb_form-worship-encounter-3');
+      localStorage.removeItem('eventform_kb_worship-encounter-3');
+      for (const fakeRef of FAKE_SEED_PASS_REFS) {
+        localStorage.removeItem(`eventform_pass_lookup_${fakeRef}`);
+      }
     } catch {
-      // ignore
+      // ignore storage cleanup errors
     }
   }
 
-  async restoreWorshipEncounterData(): Promise<{ success: boolean; count: number; form: EventForm }> {
-    for (const scope of ['universal_admin', 'admin-1']) {
-      const existingForms = this.formsByScope.get(scope) || [];
-      const updatedForms = [
-        DEFAULT_WORSHIP_ENCOUNTER_FORM,
-        ...existingForms.filter((f) => f.id !== DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
-      ];
-      this.formsByScope.set(scope, updatedForms);
-      try {
-        localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(updatedForms));
-      } catch {}
+  async restoreWorshipEncounterData(): Promise<{
+    success: boolean;
+    count: number;
+    form: EventForm | null;
+    permissionDenied?: boolean;
+  }> {
+    this.scrubFakeSeedWorshipData();
 
-      const existingResponses = this.responsesByScope.get(scope) || [];
-      const otherResponses = existingResponses.filter((r) => r.formId !== DEFAULT_WORSHIP_ENCOUNTER_FORM.id);
-      const updatedResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...otherResponses];
-      this.responsesByScope.set(scope, updatedResponses);
-      try {
-        localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(updatedResponses));
-      } catch {}
+    let realForm: EventForm | null = null;
+    try {
+      const bySlug = await this.getFormBySlug(REAL_WORSHIP_ENCOUNTER_SLUG);
+      if (bySlug && !FAKE_SEED_FORM_IDS.has(bySlug.id)) {
+        realForm = bySlug;
+      }
+    } catch {
+      // continue to direct ID lookup
     }
 
-    try {
-      localStorage.setItem(
-        `eventform_kb_${DEFAULT_WORSHIP_ENCOUNTER_FORM.id}`,
-        JSON.stringify(DEFAULT_WORSHIP_ENCOUNTER_KB)
-      );
-      localStorage.setItem(
-        `eventform_kb_${DEFAULT_WORSHIP_ENCOUNTER_FORM.slug}`,
-        JSON.stringify(DEFAULT_WORSHIP_ENCOUNTER_KB)
-      );
-      for (const lookup of DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS) {
-        localStorage.setItem(`eventform_pass_lookup_${lookup.reference}`, JSON.stringify(lookup));
+    if (!realForm) {
+      try {
+        const snap = await getDoc(doc(db, 'forms', REAL_WORSHIP_ENCOUNTER_FORM_ID));
+        if (snap.exists()) {
+          realForm = snap.data() as EventForm;
+        }
+      } catch {
+        // ignore
       }
-    } catch {}
-
-    try {
-      await setDoc(
-        doc(db, 'forms', DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
-        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_FORM),
-        { merge: true }
-      );
-      await setDoc(
-        doc(db, 'knowledge_bases', DEFAULT_WORSHIP_ENCOUNTER_FORM.id),
-        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_KB),
-        { merge: true }
-      );
-      await setDoc(
-        doc(db, 'knowledge_bases', DEFAULT_WORSHIP_ENCOUNTER_FORM.slug),
-        cleanForFirestore(DEFAULT_WORSHIP_ENCOUNTER_KB),
-        { merge: true }
-      );
-
-      for (const resp of DEFAULT_WORSHIP_ENCOUNTER_RESPONSES) {
-        await setDoc(doc(db, 'responses', resp.id), cleanForFirestore(resp), { merge: true });
-        await setDoc(
-          doc(db, 'forms', DEFAULT_WORSHIP_ENCOUNTER_FORM.id, 'responses', resp.id),
-          cleanForFirestore(resp),
-          { merge: true }
-        ).catch(() => {});
-      }
-
-      for (const lookup of DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS) {
-        await setDoc(doc(db, 'pass_lookups', lookup.reference), cleanForFirestore(lookup), {
-          merge: true,
-        }).catch(() => {});
-      }
-    } catch (e) {
-      console.warn('Worship Encounter remote sync notice (local state restored):', e);
     }
+
+    const allForms = await this.getForms(undefined);
+    if (!realForm) {
+      realForm =
+        allForms.find(
+          (f) =>
+            f.id === REAL_WORSHIP_ENCOUNTER_FORM_ID ||
+            f.slug === REAL_WORSHIP_ENCOUNTER_SLUG ||
+            (f.title.toLowerCase().includes('worship') && !FAKE_SEED_FORM_IDS.has(f.id))
+        ) || null;
+    }
+
+    if (realForm) {
+      const currentForms = this.getScopedForms(undefined).filter((f) => !FAKE_SEED_FORM_IDS.has(f.id));
+      const mergedForms = [realForm, ...currentForms.filter((f) => f.id !== realForm!.id)];
+      this.setScopedForms(mergedForms, undefined);
+      await this.getKnowledgeBase(realForm.id).catch(() => null);
+    }
+
+    const targetFormId = realForm?.id || REAL_WORSHIP_ENCOUNTER_FORM_ID;
+    const realResponses = await this.getResponses(targetFormId, undefined);
+    this.notifyAuthRefreshed();
 
     return {
-      success: true,
-      count: DEFAULT_WORSHIP_ENCOUNTER_RESPONSES.length,
-      form: DEFAULT_WORSHIP_ENCOUNTER_FORM,
+      success: Boolean(realForm),
+      count: realResponses.length,
+      form: realForm,
+      permissionDenied: this.responsesPermissionDenied,
     };
   }
 
@@ -572,33 +403,22 @@ class DatabaseService {
     if (!this.formsByScope.has(scope)) {
       try {
         const stored = localStorage.getItem(`${LOCAL_FORMS_PREFIX}${scope}`);
-        let parsed: EventForm[] = stored ? JSON.parse(stored) : [];
-        if ((scope === 'universal_admin' || scope === 'admin-1') && !parsed.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-          parsed = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...parsed];
-        }
-        this.formsByScope.set(scope, parsed);
+        const parsed: EventForm[] = stored ? JSON.parse(stored) : [];
+        const cleaned = parsed.filter((f) => f && !FAKE_SEED_FORM_IDS.has(f.id));
+        this.formsByScope.set(scope, cleaned);
       } catch {
-        this.formsByScope.set(scope, (scope === 'universal_admin' || scope === 'admin-1') ? [DEFAULT_WORSHIP_ENCOUNTER_FORM] : []);
+        this.formsByScope.set(scope, []);
       }
     }
-    const current = this.formsByScope.get(scope) || [];
-    if ((scope === 'universal_admin' || scope === 'admin-1') && !current.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-      const augmented = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...current];
-      this.formsByScope.set(scope, augmented);
-      return augmented;
-    }
-    return current;
+    return this.formsByScope.get(scope) || [];
   }
 
   private setScopedForms(forms: EventForm[], ownerId?: string) {
     const scope = getScopeKey(ownerId);
-    let finalForms = forms;
-    if ((scope === 'universal_admin' || scope === 'admin-1') && !finalForms.some((f) => f.id === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-      finalForms = [DEFAULT_WORSHIP_ENCOUNTER_FORM, ...finalForms];
-    }
-    this.formsByScope.set(scope, finalForms);
+    const cleaned = forms.filter((f) => f && !FAKE_SEED_FORM_IDS.has(f.id));
+    this.formsByScope.set(scope, cleaned);
     try {
-      localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(finalForms));
+      localStorage.setItem(`${LOCAL_FORMS_PREFIX}${scope}`, JSON.stringify(cleaned));
     } catch {
       // quota fallback
     }
@@ -609,33 +429,26 @@ class DatabaseService {
     if (!this.responsesByScope.has(scope)) {
       try {
         const stored = localStorage.getItem(`${LOCAL_RESPONSES_PREFIX}${scope}`);
-        let parsed: FormResponse[] = stored ? JSON.parse(stored) : [];
-        if ((scope === 'universal_admin' || scope === 'admin-1') && !parsed.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-          parsed = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...parsed];
-        }
-        this.responsesByScope.set(scope, parsed);
+        const parsed: FormResponse[] = stored ? JSON.parse(stored) : [];
+        const cleaned = parsed.filter(
+          (r) => r && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)
+        );
+        this.responsesByScope.set(scope, cleaned);
       } catch {
-        this.responsesByScope.set(scope, (scope === 'universal_admin' || scope === 'admin-1') ? [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES] : []);
+        this.responsesByScope.set(scope, []);
       }
     }
-    const current = this.responsesByScope.get(scope) || [];
-    if ((scope === 'universal_admin' || scope === 'admin-1') && !current.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-      const augmented = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...current];
-      this.responsesByScope.set(scope, augmented);
-      return augmented;
-    }
-    return current;
+    return this.responsesByScope.get(scope) || [];
   }
 
   private setScopedResponses(responses: FormResponse[], ownerId?: string) {
     const scope = getScopeKey(ownerId);
-    let finalResponses = responses;
-    if ((scope === 'universal_admin' || scope === 'admin-1') && !finalResponses.some((r) => r.formId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id)) {
-      finalResponses = [...DEFAULT_WORSHIP_ENCOUNTER_RESPONSES, ...finalResponses];
-    }
-    this.responsesByScope.set(scope, finalResponses);
+    const cleaned = responses.filter(
+      (r) => r && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)
+    );
+    this.responsesByScope.set(scope, cleaned);
     try {
-      localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(finalResponses));
+      localStorage.setItem(`${LOCAL_RESPONSES_PREFIX}${scope}`, JSON.stringify(cleaned));
     } catch {
       // quota fallback
     }
@@ -1231,36 +1044,24 @@ class DatabaseService {
     }
 
     try {
-      const fSnap = await getDocs(collection(db, 'forms'));
-      fSnap.docs.forEach((d) => {
-        const f = d.data() as EventForm;
-        if (f?.id) formMap.set(f.id, f);
+      const realForms = await this.getForms(undefined);
+      realForms.forEach((f) => {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) formMap.set(f.id, f);
       });
     } catch {
       // ignore
     }
 
     try {
-      const rSnap = await getDocs(collection(db, 'responses'));
-      rSnap.docs.forEach((d) => {
-        const r = d.data() as FormResponse;
-        if (r?.id) responseMap.set(r.id, r);
+      const realResponses = await this.getResponses(undefined, undefined);
+      realResponses.forEach((r) => {
+        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+          responseMap.set(r.id, r);
+        }
       });
     } catch {
       // ignore
     }
-
-    // 3. Merge preserved local caches (including restored Worship Encounter 3.0)
-    this.getScopedForms(undefined).forEach((f) => {
-      if (f?.id && !formMap.has(f.id)) {
-        formMap.set(f.id, f);
-      }
-    });
-    this.getScopedResponses(undefined).forEach((r) => {
-      if (r?.id && !responseMap.has(r.id)) {
-        responseMap.set(r.id, r);
-      }
-    });
 
     // Ensure Universal Admin account metadata appears cleanly
     if (!userMap.has(UNIVERSAL_ADMIN_EMAIL.toLowerCase())) {
@@ -1601,7 +1402,7 @@ class DatabaseService {
           const data = await res.json();
           if (Array.isArray(data?.forms)) {
             data.forms.forEach((f: EventForm) => {
-              if (f?.id) mergedMap.set(f.id, f);
+              if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
             });
           }
         }
@@ -1610,45 +1411,82 @@ class DatabaseService {
       }
     }
 
-    try {
-      const q = ownerId
-        ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
-        : collection(db, 'forms');
-      const snap = await getDocs(q);
-      snap.docs.forEach((d) => {
-        const f = d.data() as EventForm;
-        if (f?.id) mergedMap.set(f.id, f);
-      });
-      this.getScopedForms(ownerId).forEach((f) => {
-        if (f?.id && !mergedMap.has(f.id)) mergedMap.set(f.id, f);
-      });
-      const sorted = Array.from(mergedMap.values()).sort(
-        (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
-      );
-      this.setScopedForms(sorted, ownerId);
-      return this.getScopedForms(ownerId);
-    } catch (err) {
-      console.warn('Using persistent local forms cache due to:', err);
-      this.getScopedForms(ownerId).forEach((f) => {
-        if (f?.id && !mergedMap.has(f.id)) mergedMap.set(f.id, f);
-      });
-      const fallbackList = Array.from(mergedMap.values()).sort(
-        (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
-      );
-      if (fallbackList.length > 0) this.setScopedForms(fallbackList, ownerId);
-      return this.getScopedForms(ownerId);
+    let fullQuerySucceeded = false;
+
+    if (ownerId) {
+      try {
+        const q = query(collection(db, 'forms'), where('ownerId', '==', ownerId));
+        const snap = await getDocs(q);
+        snap.docs.forEach((d) => {
+          const f = d.data() as EventForm;
+          if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+        });
+        fullQuerySucceeded = true;
+      } catch (err) {
+        console.warn('Scoped owner forms query notice:', err);
+      }
+    } else {
+      if (auth.currentUser) {
+        try {
+          const snap = await getDocs(collection(db, 'forms'));
+          snap.docs.forEach((d) => {
+            const f = d.data() as EventForm;
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+          });
+          fullQuerySucceeded = true;
+        } catch (err) {
+          console.warn('Unfiltered forms query fell back to published query:', err);
+        }
+      }
+
+      if (!fullQuerySucceeded) {
+        // Fetch published forms cleanly under public firestore.rules without tripping unfiltered permission checks
+        try {
+          const pubQ = query(collection(db, 'forms'), where('status', '==', 'published'));
+          const pubSnap = await getDocs(pubQ);
+          pubSnap.docs.forEach((d) => {
+            const f = d.data() as EventForm;
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+          });
+        } catch (err) {
+          console.warn('Published forms query notice:', err);
+        }
+
+        // Explicitly verify real Worship Encounter 2026 (event-5917) is included
+        if (!mergedMap.has(REAL_WORSHIP_ENCOUNTER_FORM_ID)) {
+          try {
+            const weSnap = await getDoc(doc(db, 'forms', REAL_WORSHIP_ENCOUNTER_FORM_ID));
+            if (weSnap.exists()) {
+              const weForm = weSnap.data() as EventForm;
+              if (weForm?.id && !FAKE_SEED_FORM_IDS.has(weForm.id)) {
+                mergedMap.set(weForm.id, weForm);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
     }
+
+    this.getScopedForms(ownerId).forEach((f) => {
+      if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !mergedMap.has(f.id)) {
+        mergedMap.set(f.id, f);
+      }
+    });
+
+    const sorted = Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
+    );
+    this.setScopedForms(sorted, ownerId);
+    return this.getScopedForms(ownerId);
   }
 
   getCachedForm(slugOrId: string, ownerId?: string): EventForm | null {
-    if (!slugOrId) return null;
+    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId)) return null;
     const scoped = this.getScopedForms(ownerId);
     const hit = scoped.find((f) => f.id === slugOrId || f.slug === slugOrId);
     if (hit) return hit;
-
-    if (slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id || slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.slug) {
-      return DEFAULT_WORSHIP_ENCOUNTER_FORM;
-    }
 
     // For public links, check any cached scope if same session previewing
     if (!ownerId) {
@@ -1661,7 +1499,7 @@ class DatabaseService {
   }
 
   async getFormBySlug(slugOrId: string, ownerId?: string): Promise<EventForm | null> {
-    if (!slugOrId) return null;
+    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId)) return null;
     const cached = this.getCachedForm(slugOrId, ownerId);
 
     // 1. Direct document ID read (works for public published docs AND owner's drafts)
@@ -1719,10 +1557,6 @@ class DatabaseService {
       } catch {
         // ignore
       }
-    }
-
-    if (slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.id || slugOrId === DEFAULT_WORSHIP_ENCOUNTER_FORM.slug) {
-      return DEFAULT_WORSHIP_ENCOUNTER_FORM;
     }
 
     return cached;
@@ -1879,6 +1713,14 @@ class DatabaseService {
 
   async getResponses(formId?: string, ownerId?: string): Promise<FormResponse[]> {
     const mergedMap = new Map<string, FormResponse>();
+    let hadPermissionError = false;
+    let topLevelSucceeded = false;
+
+    const addResponse = (r: FormResponse) => {
+      if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+        mergedMap.set(r.id, r);
+      }
+    };
 
     if (!ownerId && adminMemoryToken) {
       try {
@@ -1887,9 +1729,7 @@ class DatabaseService {
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data?.responses)) {
-            data.responses.forEach((r: FormResponse) => {
-              if (r?.id) mergedMap.set(r.id, r);
-            });
+            data.responses.forEach((r: FormResponse) => addResponse(r));
           }
         }
       } catch {
@@ -1897,6 +1737,7 @@ class DatabaseService {
       }
     }
 
+    // 1. Top-level responses collection
     try {
       const q = ownerId
         ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
@@ -1904,34 +1745,72 @@ class DatabaseService {
         ? query(collection(db, 'responses'), where('formId', '==', formId))
         : collection(db, 'responses');
       const snap = await getDocs(q);
-      snap.docs.forEach((d) => {
-        const r = d.data() as FormResponse;
-        if (r?.id) mergedMap.set(r.id, r);
-      });
-      this.getScopedResponses(ownerId).forEach((r) => {
-        if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
-      });
-      const sorted = Array.from(mergedMap.values()).sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      if (!formId || formId === 'all') {
-        this.setScopedResponses(sorted, ownerId);
-      }
-      const scoped = this.getScopedResponses(ownerId);
-      return formId && formId !== 'all' ? scoped.filter((r) => r.formId === formId) : scoped;
+      snap.docs.forEach((d) => addResponse(d.data() as FormResponse));
+      topLevelSucceeded = true;
     } catch (err) {
-      console.warn('Using local responses cache due to:', err);
-      this.getScopedResponses(ownerId).forEach((r) => {
-        if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
-      });
-      const cached = Array.from(mergedMap.values()).sort(
+      if (isPermissionDeniedError(err)) {
+        hadPermissionError = true;
+      } else {
+        console.warn('Top-level responses query notice:', err);
+      }
+    }
+
+    // 2. Subcollection forms/{formId}/responses (when authorized or top-level succeeded)
+    if (topLevelSucceeded || auth.currentUser) {
+      const targetSubFormIds =
+        formId && formId !== 'all'
+          ? [formId]
+          : Array.from(
+              new Set([
+                ...this.getScopedForms(ownerId).map((f) => f.id),
+                REAL_WORSHIP_ENCOUNTER_FORM_ID,
+              ])
+            ).slice(0, 20);
+
+      await Promise.all(
+        targetSubFormIds.map(async (fid) => {
+          try {
+            const subRef = collection(db, 'forms', fid, 'responses');
+            const subQ = ownerId ? query(subRef, where('ownerId', '==', ownerId)) : subRef;
+            const subSnap = await getDocs(subQ);
+            subSnap.docs.forEach((d) => addResponse(d.data() as FormResponse));
+          } catch (subErr) {
+            if (isPermissionDeniedError(subErr) && !topLevelSucceeded) {
+              hadPermissionError = true;
+            }
+          }
+        })
+      );
+    }
+
+    if (!ownerId) {
+      this.setResponsesPermissionDenied(hadPermissionError);
+    }
+
+    const existingCached = this.getScopedResponses(ownerId);
+    if (formId && formId !== 'all') {
+      // Merge existing cached items from OTHER forms so we don't wipe the full cache
+      const otherFormsResponses = existingCached.filter((r) => r.formId !== formId);
+      existingCached
+        .filter((r) => r.formId === formId)
+        .forEach((r) => {
+          if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
+        });
+      const combined = [...Array.from(mergedMap.values()), ...otherFormsResponses].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-      if ((!formId || formId === 'all') && cached.length > 0) {
-        this.setScopedResponses(cached, ownerId);
-      }
-      return formId && formId !== 'all' ? cached.filter((r) => r.formId === formId) : cached;
+      this.setScopedResponses(combined, ownerId);
+      return combined.filter((r) => r.formId === formId);
     }
+
+    existingCached.forEach((r) => {
+      if (r?.id && !mergedMap.has(r.id)) addResponse(r);
+    });
+    const sorted = Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    this.setScopedResponses(sorted, ownerId);
+    return sorted;
   }
 
   async deleteResponse(responseId: string, ownerId?: string): Promise<boolean> {
@@ -2014,10 +1893,6 @@ class DatabaseService {
     } catch {
       // fallback to authenticated query if signed in
     }
-
-    // Default Worship Encounter 3.0 Pass Lookups Fallback
-    const defaultHit = DEFAULT_WORSHIP_ENCOUNTER_LOOKUPS.find((l) => l.reference === cleanRef);
-    if (defaultHit) return defaultHit;
 
     if (auth.currentUser) {
       try {
@@ -2627,26 +2502,96 @@ class DatabaseService {
   subscribeForms(callback: (forms: EventForm[]) => void, ownerId?: string): () => void {
     callback(this.getScopedForms(ownerId));
 
-    try {
-      const q = ownerId
-        ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
-        : collection(db, 'forms');
-      return onSnapshot(
-        q,
-        (snap) => {
-          const forms = snap.docs.map((d) => d.data() as EventForm);
-          forms.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
-          this.setScopedForms(forms, ownerId);
-          callback(this.getScopedForms(ownerId));
-        },
-        (err) => {
-          console.warn('Real-time forms listener notice:', err);
-          callback(this.getScopedForms(ownerId));
+    let activeUnsubs: Array<() => void> = [];
+    let isDisposed = false;
+
+    const cleanupSnapshots = () => {
+      activeUnsubs.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore
         }
+      });
+      activeUnsubs = [];
+    };
+
+    const mergeAndEmit = (incomingForms: EventForm[]) => {
+      if (isDisposed) return;
+      const mergedMap = new Map<string, EventForm>();
+      incomingForms.forEach((f) => {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+      });
+      this.getScopedForms(ownerId).forEach((f) => {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !mergedMap.has(f.id)) {
+          mergedMap.set(f.id, f);
+        }
+      });
+      const sorted = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
       );
-    } catch {
-      return () => {};
-    }
+      this.setScopedForms(sorted, ownerId);
+      callback(sorted);
+    };
+
+    const attach = () => {
+      cleanupSnapshots();
+      if (isDisposed) return;
+
+      // Always hydrate via getForms (covers /api/admin/overview + explicit real event-5917 check)
+      this.getForms(ownerId)
+        .then((list) => {
+          if (!isDisposed) callback(list);
+        })
+        .catch(() => {});
+
+      try {
+        const useUnfiltered = !ownerId && Boolean(auth.currentUser);
+        const primaryQ = ownerId
+          ? query(collection(db, 'forms'), where('ownerId', '==', ownerId))
+          : useUnfiltered
+          ? collection(db, 'forms')
+          : query(collection(db, 'forms'), where('status', '==', 'published'));
+
+        const unsubPrimary = onSnapshot(
+          primaryQ,
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as EventForm);
+            mergeAndEmit(list);
+          },
+          (err) => {
+            console.warn('Real-time forms listener notice:', err);
+            if (useUnfiltered && isPermissionDeniedError(err)) {
+              const pubQ = query(collection(db, 'forms'), where('status', '==', 'published'));
+              const unsubPub = onSnapshot(
+                pubQ,
+                (pubSnap) => {
+                  mergeAndEmit(pubSnap.docs.map((d) => d.data() as EventForm));
+                },
+                () => {
+                  if (!isDisposed) callback(this.getScopedForms(ownerId));
+                }
+              );
+              activeUnsubs.push(unsubPub);
+            } else if (!isDisposed) {
+              callback(this.getScopedForms(ownerId));
+            }
+          }
+        );
+        activeUnsubs.push(unsubPrimary);
+      } catch {
+        // ignore listener setup error
+      }
+    };
+
+    attach();
+    this.authRefreshListeners.add(attach);
+
+    return () => {
+      isDisposed = true;
+      this.authRefreshListeners.delete(attach);
+      cleanupSnapshots();
+    };
   }
 
   subscribeResponses(
@@ -2658,26 +2603,115 @@ class DatabaseService {
       formId && formId !== 'all' ? items.filter((r) => r.formId === formId) : items;
     callback(filterFn(this.getScopedResponses(ownerId)));
 
-    try {
-      const q = ownerId
-        ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
-        : collection(db, 'responses');
-      return onSnapshot(
-        q,
-        (snap) => {
-          const list = snap.docs.map((d) => d.data() as FormResponse);
-          list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-          this.setScopedResponses(list, ownerId);
-          callback(filterFn(this.getScopedResponses(ownerId)));
-        },
-        (err) => {
-          console.warn('Real-time responses listener notice:', err);
-          callback(filterFn(this.getScopedResponses(ownerId)));
+    let activeUnsubs: Array<() => void> = [];
+    let isDisposed = false;
+
+    const cleanupSnapshots = () => {
+      activeUnsubs.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore
         }
+      });
+      activeUnsubs = [];
+    };
+
+    const mergeAndEmit = (incoming: FormResponse[]) => {
+      if (isDisposed) return;
+      const mergedMap = new Map<string, FormResponse>();
+      this.getScopedResponses(ownerId).forEach((r) => {
+        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+          mergedMap.set(r.id, r);
+        }
+      });
+      incoming.forEach((r) => {
+        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+          mergedMap.set(r.id, r);
+        }
+      });
+      const sorted = Array.from(mergedMap.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-    } catch {
-      return () => {};
-    }
+      this.setScopedResponses(sorted, ownerId);
+      callback(filterFn(sorted));
+    };
+
+    const attach = () => {
+      cleanupSnapshots();
+      if (isDisposed) return;
+
+      this.getResponses(formId, ownerId)
+        .then((list) => {
+          if (!isDisposed) callback(list);
+        })
+        .catch(() => {});
+
+      try {
+        const q = ownerId
+          ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
+          : formId && formId !== 'all'
+          ? query(collection(db, 'responses'), where('formId', '==', formId))
+          : collection(db, 'responses');
+
+        const unsubTop = onSnapshot(
+          q,
+          (snap) => {
+            if (!ownerId) this.setResponsesPermissionDenied(false);
+            mergeAndEmit(snap.docs.map((d) => d.data() as FormResponse));
+          },
+          (err) => {
+            console.warn('Real-time responses listener notice:', err);
+            if (!ownerId && isPermissionDeniedError(err)) {
+              this.setResponsesPermissionDenied(true);
+            }
+            if (!isDisposed) {
+              callback(filterFn(this.getScopedResponses(ownerId)));
+            }
+          }
+        );
+        activeUnsubs.push(unsubTop);
+
+        if (auth.currentUser) {
+          const subFormIds =
+            formId && formId !== 'all'
+              ? [formId]
+              : Array.from(
+                  new Set([
+                    ...this.getScopedForms(ownerId).map((f) => f.id),
+                    REAL_WORSHIP_ENCOUNTER_FORM_ID,
+                  ])
+                ).slice(0, 12);
+
+          subFormIds.forEach((fid) => {
+            const subRef = collection(db, 'forms', fid, 'responses');
+            const subQ = ownerId ? query(subRef, where('ownerId', '==', ownerId)) : subRef;
+            const unsubSub = onSnapshot(
+              subQ,
+              (snap) => {
+                if (!ownerId) this.setResponsesPermissionDenied(false);
+                mergeAndEmit(snap.docs.map((d) => d.data() as FormResponse));
+              },
+              () => {
+                // ignore individual subcollection error
+              }
+            );
+            activeUnsubs.push(unsubSub);
+          });
+        }
+      } catch {
+        // ignore listener setup error
+      }
+    };
+
+    attach();
+    this.authRefreshListeners.add(attach);
+
+    return () => {
+      isDisposed = true;
+      this.authRefreshListeners.delete(attach);
+      cleanupSnapshots();
+    };
   }
 
   subscribeEmailLogs(callback: (logs: EmailLog[]) => void, ownerId?: string): () => void {

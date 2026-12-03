@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Lock, KeyRound, Eye, EyeOff, ArrowRight, LogOut, AlertTriangle, Clock, Mail, ShieldCheck, Check } from 'lucide-react';
 import { hashWorkspacePin, dbService } from '../services/db';
 import { useToast } from '../context/ToastContext';
+import { BrandLogo } from './BrandLogo';
 
 interface UserWorkspaceLockModalProps {
   isOpen: boolean;
@@ -186,36 +187,37 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/90 backdrop-blur-md">
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.22 }}
-        className={`bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 relative overflow-hidden ${
+        className={`bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-lime-200/80 relative overflow-hidden ${
           errorShake ? 'animate-shake ring-2 ring-rose-500' : ''
         }`}
       >
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-indigo-600 via-violet-600 to-sky-500" />
+        <div className="absolute top-0 left-0 right-0 h-1.5 bg-[#A3E635]" />
 
         <div className="flex flex-col items-center text-center space-y-3 pt-2">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shadow-inner">
-            <Lock className="w-8 h-8" />
+          <BrandLogo variant="light" size="sm" />
+          <div className="w-14 h-14 rounded-2xl bg-lime-50 border border-lime-200 text-lime-700 flex items-center justify-center shadow-inner">
+            <Lock className="w-7 h-7" />
           </div>
 
           <div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold uppercase tracking-wider mb-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-lime-50 border border-lime-200 text-lime-800 text-[11px] font-bold uppercase tracking-wider mb-2">
               <KeyRound className="w-3.5 h-3.5" />
               Workspace Screen Lock
             </span>
-            <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+            <h2 className="text-2xl font-black text-gray-900 tracking-tight">
               Enter Your PIN to Unlock
             </h2>
-            <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto leading-relaxed">
-              Signed in as <strong className="text-slate-800">{userDisplayName || userEmail}</strong>
+            <p className="text-xs text-gray-500 mt-1 max-w-xs mx-auto leading-relaxed">
+              Signed in as <strong className="text-gray-800">{userDisplayName || userEmail}</strong>
               {userDisplayName && userEmail ? ` (${userEmail})` : ''}
             </p>
             {lockAutoMinutes > 0 && (
-              <div className="inline-flex items-center gap-1 text-[11px] text-slate-400 mt-1.5 font-medium">
+              <div className="inline-flex items-center gap-1 text-[11px] text-gray-400 mt-1.5 font-medium">
                 <Clock className="w-3 h-3" />
                 <span>Auto-lock configured for {lockAutoMinutes} min inactivity</span>
               </div>
@@ -234,7 +236,7 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
                   Workspace Lock PIN
                 </label>
                 {cooldownSeconds > 0 && (
@@ -253,7 +255,7 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
                   placeholder="Enter your PIN"
                   disabled={cooldownSeconds > 0 || isVerifying}
                   autoFocus
-                  className="w-full px-4 py-3 text-center text-lg bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-[0.35em] text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                  className="w-full px-4 py-3 text-center text-lg bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono tracking-[0.35em] text-gray-900 disabled:bg-gray-100 disabled:text-gray-400"
                   required
                 />
                 <button
@@ -261,7 +263,7 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
                   onClick={() => setShowPin((prev) => !prev)}
                   disabled={cooldownSeconds > 0 || isVerifying}
                   aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer disabled:opacity-40"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer disabled:opacity-40"
                 >
                   {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -271,7 +273,7 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
             <button
               type="submit"
               disabled={cooldownSeconds > 0 || isVerifying || !pin.trim()}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-3 px-4 bg-[#A3E635] hover:bg-[#96D926] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-[#050706] rounded-xl text-sm font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer flex items-center justify-center gap-2"
             >
               <span>{isVerifying ? 'Verifying...' : 'Unlock Workspace'}</span>
               {!isVerifying && <ArrowRight className="w-4 h-4" />}
@@ -280,20 +282,20 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
         ) : (
           <form onSubmit={handleConfirmPinReset} className="mt-6 space-y-4">
             {activeResetCode && (
-              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-indigo-800">
+              <div className="p-3 rounded-xl bg-lime-50 border border-lime-200 text-lime-950 text-xs space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-lime-800">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
                   <span>Verification Code Dispatched</span>
                 </div>
-                <p className="text-[11px] text-slate-600">
-                  Code sent to <strong className="text-slate-900">{userEmail}</strong>. Demo code:{' '}
-                  <strong className="font-mono text-indigo-700 font-bold">{activeResetCode}</strong>
+                <p className="text-[11px] text-gray-600">
+                  Code sent to <strong className="text-gray-900">{userEmail}</strong>. Demo code:{' '}
+                  <strong className="font-mono text-lime-800 font-bold">{activeResetCode}</strong>
                 </p>
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                 6-Digit Email Code
               </label>
               <input
@@ -302,13 +304,13 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
                 value={resetCodeInput}
                 onChange={(e) => setResetCodeInput(e.target.value)}
                 placeholder="Enter 6-digit code"
-                className="w-full px-4 py-2.5 text-center text-base bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-widest text-slate-900"
+                className="w-full px-4 py-2.5 text-center text-base bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono tracking-widest text-gray-900"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                 New PIN (4–8 Digits)
               </label>
               <div className="relative">
@@ -319,13 +321,13 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
                   value={newPinInput}
                   onChange={(e) => setNewPinInput(e.target.value)}
                   placeholder="Set new PIN"
-                  className="w-full px-4 py-2.5 text-center text-base bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono tracking-[0.25em] text-slate-900"
+                  className="w-full px-4 py-2.5 text-center text-base bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono tracking-[0.25em] text-gray-900"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowNewPin((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
                 >
                   {showNewPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -335,7 +337,7 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
             <button
               type="submit"
               disabled={resetSubmitting || !resetCodeInput.trim() || !newPinInput.trim()}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-50 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-3 px-4 bg-[#A3E635] hover:bg-[#96D926] active:scale-[0.99] disabled:opacity-50 text-[#050706] rounded-xl text-sm font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer flex items-center justify-center gap-2"
             >
               <span>{resetSubmitting ? 'Updating PIN...' : 'Verify Code & Set New PIN'}</span>
               <Check className="w-4 h-4" />
@@ -343,12 +345,12 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
           </form>
         )}
 
-        <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col items-center gap-2.5 text-center">
+        <div className="mt-5 pt-4 border-t border-gray-100 flex flex-col items-center gap-2.5 text-center">
           {!isResettingPin ? (
             <button
               type="button"
               onClick={handleRequestPinResetCode}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-lime-700 hover:text-lime-900 transition cursor-pointer"
             >
               <Mail className="w-3.5 h-3.5" />
               <span>Forgot PIN? Reset with Code on Email</span>

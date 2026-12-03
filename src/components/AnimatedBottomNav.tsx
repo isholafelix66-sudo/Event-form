@@ -1,26 +1,21 @@
-import React, { useRef, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import React from 'react';
 import { LucideIcon } from 'lucide-react';
 import { UserRole } from '../types';
 import {
-  Sparkles,
-  Layers,
-  Plus,
-  Users,
+  Home,
+  CalendarDays,
+  BarChart3,
   QrCode,
+  Headphones,
   UserCheck,
-  Mail,
-  Settings,
-  HelpCircle,
-  Shield,
-  LifeBuoy,
+  Users,
+  Layers,
 } from 'lucide-react';
 
 export interface NavTabItem {
   id: string;
   label: string;
   icon: LucideIcon;
-  isAction?: boolean;
 }
 
 interface AnimatedBottomNavProps {
@@ -28,109 +23,82 @@ interface AnimatedBottomNavProps {
   onTabChange: (tabId: string) => void;
   currentRole: UserRole;
   isUniversalAdmin?: boolean;
-  onOpenMoreMenu?: () => void;
-  accentColor?: string;
 }
 
 export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
   activeTab,
   onTabChange,
   currentRole,
-  isUniversalAdmin = false,
 }) => {
-  const scrollRef = useRef<HTMLDivElement>(null);
-
   let items: NavTabItem[] = [];
 
   if (currentRole === 'agent') {
     items = [
       { id: 'bulk', label: 'Bulk Reg', icon: UserCheck },
       { id: 'responses', label: 'Responses', icon: Users },
+      { id: 'support', label: 'Support', icon: Headphones },
     ];
   } else if (currentRole === 'checkin_officer') {
-    items = [{ id: 'checkin', label: 'Fast Check-In', icon: QrCode }];
+    items = [
+      { id: 'checkin', label: 'Check-In', icon: QrCode },
+      { id: 'support', label: 'Support', icon: Headphones },
+    ];
   } else if (currentRole === 'event_officer') {
     items = [
-      { id: 'forms', label: 'Event Forms', icon: Layers },
-      { id: 'responses', label: 'Responses', icon: Users },
+      { id: 'forms', label: 'Events', icon: Layers },
+      { id: 'responses', label: 'Responses', icon: BarChart3 },
+      { id: 'support', label: 'Support', icon: Headphones },
     ];
   } else {
     items = [
-      { id: 'overview', label: 'Overview', icon: Sparkles },
-      ...(isUniversalAdmin ? [{ id: 'users', label: 'Users', icon: Shield }] : []),
-      { id: 'forms', label: 'My Forms', icon: Layers },
-      { id: 'builder', label: 'Create Form', icon: Plus, isAction: true },
-      { id: 'responses', label: 'Responses', icon: Users },
-      { id: 'checkin', label: 'Check-In Desk', icon: QrCode },
-      { id: 'bulk', label: 'Bulk Reg', icon: UserCheck },
-      ...(isUniversalAdmin ? [{ id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle }] : []),
-      { id: 'email', label: 'Email Centre', icon: Mail },
-      { id: 'support', label: 'Support', icon: LifeBuoy },
-      { id: 'settings', label: 'Settings', icon: Settings },
+      { id: 'overview', label: 'Dashboard', icon: Home },
+      { id: 'forms', label: 'Events', icon: CalendarDays },
+      { id: 'responses', label: 'Analytics', icon: BarChart3 },
+      { id: 'checkin', label: 'Check-In', icon: QrCode },
+      { id: 'support', label: 'Support', icon: Headphones },
     ];
   }
 
-  useEffect(() => {
-    if (scrollRef.current) {
-      const activeElement = scrollRef.current.querySelector('[data-active="true"]');
-      if (activeElement) {
-        activeElement.scrollIntoView({
-          behavior: 'smooth',
-          block: 'nearest',
-          inline: 'center',
-        });
-      }
-    }
-  }, [activeTab]);
-
   return (
-    <div className="md:hidden fixed bottom-3 left-3 right-3 z-40 pointer-events-auto select-none">
-      <div className="relative bg-slate-950/95 backdrop-blur-xl border border-slate-800/90 text-white rounded-2xl shadow-2xl p-1.5">
-        <div className="absolute left-0 top-0 bottom-0 w-4 bg-gradient-to-r from-slate-950 to-transparent z-10 pointer-events-none rounded-l-2xl" />
-        <div className="absolute right-0 top-0 bottom-0 w-4 bg-gradient-to-l from-slate-950 to-transparent z-10 pointer-events-none rounded-r-2xl" />
+    <nav
+      aria-label="Mobile navigation"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0A0D0B]/95 backdrop-blur-xl border-t border-white/10 pb-[env(safe-area-inset-bottom)] select-none shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
+    >
+      <div
+        className="grid items-stretch max-w-lg mx-auto"
+        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      >
+        {items.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTab === item.id;
 
-        <div
-          ref={scrollRef}
-          className="flex items-center gap-1.5 overflow-x-auto scrollbar-none px-1 py-0.5 max-w-full"
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-        >
-          {items.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-active={isActive ? 'true' : 'false'}
-                onClick={() => onTabChange(item.id)}
-                className={`relative flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 transition-all duration-200 cursor-pointer focus:outline-none active:scale-95 ${
-                  isActive
-                    ? 'bg-gradient-to-r from-indigo-600 via-indigo-600 to-indigo-500 text-white shadow-md border border-indigo-400/30'
-                    : item.isAction
-                    ? 'bg-indigo-950/70 text-indigo-300 hover:bg-indigo-900/80 border border-indigo-800/50'
-                    : 'bg-slate-900/80 hover:bg-slate-800/90 text-slate-300 hover:text-white border border-slate-800/50'
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onTabChange(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 px-1 text-[11px] transition-colors cursor-pointer focus:outline-none active:scale-95 ${
+                isActive
+                  ? 'text-[#A3E635] font-bold bg-gradient-to-b from-[#A3E635]/15 via-[#A3E635]/5 to-transparent'
+                  : 'text-zinc-400 hover:text-zinc-200 font-medium'
+              }`}
+            >
+              {isActive && (
+                <span className="absolute top-0 left-2 right-2 h-[3px] rounded-b-full bg-[#A3E635] shadow-[0_0_10px_rgba(163,230,53,0.75)]" />
+              )}
+              <Icon
+                className={`w-5 h-5 shrink-0 transition-transform ${
+                  isActive ? 'text-[#A3E635] scale-105 stroke-[2.2]' : 'text-zinc-400 stroke-[1.8]'
                 }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 transition-transform ${
-                    isActive ? 'scale-110 text-white stroke-[2.2]' : 'text-slate-400 stroke-[1.8]'
-                  }`}
-                />
-                <span className="whitespace-nowrap tracking-tight">{item.label}</span>
-
-                {isActive && (
-                  <motion.div
-                    layoutId="activeDockGlow"
-                    className="absolute inset-0 rounded-xl bg-indigo-500/20 pointer-events-none"
-                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
+              />
+              <span className="truncate max-w-full tracking-tight leading-none">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </nav>
   );
 };

@@ -12,6 +12,18 @@ import {
   MailCheck,
   Download
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
+
+const isLightHex = (hex?: string): boolean => {
+  if (!hex) return false;
+  const cleaned = hex.replace('#', '').trim();
+  if (cleaned.length !== 6) return false;
+  const r = parseInt(cleaned.substring(0, 2), 16);
+  const g = parseInt(cleaned.substring(2, 4), 16);
+  const b = parseInt(cleaned.substring(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65;
+};
 
 interface TicketPassProps {
   response: FormResponse;
@@ -131,51 +143,70 @@ export const TicketPass: React.FC<TicketPassProps> = ({
         className="bg-white rounded-3xl shadow-xl border border-gray-200/80 overflow-hidden relative"
       >
         {/* Top Header Banner */}
-        <div
-          className="p-6 text-white relative overflow-hidden"
-          style={{
-            backgroundColor: form?.themeColor || '#4f46e5',
-            backgroundImage: form?.coverImage
-              ? `linear-gradient(rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0.8)), url(${form.coverImage})`
-              : undefined,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-          }}
-        >
-          <div className="flex items-center justify-between mb-4">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/20 backdrop-blur-md text-white border border-white/20">
-              <Ticket className="w-3.5 h-3.5" />
-              OFFICIAL EVENT PASS
-            </span>
-            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500 text-white shadow-2xs">
-              {response.status}
-            </span>
-          </div>
-
-          <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white mb-2 leading-snug">
-            {response.formTitle}
-          </h3>
-
-          <div className="flex flex-col gap-1.5 text-xs text-white/90 font-medium">
-            {form?.eventDate && (
-              <div className="flex items-center gap-2">
-                <Calendar className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>
-                  {new Date(form.eventDate).toLocaleString('en-US', {
-                    dateStyle: 'full',
-                    timeStyle: 'short',
-                  })}
+        {(() => {
+          const bannerBg = form?.themeColor || '#A3E635';
+          const hasCover = !!form?.coverImage;
+          const useDarkBannerText = !hasCover && isLightHex(bannerBg);
+          return (
+            <div
+              className={`p-6 relative overflow-hidden ${useDarkBannerText ? 'text-[#050706]' : 'text-white'}`}
+              style={{
+                backgroundColor: bannerBg,
+                backgroundImage: hasCover
+                  ? `linear-gradient(rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0.8)), url(${form.coverImage})`
+                  : undefined,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }}
+            >
+              <div className="flex items-center justify-between mb-4">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold backdrop-blur-md border ${
+                    useDarkBannerText
+                      ? 'bg-[#050706]/10 border-[#050706]/15 text-[#050706]'
+                      : 'bg-white/20 border-white/20 text-white'
+                  }`}
+                >
+                  <Ticket className="w-3.5 h-3.5" />
+                  OFFICIAL EVENT PASS
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider shadow-2xs ${
+                    useDarkBannerText
+                      ? 'bg-[#050706] text-[#A3E635]'
+                      : 'bg-emerald-500 text-white'
+                  }`}
+                >
+                  {response.status}
                 </span>
               </div>
-            )}
-            {form?.eventLocation && (
-              <div className="flex items-center gap-2">
-                <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>{form.eventLocation}</span>
+
+              <h3 className={`text-xl sm:text-2xl font-black tracking-tight mb-2 leading-snug ${useDarkBannerText ? 'text-[#050706]' : 'text-white'}`}>
+                {response.formTitle}
+              </h3>
+
+              <div className={`flex flex-col gap-1.5 text-xs font-medium ${useDarkBannerText ? 'text-[#050706]/85' : 'text-white/90'}`}>
+                {form?.eventDate && (
+                  <div className="flex items-center gap-2">
+                    <Calendar className={`w-3.5 h-3.5 shrink-0 ${useDarkBannerText ? 'text-[#050706]' : 'text-[#A3E635]'}`} />
+                    <span>
+                      {new Date(form.eventDate).toLocaleString('en-US', {
+                        dateStyle: 'full',
+                        timeStyle: 'short',
+                      })}
+                    </span>
+                  </div>
+                )}
+                {form?.eventLocation && (
+                  <div className="flex items-center gap-2">
+                    <MapPin className={`w-3.5 h-3.5 shrink-0 ${useDarkBannerText ? 'text-[#050706]' : 'text-[#A3E635]'}`} />
+                    <span>{form.eventLocation}</span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          );
+        })()}
 
         {/* Perforated ticket punch divider */}
         <div className="relative h-6 bg-gray-50 flex items-center justify-between px-3 border-y border-dashed border-gray-200">
@@ -238,14 +269,14 @@ export const TicketPass: React.FC<TicketPassProps> = ({
             })()}
 
             {response.parent_registration_id && (
-              <div className="p-2.5 bg-indigo-50 border border-indigo-100 rounded-xl text-xs text-indigo-950 font-medium">
-                <span className="font-bold text-indigo-800 block">Child / Dependent Pass</span>
-                <span>Linked under Parent Account: <strong className="font-mono text-indigo-600">{response.parent_registration_id}</strong></span>
+              <div className="p-2.5 bg-lime-50 border border-lime-200 rounded-xl text-xs text-lime-950 font-medium">
+                <span className="font-bold text-lime-900 block">Child / Dependent Pass</span>
+                <span>Linked under Parent Account: <strong className="font-mono text-lime-800">{response.parent_registration_id}</strong></span>
               </div>
             )}
 
             <div className="pt-2 flex items-center gap-2 text-xs text-gray-500 font-medium">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+              <Sparkles className="w-3.5 h-3.5 text-lime-700" />
               <span>Registered {new Date(response.createdAt).toLocaleDateString()}</span>
             </div>
           </div>
@@ -271,10 +302,8 @@ export const TicketPass: React.FC<TicketPassProps> = ({
         </div>
 
         {/* Footer Notice */}
-        <div className="px-6 py-3 bg-slate-50 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
-          <span className="font-medium">
-            Powered by <strong>EventForm</strong>
-          </span>
+        <div className="px-6 py-3 bg-[#F8FAF6] border-t border-lime-100 flex items-center justify-between text-xs text-gray-500">
+          <BrandLogo variant="light" size="sm" />
           <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
             Non-Transferable
           </span>
@@ -285,7 +314,7 @@ export const TicketPass: React.FC<TicketPassProps> = ({
       <div className="mt-6 flex flex-wrap gap-2.5 justify-center">
         <button
           onClick={handlePrint}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer"
         >
           <Printer className="w-4 h-4" />
           Print / Save Pass
@@ -293,9 +322,9 @@ export const TicketPass: React.FC<TicketPassProps> = ({
 
         <button
           onClick={handleAddToCalendar}
-          className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold shadow-2xs transition cursor-pointer"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 rounded-xl text-xs font-bold shadow-2xs transition cursor-pointer"
         >
-          <Calendar className="w-4 h-4 text-indigo-600" />
+          <Calendar className="w-4 h-4 text-lime-700" />
           Add to Calendar (.ics)
         </button>
 

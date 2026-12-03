@@ -18,6 +18,7 @@ import {
   scrubLegacyCredentialStorage,
 } from './services/db';
 import { Navbar } from './components/Navbar';
+import { AnimatedBottomNav } from './components/AnimatedBottomNav';
 import { DashboardOverview } from './components/DashboardOverview';
 import { FormsList } from './components/FormsList';
 import { FormBuilder } from './components/FormBuilder';
@@ -253,11 +254,13 @@ function AppContent() {
         if (hash === '#users') setCurrentTab('users');
         else if (hash === '#settings') setCurrentTab('settings');
         else if (hash === '#helpdesk') setCurrentTab('helpdesk');
+        else if (hash === '#support') setCurrentTab('support');
         else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
         else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
         else if (hash === '#forms' || hash.startsWith('#forms')) setCurrentTab('forms');
         else if (hash === '#bulk') setCurrentTab('bulk');
         else if (hash === '#checkin') setCurrentTab('checkin');
+        else if (hash === '#support') setCurrentTab('support');
         else if (hash.startsWith('#builder')) {
           const match = rawHash.match(/id=([^&]+)/);
           if (match) setEditingFormId(match[1]);
@@ -297,6 +300,7 @@ function AppContent() {
       }
       setCurrentTab('builder');
     } else if (hash === '#settings') setCurrentTab('settings');
+    else if (hash === '#support') setCurrentTab('support');
     else if (hash === '#helpdesk' && stayUniversal) setCurrentTab('helpdesk');
     else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
     else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
@@ -304,6 +308,7 @@ function AppContent() {
     else if (hash === '#bulk') setCurrentTab('bulk');
     else if (hash === '#checkin') setCurrentTab('checkin');
     else if (hash === '#users' && stayUniversal) setCurrentTab('users');
+    else if (hash === '#support') setCurrentTab('support');
     else setCurrentTab('overview');
   };
 
@@ -834,16 +839,16 @@ function AppContent() {
   // =========================================================================
   if (isUniversalAdminRoute && !adminSessionChecked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6">
-        <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-xs font-bold text-slate-300">Verifying security session...</p>
+      <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-6">
+        <div className="w-10 h-10 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-xs font-bold text-zinc-300">Verifying security session...</p>
       </div>
     );
   }
 
   if (isUniversalAdminRoute && !isAdminUnlocked) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4">
+      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-4">
         <AdminAppLockModal
           isOpen={true}
           onSuccess={handleAdminUnlockSuccess}
@@ -859,10 +864,10 @@ function AppContent() {
   if (!isUniversalAdminRoute) {
     if (!authReady) {
       return (
-        <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6">
-          <div className="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-bold text-slate-200">Loading EventForm Workspace...</p>
-          <p className="text-xs text-slate-400 mt-1">Powered by Forgex Network</p>
+        <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-6">
+          <div className="w-12 h-12 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
+          <p className="text-sm font-bold text-zinc-200">Loading EventForm Workspace...</p>
+          <p className="text-xs text-zinc-400 mt-1">Powered by Forgex Network</p>
         </div>
       );
     }
@@ -870,7 +875,7 @@ function AppContent() {
     if (!authUser) {
       return (
         <MotionConfig reducedMotion="user">
-          <div className="min-h-screen bg-[#070B14]">
+          <div className="min-h-screen bg-[#050706]">
             <AnimatePresence mode="wait">
               {unauthView === 'home' ? (
                 <motion.div
@@ -937,8 +942,8 @@ function AppContent() {
 
     if (userProfile?.status === 'suspended') {
       return (
-        <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-4 sm:p-6">
-          <div className="max-w-md w-full bg-slate-900 border border-rose-500/40 rounded-3xl p-8 text-center shadow-2xl space-y-5">
+        <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-4 sm:p-6">
+          <div className="max-w-md w-full bg-[#0D110E] border border-rose-500/40 rounded-3xl p-8 text-center shadow-2xl space-y-5">
             <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
               <ShieldAlert className="w-8 h-8" />
             </div>
@@ -947,18 +952,18 @@ function AppContent() {
                 Account Suspended
               </span>
               <h1 className="text-2xl font-black text-white">Workspace Access Restricted</h1>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Your account (<strong className="text-slate-200">{authUser.email}</strong>) has been suspended by a Universal Administrator on Forgex Network. You cannot access your event dashboard while suspended.
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Your account (<strong className="text-zinc-200">{authUser.email}</strong>) has been suspended by a Universal Administrator on Forgex Network. You cannot access your event dashboard while suspended.
               </p>
             </div>
             <button
               onClick={handleSignOut}
-              className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+              className="w-full py-3 bg-[#A3E635] hover:bg-lime-400 text-[#050706] rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-lime-500/20"
             >
               <LogOut className="w-4 h-4" />
               <span>Sign Out & Return to Login</span>
             </button>
-            <p className="text-[11px] text-slate-500">Powered by Forgex Network</p>
+            <p className="text-[11px] text-zinc-500">Powered by Forgex Network</p>
           </div>
         </div>
       );
@@ -971,7 +976,7 @@ function AppContent() {
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-gray-900 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#050706] text-white flex flex-col font-sans selection:bg-[#A3E635] selection:text-[#050706]">
       {showAdminLockModal && (
         <AdminAppLockModal
           isOpen={showAdminLockModal}
@@ -1028,11 +1033,18 @@ function AppContent() {
         onSignOut={handleSignOut}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-12">
         <ErrorBoundary>
           {currentRole === 'agent' && (
             <>
-              {currentTab === 'responses' ? (
+              {currentTab === 'support' ? (
+                <SupportPage
+                  ownerId={workspaceOwnerId || 'admin-1'}
+                  ownerEmail={workspaceOwnerEmail}
+                  ownerDisplayName={userProfile?.displayName || ''}
+                  isUniversalAdmin={isUniversalAdmin}
+                />
+              ) : currentTab === 'responses' ? (
                 <ResponsesManager
                   initialFormId={filterResponseFormId}
                   currentRole={currentRole}
@@ -1050,15 +1062,33 @@ function AppContent() {
           )}
 
           {currentRole === 'checkin_officer' && (
-            <CheckInScanner
-              currentOfficerName={userProfile?.displayName || 'Check-In Officer'}
-              ownerId={workspaceOwnerId}
-            />
+            <>
+              {currentTab === 'support' ? (
+                <SupportPage
+                  ownerId={workspaceOwnerId || 'admin-1'}
+                  ownerEmail={workspaceOwnerEmail}
+                  ownerDisplayName={userProfile?.displayName || ''}
+                  isUniversalAdmin={isUniversalAdmin}
+                />
+              ) : (
+                <CheckInScanner
+                  currentOfficerName={userProfile?.displayName || 'Check-In Officer'}
+                  ownerId={workspaceOwnerId}
+                />
+              )}
+            </>
           )}
 
           {currentRole === 'event_officer' && (
             <>
-              {currentTab === 'responses' ? (
+              {currentTab === 'support' ? (
+                <SupportPage
+                  ownerId={workspaceOwnerId || 'admin-1'}
+                  ownerEmail={workspaceOwnerEmail}
+                  ownerDisplayName={userProfile?.displayName || ''}
+                  isUniversalAdmin={isUniversalAdmin}
+                />
+              ) : currentTab === 'responses' ? (
                 <ResponsesManager
                   initialFormId={filterResponseFormId}
                   currentRole={currentRole}
@@ -1095,6 +1125,8 @@ function AppContent() {
                   siteSettings={effectiveSiteSettings}
                   ownerId={workspaceOwnerId}
                   isUniversalAdmin={isUniversalAdmin}
+                  userDisplayName={userProfile?.displayName || authUser?.displayName || ''}
+                  userEmail={workspaceOwnerEmail}
                 />
               )}
 
@@ -1202,26 +1234,44 @@ function AppContent() {
         </ErrorBoundary>
       </main>
 
-      <footer className="hidden md:block bg-white border-t border-gray-200 py-4 px-6 text-center text-xs text-gray-500">
+      <footer className="hidden md:block bg-[#0D110E] border-t border-lime-500/20 py-4 px-6 text-center text-xs text-zinc-400">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div>
-            <strong className="text-gray-700">{effectiveSiteSettings.siteName}</strong> • Powered by{' '}
-            <strong className="text-indigo-600">Forgex Network</strong>
+            <strong className="text-white">{effectiveSiteSettings.siteName}</strong> • Powered by{' '}
+            <strong className="text-[#A3E635]">Forgex Network</strong>
           </div>
-          <div className="flex items-center gap-3 text-gray-400">
+          <div className="flex items-center gap-3 text-zinc-400">
             <span>
-              Account: <strong className="text-gray-600">{workspaceOwnerEmail}</strong>
+              Account: <strong className="text-zinc-200">{workspaceOwnerEmail}</strong>
             </span>
             <span>•</span>
             <span>
               Mode:{' '}
-              <strong className="text-indigo-600 capitalize">
+              <strong className="text-[#A3E635] capitalize">
                 {isUniversalAdmin ? 'Universal Admin' : currentRole.replace('_', ' ')}
               </strong>
             </span>
           </div>
         </div>
       </footer>
+      <AnimatedBottomNav
+        activeTab={currentTab}
+        onTabChange={(tab) => {
+          if ((tab === 'users' || tab === 'helpdesk') && !isUniversalAdmin) {
+            setCurrentTab('overview');
+            window.location.hash = 'overview';
+            return;
+          }
+          if (tab === 'builder' && currentTab !== 'builder') {
+            setEditingFormId(null);
+            sessionStorage.removeItem('eventform_editing_form_id');
+          }
+          setCurrentTab(tab);
+          window.location.hash = tab === 'overview' ? (isUniversalAdmin ? 'admin' : 'overview') : tab;
+        }}
+        currentRole={currentRole}
+        isUniversalAdmin={isUniversalAdmin}
+      />
     </div>
   );
 }

@@ -166,27 +166,27 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Header & Stats Banner */}
-      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-[#0D110E] rounded-3xl p-6 border border-lime-500/30 text-white shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-emerald-600 font-bold text-xs uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-[#A3E635] font-bold text-xs uppercase tracking-wider mb-1">
             <QrCode className="w-4 h-4" />
             Live Check-In Desk
           </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+          <h1 className="text-2xl font-black text-white tracking-tight">
             Event Attendance & QR Check-In
           </h1>
-          <p className="text-xs text-gray-500 mt-1">
+          <p className="text-xs text-zinc-300 mt-1">
             Scan attendee digital QR codes or verify reference IDs to check in guests and prevent duplicates.
           </p>
         </div>
 
         {/* Form Selector */}
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-gray-700">Filter Event:</span>
+          <span className="text-xs font-bold text-zinc-300">Filter Event:</span>
           <select
             value={selectedFormId}
             onChange={(e) => setSelectedFormId(e.target.value)}
-            className="px-3 py-1.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:ring-emerald-500 text-gray-800"
+            className="px-3 py-1.5 text-xs font-semibold bg-black/40 border border-white/15 rounded-xl focus:ring-lime-500 text-white"
           >
             <option value="all">All Events ({responses.length} total)</option>
             {forms.map((f) => (
@@ -204,26 +204,26 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
           <div className="text-xs font-bold text-gray-400 uppercase tracking-wider">
             Total Registrants
           </div>
-          <div className="text-2xl font-black text-gray-900 mt-1">{totalAttendees}</div>
+          <div className="text-2xl font-black text-gray-900 mt-1 tabular-nums">{totalAttendees}</div>
           <div className="text-[11px] text-gray-500 mt-1">Confirmed event delegates</div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-2xs">
-          <div className="text-xs font-bold text-emerald-600 uppercase tracking-wider">
+        <div className="bg-white rounded-2xl p-5 border border-lime-200/90 shadow-2xs">
+          <div className="text-xs font-bold text-lime-700 uppercase tracking-wider">
             Checked In
           </div>
-          <div className="text-2xl font-black text-emerald-600 mt-1">{checkedInCount}</div>
-          <div className="text-[11px] text-emerald-700 mt-1">Verified on site</div>
+          <div className="text-2xl font-black text-lime-700 mt-1 tabular-nums">{checkedInCount}</div>
+          <div className="text-[11px] text-gray-600 mt-1">Verified on site</div>
         </div>
 
         <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-bold text-gray-400 uppercase tracking-wider">
             <span>Attendance Rate</span>
-            <span className="text-indigo-600 font-extrabold">{attendanceRate}%</span>
+            <span className="text-lime-700 font-extrabold tabular-nums">{attendanceRate}%</span>
           </div>
           <div className="w-full bg-gray-100 h-2.5 rounded-full overflow-hidden mt-3">
             <div
-              className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+              className="bg-[#A3E635] h-full rounded-full transition-all duration-500"
               style={{ width: `${attendanceRate}%` }}
             />
           </div>
@@ -239,7 +239,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
         <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-5">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <QrCode className="w-4 h-4 text-indigo-600" />
+              <QrCode className="w-4 h-4 text-lime-700" />
               Scanner & Reference Lookup
             </h3>
 
@@ -258,14 +258,14 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
 
           {/* Camera Viewfinder */}
           {isCameraActive && (
-            <div className="relative rounded-2xl overflow-hidden bg-black aspect-video flex items-center justify-center border-2 border-indigo-500">
+            <div className="relative rounded-2xl overflow-hidden bg-black aspect-video flex items-center justify-center border-2 border-lime-500">
               <video
                 ref={videoRef}
                 autoPlay
                 playsInline
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 border-2 border-dashed border-emerald-400 m-8 rounded-xl pointer-events-none animate-pulse flex items-center justify-center">
+              <div className="absolute inset-0 border-2 border-dashed border-[#A3E635] m-8 rounded-xl pointer-events-none flex items-center justify-center">
                 <span className="bg-black/60 text-white text-[10px] px-2 py-1 rounded">
                   Align QR Code within frame
                 </span>
@@ -288,11 +288,11 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                 placeholder="Enter Reference (e.g. EVT-2026-W301) or Email..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-24 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 uppercase font-mono"
+                className="w-full pl-9 pr-24 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 uppercase font-mono"
               />
               <button
                 type="submit"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer transition"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 text-xs font-extrabold rounded-lg cursor-pointer transition"
               >
                 Verify
               </button>
@@ -306,28 +306,28 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                 <span>All Event Registrants ({activeEventResponses.length})</span>
                 <span className="text-[10px] text-gray-400 font-normal">(Scroll horizontally &rarr;)</span>
               </div>
-              <span className="text-[10px] text-indigo-600 font-semibold">Click to select for verification</span>
+              <span className="text-[10px] text-lime-700 font-semibold">Click to select for verification</span>
             </div>
             <div className="flex overflow-x-auto flex-nowrap gap-2 pb-2 pt-1 scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-transparent max-w-full">
-              {activeEventResponses.map((r) => (
+              {activeEventResponses.map((r, idx) => (
                 <button
-                  key={r.id}
+                  key={`${r.id}-${idx}`}
                   onClick={() => {
                     setSearchQuery(r.reference);
                     handleVerifyQuery(r.reference);
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold border text-left transition cursor-pointer flex items-center gap-2 shrink-0 ${
                     activeCandidate?.id === r.id
-                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                      ? 'bg-[#A3E635] text-[#050706] font-extrabold border-lime-500 shadow-xs'
                       : r.checkedIn
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-                      : 'bg-gray-50 hover:bg-indigo-50 text-gray-700 border-gray-200'
+                      ? 'bg-lime-50 hover:bg-lime-100 text-lime-900 border-lime-200'
+                      : 'bg-gray-50 hover:bg-lime-50 text-gray-700 border-gray-200'
                   }`}
                 >
                   <span className="font-mono text-[10px] font-extrabold">{r.reference}</span>
                   <span className="truncate max-w-[120px] font-medium">{r.fullName}</span>
                   {r.checkedIn && (
-                    <Check className={`w-3.5 h-3.5 shrink-0 ${activeCandidate?.id === r.id ? 'text-white' : 'text-emerald-600'}`} />
+                    <Check className={`w-3.5 h-3.5 shrink-0 ${activeCandidate?.id === r.id ? 'text-[#050706]' : 'text-lime-700'}`} />
                   )}
                 </button>
               ))}
@@ -347,14 +347,14 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
               <div
                 className={`p-4 rounded-2xl mb-4 border flex items-start gap-3 text-xs ${
                   checkInNotice.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    ? 'bg-lime-50 border-lime-300 text-gray-900'
                     : checkInNotice.type === 'already_checked'
                     ? 'bg-amber-50 border-amber-300 text-amber-900'
                     : 'bg-rose-50 border-rose-200 text-rose-900'
                 }`}
               >
                 {checkInNotice.type === 'success' ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-5 h-5 text-lime-700 shrink-0 mt-0.5" />
                 ) : checkInNotice.type === 'already_checked' ? (
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 ) : (
@@ -375,15 +375,15 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
 
             {activeCandidate ? (
               <div className="space-y-4">
-                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-200 space-y-3">
+                <div className="p-4 bg-[#F8FAF6] rounded-2xl border border-gray-200 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono text-xs font-extrabold text-indigo-700 bg-white px-2.5 py-1 rounded-lg border border-gray-200">
+                    <span className="font-mono text-xs font-extrabold text-lime-800 bg-white px-2.5 py-1 rounded-lg border border-lime-200 tabular-nums">
                       {activeCandidate.reference}
                     </span>
                     <span
                       className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider ${
                         activeCandidate.checkedIn
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-[#A3E635] text-[#050706]'
                           : 'bg-amber-500 text-white'
                       }`}
                     >
@@ -424,17 +424,17 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                     );
 
                     return (
-                      <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl space-y-1">
+                      <div className="p-3 bg-lime-50 border border-lime-200 rounded-xl space-y-1">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-indigo-900 uppercase tracking-wider flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 text-indigo-600" />
+                          <span className="text-[11px] font-bold text-lime-900 uppercase tracking-wider flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-lime-700" />
                             Child / Dependent Account
                           </span>
-                          <span className="text-[10px] font-mono font-bold text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200">
+                          <span className="text-[10px] font-mono font-bold text-lime-800 bg-white px-2 py-0.5 rounded border border-lime-200">
                             Parent: {activeCandidate.parent_registration_id}
                           </span>
                         </div>
-                        <div className="text-xs text-indigo-950">
+                        <div className="text-xs text-gray-900">
                           Parent Account: <strong>{parentRecord ? parentRecord.fullName : activeCandidate.parent_registration_id}</strong>
                           {parentRecord && (
                             <span className="ml-2 text-[11px] text-gray-500">
@@ -457,13 +457,13 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                     if (linkedChildren.length === 0) return null;
 
                     return (
-                      <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
+                      <div className="p-3 bg-lime-50/70 border border-lime-200 rounded-xl space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-indigo-900 uppercase tracking-wider flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 text-indigo-600" />
+                          <span className="text-[11px] font-bold text-lime-900 uppercase tracking-wider flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-lime-700" />
                             Registered Children ({linkedChildren.length})
                           </span>
-                          <span className="text-[10px] font-bold text-indigo-700">
+                          <span className="text-[10px] font-bold text-lime-800">
                             Family Account
                           </span>
                         </div>
@@ -471,7 +471,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                           {linkedChildren.map((child) => (
                             <div
                               key={child.id}
-                              className="flex items-center justify-between p-2 bg-white rounded-lg border border-indigo-100 text-xs"
+                              className="flex items-center justify-between p-2 bg-white rounded-lg border border-lime-200 text-xs"
                             >
                               <div>
                                 <span className="font-bold text-gray-900">{child.fullName}</span>
@@ -479,7 +479,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                               </div>
                               <div>
                                 {child.checkedIn ? (
-                                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                                  <span className="text-[10px] font-bold text-lime-900 bg-lime-100 px-2 py-0.5 rounded-full border border-lime-300">
                                     Checked In
                                   </span>
                                 ) : (
@@ -490,7 +490,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                                         showToast(`Checked in child ${child.fullName}`, 'success');
                                       }
                                     }}
-                                    className="text-[10px] font-bold px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded cursor-pointer"
+                                    className="text-[10px] font-extrabold px-2 py-0.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded cursor-pointer"
                                   >
                                     Check In
                                   </button>
@@ -522,15 +522,15 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
           {activeCandidate && (
             <div className="pt-2">
               {activeCandidate.checkedIn ? (
-                <div className="bg-gray-100 p-3 rounded-2xl text-center text-xs font-semibold text-gray-600 flex items-center justify-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                <div className="bg-lime-50 border border-lime-200 p-3 rounded-2xl text-center text-xs font-bold text-lime-900 flex items-center justify-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-lime-700" />
                   Already Checked In • Duplicate Entry Prevented
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={handlePerformCheckIn}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-sm font-bold shadow-sm transition cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 py-3.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-2xl text-sm font-extrabold shadow-sm transition cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   Confirm Attendee Check-In
@@ -546,7 +546,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Users className="w-4 h-4 text-indigo-600" />
+              <Users className="w-4 h-4 text-lime-700" />
               Complete Event Attendees Directory ({activeEventResponses.length})
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
@@ -567,7 +567,7 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                   handleVerifyQuery(e.target.value);
                 }
               }}
-              className="w-full pl-9 pr-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
             />
           </div>
         </div>
@@ -593,22 +593,22 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                   </td>
                 </tr>
               ) : (
-                activeEventResponses.map((r) => (
+                activeEventResponses.map((r, idx) => (
                   <tr
-                    key={r.id}
-                    className={`hover:bg-indigo-50/50 transition ${
-                      activeCandidate?.id === r.id ? 'bg-indigo-50/80 font-semibold' : ''
+                    key={`${r.id}-${idx}`}
+                    className={`hover:bg-lime-50/50 transition ${
+                      activeCandidate?.id === r.id ? 'bg-lime-50/80 font-semibold' : ''
                     }`}
                   >
                     <td className="px-4 py-3">
-                      <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+                      <span className="font-mono text-xs font-bold text-lime-800 bg-lime-50 px-2 py-0.5 rounded border border-lime-200 tabular-nums">
                         {r.reference}
                       </span>
                     </td>
                     <td className="px-4 py-3 font-bold text-gray-900">
                       <div>{r.fullName}</div>
                       {r.parent_registration_id && (
-                        <span className="text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded font-bold">
+                        <span className="text-[10px] text-lime-800 bg-lime-100 px-1.5 py-0.5 rounded font-bold">
                           Child Account ({r.parent_registration_id})
                         </span>
                       )}
@@ -622,8 +622,8 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                     </td>
                     <td className="px-4 py-3">
                       {r.checkedIn ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                          <Check className="w-3 h-3 text-emerald-600" />
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-lime-900 bg-lime-100 px-2.5 py-1 rounded-full border border-lime-300">
+                          <Check className="w-3 h-3 text-lime-700" />
                           Checked In
                         </span>
                       ) : (
@@ -651,8 +651,8 @@ export const CheckInScanner: React.FC<CheckInScannerProps> = ({
                         }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                           r.checkedIn
-                            ? 'bg-gray-100 text-gray-500 hover:bg-gray-200'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs'
+                            ? 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                            : 'bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold border border-lime-500/40 shadow-2xs'
                         }`}
                       >
                         {r.checkedIn ? 'View Record' : 'Check In Now'}

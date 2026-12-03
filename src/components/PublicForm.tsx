@@ -3,6 +3,7 @@ import { EventForm, Question, FormResponse } from '../types';
 import { dbService } from '../services/db';
 import { TicketPass } from './TicketPass';
 import { DaysToEventCounter } from './DaysToEventCounter';
+import { BrandLogo } from './BrandLogo';
 import confetti from 'canvas-confetti';
 import {
   Calendar,
@@ -32,6 +33,17 @@ interface PublicFormProps {
   isPreview?: boolean;
   parentCode?: string | null;
 }
+
+const isLightHex = (hex?: string): boolean => {
+  if (!hex) return false;
+  const cleaned = hex.replace('#', '').trim();
+  if (cleaned.length !== 6) return false;
+  const r = parseInt(cleaned.substring(0, 2), 16);
+  const g = parseInt(cleaned.substring(2, 4), 16);
+  const b = parseInt(cleaned.substring(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65;
+};
 
 export const PublicForm: React.FC<PublicFormProps> = ({
   slugOrId,
@@ -282,11 +294,14 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               ownerId: form.ownerId || 'admin-1',
               to: res.response.email,
               subject: `Official Event Registration Pass: ${form.title}`,
-              html: `
+              html: (() => {
+                const emailBg = '#0D110E';
+                const emailHeaderAccent = '#A3E635';
+                return `
                 <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-                  <div style="background-color: ${form.themeColor || '#4f46e5'}; padding: 20px; border-radius: 12px; color: #ffffff; text-align: center;">
-                    <h2 style="margin: 0; font-size: 20px; font-weight: bold;">${form.title}</h2>
-                    <p style="margin: 6px 0 0 0; font-size: 13px; opacity: 0.9;">Official Event Registration Pass</p>
+                  <div style="background-color: ${emailBg}; padding: 22px; border-radius: 12px; border-top: 4px solid ${emailHeaderAccent}; color: #ffffff; text-align: center;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: bold; color: #ffffff;">${form.title}</h2>
+                    <p style="margin: 6px 0 0 0; font-size: 13px; color: ${emailHeaderAccent}; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">Official Event Registration Pass</p>
                   </div>
                   <div style="padding: 20px 0; border-bottom: 1px dashed #cbd5e1;">
                     <p style="font-size: 14px; color: #1e293b; margin: 0 0 12px 0;">Dear <strong>${res.response.fullName}</strong>,</p>
@@ -294,9 +309,9 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       Thank you for registering! Your official delegate pass has been confirmed. Please present your reference code at the entry gate upon arrival. Check your email for subsequent individual updates.
                     </p>
                   </div>
-                  <div style="padding: 16px; background-color: #f8fafc; border-radius: 12px; margin: 16px 0; text-align: center;">
-                    <p style="font-size: 11px; text-transform: uppercase; color: #64748b; margin: 0 0 4px 0; font-weight: bold;">Registration Reference</p>
-                    <p style="font-size: 22px; font-family: monospace; font-weight: bold; color: #4f46e5; margin: 0; letter-spacing: 2px;">${res.response.reference}</p>
+                  <div style="padding: 16px; background-color: #f7fee7; border: 1px solid #d9f99d; border-radius: 12px; margin: 16px 0; text-align: center;">
+                    <p style="font-size: 11px; text-transform: uppercase; color: #4d7c0f; margin: 0 0 4px 0; font-weight: bold;">Registration Reference</p>
+                    <p style="font-size: 22px; font-family: monospace; font-weight: bold; color: #365314; margin: 0; letter-spacing: 2px;">${res.response.reference}</p>
                   </div>
                   ${form.eventDate ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📅 Date & Time: <strong>${new Date(form.eventDate).toLocaleString()}</strong></p>` : ''}
                   ${form.eventLocation ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📍 Location: <strong>${form.eventLocation}</strong></p>` : ''}
@@ -304,7 +319,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                     <p style="margin: 0;">EventForm • Powered by Forgex Network • Official Delegate Pass</p>
                   </div>
                 </div>
-              `,
+              `;
+              })(),
             }),
           }).catch((err) => console.warn('Automated pass email notice:', err));
         }
@@ -330,14 +346,14 @@ export const PublicForm: React.FC<PublicFormProps> = ({
   // Ultra-fast shimmer skeleton loading state
   if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-slate-50 via-slate-100/70 to-slate-50 py-6 px-4 font-sans animate-pulse">
+      <div className="min-h-screen bg-[#F8FAF6] py-6 px-4 font-sans animate-pulse">
         <div className="max-w-2xl mx-auto space-y-4">
-          <div className="bg-white rounded-3xl shadow-sm border border-gray-200 overflow-hidden">
-            <div className="h-44 bg-gradient-to-r from-slate-200 via-indigo-100/60 to-slate-200 w-full" />
+          <div className="bg-white rounded-3xl shadow-sm border border-lime-200/80 overflow-hidden">
+            <div className="h-44 bg-gradient-to-r from-gray-200 via-lime-100/80 to-gray-200 w-full" />
             <div className="p-6 sm:p-8 space-y-4">
               <div className="flex items-center gap-2">
-                <div className="w-32 h-5 bg-indigo-100 rounded-full" />
-                <div className="w-20 h-5 bg-slate-100 rounded-full ml-auto" />
+                <div className="w-32 h-5 bg-lime-100 rounded-full" />
+                <div className="w-20 h-5 bg-gray-100 rounded-full ml-auto" />
               </div>
               <div className="w-3/4 h-8 bg-slate-200 rounded-xl" />
               <div className="space-y-2 pt-2">
@@ -445,12 +461,12 @@ export const PublicForm: React.FC<PublicFormProps> = ({
           )}
 
           {submissionResult.response.parent_registration_id && (
-            <div className="bg-indigo-50 border border-indigo-200 p-4 sm:p-5 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-indigo-950 text-xs sm:text-sm font-medium shadow-xs">
+            <div className="bg-lime-50 border border-lime-200 p-4 sm:p-5 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-lime-950 text-xs sm:text-sm font-medium shadow-xs">
               <div className="flex items-center gap-3">
-                <Users className="w-5 h-5 text-indigo-600 shrink-0" />
+                <Users className="w-5 h-5 text-lime-700 shrink-0" />
                 <div>
-                  <strong>Child Registration Confirmed!</strong> Linked to Parent Account (<span className="font-mono font-bold text-indigo-700">{submissionResult.response.parent_registration_id}</span>).
-                  <div className="text-xs text-indigo-700 mt-0.5">Please check your email for individual updates. Your parent can view and manage this pass in their portal dashboard.</div>
+                  <strong>Child Registration Confirmed!</strong> Linked to Parent Account (<span className="font-mono font-bold text-lime-800">{submissionResult.response.parent_registration_id}</span>).
+                  <div className="text-xs text-lime-800 mt-0.5">Please check your email for individual updates. Your parent can view and manage this pass in their portal dashboard.</div>
                 </div>
               </div>
               <button
@@ -458,7 +474,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                   sessionStorage.setItem('eventform_quick_code', submissionResult.response.parent_registration_id!);
                   window.location.hash = 'portal';
                 }}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shrink-0 cursor-pointer shadow-xs"
+                className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold transition shrink-0 cursor-pointer shadow-xs border border-lime-500/40"
               >
                 Open Parent Dashboard
               </button>
@@ -475,7 +491,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
     );
   }
 
-  const primaryColor = form.themeColor || '#4f46e5';
+  const primaryColor = form.themeColor || '#A3E635';
+  const primaryTextColor = isLightHex(primaryColor) ? '#050706' : '#ffffff';
   const isUniversalWorshipEvent =
     !form.ownerId || form.ownerId === 'admin-1' || form.slug?.toLowerCase().includes('worship');
 
@@ -491,24 +508,24 @@ export const PublicForm: React.FC<PublicFormProps> = ({
   const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-slate-100/70 to-slate-50 py-4 sm:py-8 px-3 sm:px-6 font-sans">
+    <div className="min-h-screen bg-[#F8FAF6] py-4 sm:py-8 px-3 sm:px-6 font-sans">
       <div className="max-w-2xl mx-auto space-y-4">
         {/* Child Registration under Parent Account Indicator Banner */}
         {resolvedParentCode && (
-          <div className="bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-indigo-500/10 border-2 border-indigo-500/30 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="bg-lime-50 border-2 border-lime-400/60 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md">
+              <div className="w-11 h-11 rounded-2xl bg-[#A3E635] text-[#050706] flex items-center justify-center shrink-0 shadow-xs border border-lime-500/40">
                 <Users className="w-6 h-6" />
               </div>
               <div>
-                <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black uppercase tracking-wider mb-1">
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-lime-200/80 text-lime-900 text-[10px] font-black uppercase tracking-wider mb-1">
                   Child / Dependent Direct Link
                 </span>
                 <h3 className="text-base font-black text-gray-900 leading-snug">
-                  Registering under Parent: <span className="text-indigo-600 font-extrabold">{parentRecord ? parentRecord.fullName : resolvedParentCode}</span>
+                  Registering under Parent: <span className="text-lime-800 font-extrabold">{parentRecord ? parentRecord.fullName : resolvedParentCode}</span>
                 </h3>
                 <p className="text-xs text-gray-600 mt-0.5">
-                  Parent Reference: <strong className="font-mono text-indigo-700">{resolvedParentCode}</strong>
+                  Parent Reference: <strong className="font-mono text-lime-800">{resolvedParentCode}</strong>
                   {(parentRecord?.answers?.['Church / Ministry'] || answers['Church / Ministry']) && (
                     <> • Church / Ministry: <strong className="text-gray-800">{parentRecord?.answers?.['Church / Ministry'] || answers['Church / Ministry']}</strong></>
                   )}
@@ -542,10 +559,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
 
           <div className="p-6 sm:p-8">
             <div className="flex flex-wrap items-center gap-2 mb-3">
-              <span
-                className="px-3 py-1 rounded-full text-[11px] font-black text-white uppercase tracking-wider shadow-2xs"
-                style={{ backgroundColor: primaryColor }}
-              >
+              <span className="px-3.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-[#A3E635] text-[#050706] shadow-sm">
                 Official Event Registration
               </span>
               {isUniversalWorshipEvent && form.eventDate && (
@@ -561,24 +575,34 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               {form.title}
             </h1>
 
-            {/* Event Metadata: Date & Location */}
+            {/* Event Metadata: Date & Location - Highly Visible */}
             {(form.eventDate || form.eventLocation) && (
-              <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap gap-2.5 text-xs font-semibold text-gray-700">
+              <div className="mt-5 p-4 sm:p-5 rounded-2xl bg-[#050706] text-white border border-lime-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
                 {form.eventDate && (
-                  <div className="flex items-center gap-2 bg-slate-50 px-3.5 py-2 rounded-xl border border-gray-100">
-                    <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <span>
-                      {new Date(form.eventDate).toLocaleString('en-US', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}
-                    </span>
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-[#A3E635] text-[#050706] flex items-center justify-center shrink-0 font-bold shadow-xs">
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-wider text-lime-400">Official Event Date & Time</div>
+                      <div className="text-sm sm:text-base font-extrabold text-white tracking-tight mt-0.5">
+                        {new Date(form.eventDate).toLocaleString('en-US', {
+                          dateStyle: 'full',
+                          timeStyle: 'short',
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
                 {form.eventLocation && (
-                  <div className="flex items-center gap-2 bg-slate-50 px-3.5 py-2 rounded-xl border border-gray-100">
-                    <MapPin className="w-4 h-4 text-rose-500 shrink-0" />
-                    <span>{form.eventLocation}</span>
+                  <div className="flex items-center gap-3 pt-2 sm:pt-0 sm:border-l sm:border-white/15 sm:pl-4">
+                    <div className="w-11 h-11 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                      <MapPin className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-wider text-rose-400">Venue / Location</div>
+                      <div className="text-xs sm:text-sm font-bold text-zinc-200 mt-0.5">{form.eventLocation}</div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -619,7 +643,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               return (
                 <div
                   key={q.id}
-                  className="bg-white rounded-3xl p-6 border-l-6 border-indigo-600 shadow-sm border border-gray-200/80 my-6"
+                  className="bg-white rounded-3xl p-6 border-l-6 border-[#A3E635] shadow-sm border border-lime-200/80 my-6"
                 >
                   <h3 className="text-lg font-black text-gray-900 tracking-tight">{q.title}</h3>
                   {q.description && (
@@ -635,7 +659,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                 className={`bg-white rounded-3xl p-6 sm:p-7 shadow-xs border transition-all ${
                   hasError
                     ? 'border-rose-400 ring-2 ring-rose-100 has-form-error'
-                    : 'border-gray-200/90 hover:border-gray-300'
+                    : 'border-gray-200/90 hover:border-lime-300'
                 }`}
               >
                 {/* Question Header */}
@@ -660,7 +684,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       placeholder={q.placeholder || 'Your answer'}
                       value={answers[q.id] || ''}
                       onChange={(e) => handleInputChange(q.id, e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                     />
                   )}
 
@@ -671,7 +695,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       placeholder={q.placeholder || 'Your answer'}
                       value={answers[q.id] || ''}
                       onChange={(e) => handleInputChange(q.id, e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition leading-relaxed"
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition leading-relaxed"
                     />
                   )}
 
@@ -683,7 +707,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                         placeholder={q.placeholder || 'you@example.com'}
                         value={answers[q.id] || ''}
                         onChange={(e) => handleInputChange(q.id, e.target.value)}
-                        className="w-full pl-11 pr-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                        className="w-full pl-11 pr-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                       />
                       <Mail className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
                     </div>
@@ -696,7 +720,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       placeholder={q.placeholder || '+1 (555) 000-0000'}
                       value={answers[q.id] || ''}
                       onChange={(e) => handleInputChange(q.id, e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                     />
                   )}
 
@@ -707,7 +731,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       placeholder={q.placeholder || '0'}
                       value={answers[q.id] || ''}
                       onChange={(e) => handleInputChange(q.id, e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                     />
                   )}
 
@@ -717,7 +741,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       type="date"
                       value={answers[q.id] || ''}
                       onChange={(e) => handleInputChange(q.id, e.target.value)}
-                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                     />
                   )}
 
@@ -732,8 +756,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                             onClick={() => handleInputChange(q.id, opt)}
                             className={`flex items-center gap-3 p-3.5 rounded-2xl border transition cursor-pointer select-none ${
                               isSelected
-                                ? 'bg-indigo-50/70 border-indigo-500 shadow-2xs'
-                                : 'bg-slate-50/50 hover:bg-slate-100/70 border-gray-200'
+                                ? 'bg-lime-50/80 border-lime-500 shadow-2xs'
+                                : 'bg-slate-50/50 hover:bg-lime-50/30 border-gray-200'
                             }`}
                           >
                             <input
@@ -742,9 +766,9 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                               value={opt}
                               checked={isSelected}
                               onChange={() => handleInputChange(q.id, opt)}
-                              className="w-4 h-4 text-indigo-600 focus:ring-indigo-500"
+                              className="w-4 h-4 accent-[#65a30d] text-lime-700 focus:ring-lime-500"
                             />
-                            <span className={`text-xs sm:text-sm font-semibold ${isSelected ? 'text-indigo-950 font-bold' : 'text-gray-800'}`}>
+                            <span className={`text-xs sm:text-sm font-semibold ${isSelected ? 'text-lime-950 font-bold' : 'text-gray-800'}`}>
                               {opt}
                             </span>
                           </label>
@@ -765,17 +789,17 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                             onClick={() => handleCheckboxChange(q.id, opt)}
                             className={`flex items-center gap-3 p-3.5 rounded-2xl border transition cursor-pointer select-none ${
                               isChecked
-                                ? 'bg-indigo-50/70 border-indigo-500 shadow-2xs'
-                                : 'bg-slate-50/50 hover:bg-slate-100/70 border-gray-200'
+                                ? 'bg-lime-50/80 border-lime-500 shadow-2xs'
+                                : 'bg-slate-50/50 hover:bg-lime-50/30 border-gray-200'
                             }`}
                           >
                             <input
                               type="checkbox"
                               checked={isChecked}
                               onChange={() => handleCheckboxChange(q.id, opt)}
-                              className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
+                              className="w-4 h-4 accent-[#65a30d] text-lime-700 rounded focus:ring-lime-500"
                             />
-                            <span className={`text-xs sm:text-sm font-semibold ${isChecked ? 'text-indigo-950 font-bold' : 'text-gray-800'}`}>
+                            <span className={`text-xs sm:text-sm font-semibold ${isChecked ? 'text-lime-950 font-bold' : 'text-gray-800'}`}>
                               {opt}
                             </span>
                           </label>
@@ -790,7 +814,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                       <select
                         value={answers[q.id] || ''}
                         onChange={(e) => handleInputChange(q.id, e.target.value)}
-                        className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition appearance-none cursor-pointer"
+                        className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition appearance-none cursor-pointer"
                       >
                         <option value="">-- Select an option --</option>
                         {(q.options || []).map((opt, optIdx) => (
@@ -813,13 +837,13 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                             key={choice}
                             type="button"
                             onClick={() => handleInputChange(q.id, choice)}
-                            className={`py-3 px-4 rounded-2xl text-sm font-bold border transition cursor-pointer flex items-center justify-center gap-2 ${
+                            className={`py-3 px-4 rounded-2xl text-sm font-extrabold border transition cursor-pointer flex items-center justify-center gap-2 ${
                               isChosen
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                                : 'bg-slate-50 hover:bg-slate-100 text-gray-800 border-gray-200'
+                                ? 'bg-[#A3E635] text-[#050706] border-lime-500 shadow-sm'
+                                : 'bg-slate-50 hover:bg-lime-50/50 text-gray-800 border-gray-200'
                             }`}
                           >
-                            {isChosen && <Check className="w-4 h-4 text-white" />}
+                            {isChosen && <Check className="w-4 h-4 text-[#050706]" />}
                             {choice}
                           </button>
                         );
@@ -869,9 +893,9 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                           <button
                             type="button"
                             onClick={() => imageInputRefs.current[q.id]?.click()}
-                            className="flex-1 py-3 px-4 bg-slate-50 hover:bg-slate-100 border border-gray-200 text-gray-800 rounded-2xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                            className="flex-1 py-3 px-4 bg-slate-50 hover:bg-lime-50/60 border border-gray-200 hover:border-lime-300 text-gray-800 rounded-2xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
                           >
-                            <FolderOpen className="w-4 h-4 text-indigo-600" />
+                            <FolderOpen className="w-4 h-4 text-lime-700" />
                             Select Photo from Gallery
                           </button>
                         </div>
@@ -896,10 +920,10 @@ export const PublicForm: React.FC<PublicFormProps> = ({
             !form.questions.some(
               (q) => q.title.toLowerCase().includes('church') || q.title.toLowerCase().includes('ministry')
             ) && (
-            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-xs border border-gray-200/90 hover:border-gray-300 transition-all">
+            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-xs border border-gray-200/90 hover:border-lime-300 transition-all">
               <div className="mb-3">
                 <label className="block text-sm sm:text-base font-extrabold text-gray-900 leading-snug flex items-center gap-2">
-                  <Building className="w-4 h-4 text-indigo-600" />
+                  <Building className="w-4 h-4 text-lime-700" />
                   <span>Church / Ministry Affiliation</span>
                 </label>
                 <p className="mt-1 text-xs text-gray-500 leading-relaxed">
@@ -914,14 +938,14 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                   placeholder="e.g. Grace Chapel"
                   value={answers['Church / Ministry'] || ''}
                   onChange={(e) => handleInputChange('Church / Ministry', e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition"
+                  className="w-full px-4 py-3 bg-slate-50/70 border border-gray-200 rounded-2xl text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 focus:border-lime-500 transition"
                 />
               </div>
             </div>
           )}
 
           {/* Form Bottom Submission Bar */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-gray-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-lime-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="text-xs text-gray-500 text-center sm:text-left">
               <span className="font-semibold text-gray-700 block sm:inline">
                 Instant digital QR ticket pass generated upon submission.
@@ -932,8 +956,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 text-white font-extrabold text-sm rounded-2xl shadow-md transition cursor-pointer disabled:opacity-50 active:scale-95 shrink-0"
-              style={{ backgroundColor: primaryColor }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold text-sm rounded-2xl shadow-lg shadow-lime-400/35 transition cursor-pointer disabled:opacity-50 active:scale-95 shrink-0"
             >
               {submitting ? (
                 <>
@@ -950,17 +973,17 @@ export const PublicForm: React.FC<PublicFormProps> = ({
           </div>
         </form>
 
-        {/* Existing Registrant Portal Quick Access Box */}
-        <div className="bg-gradient-to-r from-indigo-900 to-slate-900 text-white rounded-3xl p-6 sm:p-7 shadow-lg space-y-4">
+        {/* Existing Registrant Portal Quick Access Box (Obsidian + Electric Lime) */}
+        <div className="bg-[#0D110E] border border-lime-400/25 text-white rounded-3xl p-6 sm:p-7 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <span className="inline-block px-2.5 py-0.5 rounded-full bg-indigo-500/30 text-indigo-300 text-[10px] font-bold uppercase tracking-wider mb-1">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-lime-400/15 border border-lime-400/30 text-[#A3E635] text-[10px] font-bold uppercase tracking-wider mb-1.5">
                 Already Registered?
               </span>
               <h3 className="text-base font-black tracking-tight text-white">
                 Register a Child or Manage Your Pass
               </h3>
-              <p className="text-xs text-slate-300 mt-0.5">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 Enter your unique Registration Code (e.g. EVT-2026-XXXX) to open your dashboard and add a child.
               </p>
             </div>
@@ -969,7 +992,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               onClick={() => {
                 window.location.hash = 'portal';
               }}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white border border-white/15 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               <span>Open Full Portal</span>
             </button>
@@ -982,22 +1005,21 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               const code = inputEl?.value?.trim().toUpperCase();
               if (code) {
                 window.location.hash = `portal`;
-                // Store in session storage so portal auto-loads or we can navigate via hash
                 sessionStorage.setItem('eventform_quick_code', code);
               }
             }}
-            className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-700/60"
+            className="flex flex-col sm:flex-row gap-2 pt-3 border-t border-white/10"
           >
             <input
               type="text"
               name="quickCode"
               placeholder="Enter Registration Code (e.g. EVT-2026-X7K9)"
-              className="flex-1 px-4 py-2.5 text-xs bg-slate-800 border border-slate-700 rounded-xl text-white placeholder:text-slate-500 font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="flex-1 px-4 py-2.5 text-xs bg-[#050706] border border-white/15 rounded-xl text-white placeholder:text-zinc-500 font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-[#A3E635]"
               required
             />
             <button
               type="submit"
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-sm shrink-0"
+              className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-xl text-xs font-extrabold transition cursor-pointer shadow-sm shrink-0"
             >
               Enter Dashboard
             </button>
@@ -1005,8 +1027,9 @@ export const PublicForm: React.FC<PublicFormProps> = ({
         </div>
 
         {/* Public Footer */}
-        <div className="text-center py-6 text-xs text-gray-400">
-          <p>EventForm • Powered by Forgex Network • Official Event Registration</p>
+        <div className="flex flex-col items-center justify-center gap-2 py-6 text-xs text-gray-500">
+          <BrandLogo variant="light" size="sm" />
+          <p className="text-gray-400">Powered by Forgex Network • Official Event Registration</p>
         </div>
       </div>
     </div>

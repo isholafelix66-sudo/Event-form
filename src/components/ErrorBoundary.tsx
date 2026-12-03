@@ -80,8 +80,8 @@ export class ErrorBoundary extends Component<Props, State> {
       const friendlyFirestore = parseFriendlyFirestoreMessage(this.state.error);
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6 font-sans">
-          <div className="max-w-xl w-full bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-200 text-center space-y-6">
+        <div className="min-h-screen bg-[#F8FAF6] flex items-center justify-center p-4 sm:p-6 font-sans">
+          <div className="max-w-xl w-full bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-lime-200 text-center space-y-6">
             <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
               <AlertTriangle className="w-8 h-8" />
             </div>
@@ -99,7 +99,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <button
                 onClick={this.handleReset}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer"
               >
                 <Home className="w-4 h-4" />
                 Return to Dashboard

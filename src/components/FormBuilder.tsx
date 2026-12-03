@@ -82,9 +82,9 @@ const PRESET_BANNERS = [
 ];
 
 const THEME_COLORS = [
-  { name: 'Royal Indigo', hex: '#4f46e5' },
+  { name: 'Electric Lime', hex: '#A3E635' },
   { name: 'Emerald Green', hex: '#059669' },
-  { name: 'Deep Violet', hex: '#7c3aed' },
+  { name: 'Forest Lime', hex: '#4d7c0f' },
   { name: 'Sunset Amber', hex: '#d97706' },
   { name: 'Crimson Rose', hex: '#e11d48' },
   { name: 'Ocean Cyan', hex: '#0891b2' },
@@ -126,7 +126,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
     eventDate: '2026-12-01T10:00',
     eventLocation: 'City Convention Centre, Main Hall',
     coverImage: PRESET_BANNERS[0].url,
-    themeColor: '#4f46e5',
+    themeColor: '#A3E635',
     accentColor: '#fbbf24',
     confirmationMessage: 'Thank you for registering! Your delegate pass has been generated.',
     ownerId: ownerId || 'admin-1',
@@ -501,7 +501,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
   if (isLoadingForm) {
     return (
       <div className="max-w-4xl mx-auto py-16 text-center">
-        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+        <div className="w-10 h-10 border-4 border-lime-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
         <p className="text-sm font-semibold text-gray-700">Loading form details...</p>
       </div>
     );
@@ -541,7 +541,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
               <span
                 className={`text-[10px] uppercase tracking-wider font-extrabold px-2 py-0.5 rounded-full ${
                   form.status === 'published'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    ? 'bg-[#A3E635] text-[#050706]'
                     : form.status === 'draft'
                     ? 'bg-amber-50 text-amber-700 border border-amber-200'
                     : 'bg-gray-100 text-gray-600'
@@ -551,23 +551,23 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
-              <span className="font-mono text-indigo-600 font-semibold">/f/{form.slug}</span>
+              <span className="font-mono text-lime-700 font-semibold">/f/{form.slug}</span>
               <span>•</span>
               {/* Save Status Indicator */}
               {saveStatus === 'saving' && (
-                <span className="inline-flex items-center gap-1 text-indigo-600 font-bold">
+                <span className="inline-flex items-center gap-1 text-lime-700 font-bold">
                   <RefreshCw className="w-3 h-3 animate-spin" /> Saving changes...
                 </span>
               )}
               {saveStatus === 'saved' && (
-                <span className="inline-flex items-center gap-1 text-emerald-600 font-bold">
+                <span className="inline-flex items-center gap-1 text-lime-700 font-bold">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Saved {lastSavedTimestamp ? `at ${lastSavedTimestamp}` : 'successfully'}
                 </span>
               )}
               {saveStatus === 'dirty' && (
                 <span className="inline-flex items-center gap-1 text-amber-600 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" /> Unsaved changes
+                  <span className="w-2 h-2 rounded-full bg-amber-500" /> Unsaved changes
                 </span>
               )}
               {saveStatus === 'error' && (
@@ -599,7 +599,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            <Eye className="w-3.5 h-3.5 text-indigo-600" />
+            <Eye className="w-3.5 h-3.5 text-lime-700" />
             Live Preview
           </button>
           <button
@@ -630,7 +630,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
             <button
               onClick={() => onOpenPublicLink(form.slug)}
               title="Open Public Form in standalone view"
-              className="inline-flex items-center gap-1 px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold rounded-xl transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-2 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 text-xs font-bold rounded-xl transition cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Open Form</span>
@@ -661,7 +661,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
           <button
             onClick={() => handleSave('published')}
             disabled={saveStatus === 'saving'}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 active:scale-95"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 text-xs font-extrabold rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50 active:scale-95"
           >
             {saveStatus === 'saving' ? (
               <>
@@ -670,7 +670,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
               </>
             ) : saveStatus === 'saved' && !isDirty ? (
               <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-lime-900" />
                 {form.status === 'published' ? 'Published' : 'Saved'}
               </>
             ) : (
@@ -706,7 +706,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                       onClick={() => galleryInputRef.current?.click()}
                       className="px-3.5 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-xl text-xs font-bold shadow-md transition flex items-center gap-1.5 cursor-pointer"
                     >
-                      <FolderOpen className="w-3.5 h-3.5 text-indigo-600" />
+                      <FolderOpen className="w-3.5 h-3.5 text-lime-700" />
                       Browse Gallery
                     </button>
                     <button
@@ -714,7 +714,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                       onClick={() => cameraInputRef.current?.click()}
                       className="px-3.5 py-2 bg-white/90 hover:bg-white text-gray-900 rounded-xl text-xs font-bold shadow-md transition flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5 text-indigo-600" />
+                      <Camera className="w-3.5 h-3.5 text-lime-700" />
                       Take Photo
                     </button>
                     <button
@@ -728,8 +728,8 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="p-6 bg-slate-50 border-b border-gray-100 flex flex-col items-center justify-center text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-2">
+                <div className="p-6 bg-[#F8FAF6] border-b border-gray-100 flex flex-col items-center justify-center text-center">
+                  <div className="w-12 h-12 rounded-2xl bg-lime-50 text-lime-700 border border-lime-200 flex items-center justify-center mb-2">
                     <ImageIcon className="w-6 h-6" />
                   </div>
                   <h4 className="text-sm font-bold text-gray-900">Add an Event Cover Banner</h4>
@@ -740,7 +740,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     <button
                       type="button"
                       onClick={() => galleryInputRef.current?.click()}
-                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition flex items-center gap-1.5 cursor-pointer"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
                       Browse Gallery / Files
@@ -750,7 +750,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                       onClick={() => cameraInputRef.current?.click()}
                       className="px-4 py-2 bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5 text-indigo-600" />
+                      <Camera className="w-3.5 h-3.5 text-lime-700" />
                       Take Photo (Camera)
                     </button>
                   </div>
@@ -767,7 +767,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     </div>
                     <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
                       <div
-                        className="bg-indigo-600 h-full transition-all duration-300 rounded-full"
+                        className="bg-[#A3E635] h-full transition-all duration-300 rounded-full"
                         style={{ width: `${uploadProgress}%` }}
                       />
                     </div>
@@ -788,7 +788,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   value={form.title}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, title: e.target.value }))}
                   placeholder="e.g. Annual Innovation Summit 2026"
-                  className="w-full text-2xl sm:text-3xl font-black text-gray-900 border-0 border-b-2 border-transparent focus:border-indigo-600 focus:ring-0 px-0 pb-2 transition placeholder:text-gray-300"
+                  className="w-full text-2xl sm:text-3xl font-black text-gray-900 border-0 border-b-2 border-transparent focus:border-lime-500 focus:ring-0 px-0 pb-2 transition placeholder:text-gray-300"
                 />
               </div>
 
@@ -801,24 +801,24 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   value={form.description}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, description: e.target.value }))}
                   placeholder="Provide an overview of your event, programme schedule, and attendance instructions..."
-                  className="w-full text-sm text-gray-700 border border-gray-200 rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition leading-relaxed placeholder:text-gray-300"
+                  className="w-full text-sm text-gray-700 border border-gray-200 rounded-2xl p-4 focus:ring-2 focus:ring-lime-500 focus:border-transparent transition leading-relaxed placeholder:text-gray-300"
                 />
               </div>
 
               {/* Event Metadata Mini Strip */}
               <div className="pt-2 flex flex-wrap gap-3 text-xs text-gray-600">
-                <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-gray-200">
-                  <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                <div className="flex items-center gap-1.5 bg-[#F8FAF6] px-3 py-1.5 rounded-xl border border-gray-200">
+                  <Calendar className="w-3.5 h-3.5 text-lime-700" />
                   <span>{form.eventDate ? new Date(form.eventDate).toLocaleDateString() : 'No date set'}</span>
                 </div>
-                <div className="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-gray-200">
+                <div className="flex items-center gap-1.5 bg-[#F8FAF6] px-3 py-1.5 rounded-xl border border-gray-200">
                   <MapPin className="w-3.5 h-3.5 text-rose-500" />
                   <span className="truncate max-w-[200px]">{form.eventLocation || 'No venue specified'}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('settings')}
-                  className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 ml-auto cursor-pointer"
+                  className="text-xs text-lime-700 hover:text-lime-900 font-bold flex items-center gap-1 ml-auto cursor-pointer"
                 >
                   <Sliders className="w-3.5 h-3.5" />
                   Edit Schedule & Theme
@@ -849,7 +849,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   {/* Top Question Row: Index, Title, Field Type Selector */}
                   <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
                     <div className="flex items-center gap-2 flex-1">
-                      <span className="w-7 h-7 rounded-xl bg-slate-100 text-slate-700 text-xs font-black flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-xl bg-lime-100 text-lime-900 text-xs font-black flex items-center justify-center shrink-0">
                         {index + 1}
                       </span>
                       <input
@@ -857,7 +857,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                         value={q.title}
                         onChange={(e) => handleUpdateQuestion(q.id, { title: e.target.value })}
                         placeholder="Question title"
-                        className="text-base font-bold text-gray-900 flex-1 border-0 border-b border-transparent focus:border-indigo-600 focus:ring-0 px-1 py-1 transition"
+                        className="text-base font-bold text-gray-900 flex-1 border-0 border-b border-transparent focus:border-lime-500 focus:ring-0 px-1 py-1 transition"
                       />
                     </div>
 
@@ -867,7 +867,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                         <select
                           value={q.type}
                           onChange={(e) => handleUpdateQuestion(q.id, { type: e.target.value as QuestionType })}
-                          className="pl-8 pr-8 py-2 bg-slate-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-indigo-500 cursor-pointer appearance-none"
+                          className="pl-8 pr-8 py-2 bg-[#F8FAF6] border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:ring-2 focus:ring-lime-500 cursor-pointer appearance-none"
                         >
                           {Object.entries(QUESTION_TYPE_INFO).map(([key, info]) => (
                             <option key={key} value={key}>
@@ -875,7 +875,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                             </option>
                           ))}
                         </select>
-                        <TypeIcon className="w-3.5 h-3.5 text-indigo-600 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <TypeIcon className="w-3.5 h-3.5 text-lime-700 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <ChevronDown className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       </div>
                     </div>
@@ -888,24 +888,24 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                       value={q.description || ''}
                       onChange={(e) => handleUpdateQuestion(q.id, { description: e.target.value })}
                       placeholder="Optional description or placeholder helper text..."
-                      className="w-full text-xs text-gray-600 border border-gray-100 bg-slate-50/50 rounded-xl px-3 py-2 focus:bg-white focus:ring-1 focus:ring-indigo-500 transition"
+                      className="w-full text-xs text-gray-600 border border-gray-100 bg-[#F8FAF6]/70 rounded-xl px-3 py-2 focus:bg-white focus:ring-1 focus:ring-lime-500 transition"
                     />
                   </div>
 
                   {/* Question Options for Choice, Checkboxes, Dropdown */}
                   {['multiple_choice', 'checkboxes', 'dropdown'].includes(q.type) && (
-                    <div className="pl-4 border-l-2 border-indigo-100 space-y-2 py-1">
+                    <div className="pl-4 border-l-2 border-lime-200 space-y-2 py-1">
                       <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
                         Options List:
                       </div>
                       {(q.options || []).map((opt, optIdx) => (
                         <div key={optIdx} className="flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-indigo-400 shrink-0" />
+                          <span className="w-2 h-2 rounded-full bg-lime-500 shrink-0" />
                           <input
                             type="text"
                             value={opt}
                             onChange={(e) => handleUpdateOption(q.id, optIdx, e.target.value)}
-                            className="flex-1 text-xs border border-gray-200 rounded-xl px-3 py-1.5 focus:ring-1 focus:ring-indigo-500"
+                            className="flex-1 text-xs border border-gray-200 rounded-xl px-3 py-1.5 focus:ring-1 focus:ring-lime-500"
                           />
                           {(q.options?.length || 0) > 1 && (
                             <button
@@ -921,7 +921,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                       <button
                         type="button"
                         onClick={() => handleAddOption(q.id)}
-                        className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 pt-1 cursor-pointer"
+                        className="text-xs text-lime-700 hover:text-lime-900 font-bold flex items-center gap-1 pt-1 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" /> Add Option
                       </button>
@@ -938,8 +938,8 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
 
                   {/* Visual preview for image upload question */}
                   {q.type === 'image_upload' && (
-                    <div className="p-3 bg-indigo-50/50 border border-indigo-100 rounded-2xl flex items-center gap-3 text-xs text-indigo-900 font-medium">
-                      <Camera className="w-5 h-5 text-indigo-600 shrink-0" />
+                    <div className="p-3 bg-lime-50/70 border border-lime-200 rounded-2xl flex items-center gap-3 text-xs text-lime-900 font-medium">
+                      <Camera className="w-5 h-5 text-lime-700 shrink-0" />
                       <span>Registrants can upload a headshot photo or ID badge directly from phone camera or gallery.</span>
                     </div>
                   )}
@@ -953,9 +953,9 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                           type="checkbox"
                           checked={q.required}
                           onChange={(e) => handleUpdateQuestion(q.id, { required: e.target.checked })}
-                          className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+                          className="w-4 h-4 text-lime-600 border-gray-300 rounded focus:ring-lime-500"
                         />
-                        <span className={`font-bold ${q.required ? 'text-indigo-700' : 'text-gray-500'}`}>
+                        <span className={`font-bold ${q.required ? 'text-lime-800' : 'text-gray-500'}`}>
                           {q.required ? 'Required *' : 'Optional'}
                         </span>
                       </label>
@@ -987,7 +987,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                         type="button"
                         onClick={() => handleDuplicateQuestion(q.id)}
                         title="Duplicate question"
-                        className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
+                        className="p-1.5 text-gray-500 hover:text-lime-700 hover:bg-lime-50 rounded-lg transition cursor-pointer"
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
@@ -1009,7 +1009,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
           {/* Quick Add Question Panel */}
           <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-sm space-y-3">
             <h4 className="text-xs font-black uppercase tracking-wider text-gray-400 flex items-center gap-2">
-              <Plus className="w-4 h-4 text-indigo-600" />
+              <Plus className="w-4 h-4 text-lime-700" />
               Add Question to Form
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2">
@@ -1020,10 +1020,10 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     key={key}
                     type="button"
                     onClick={() => handleAddQuestion(key as QuestionType)}
-                    className="p-3 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-200 border border-gray-200 rounded-2xl text-left transition group cursor-pointer"
+                    className="p-3 bg-[#F8FAF6] hover:bg-lime-50 hover:border-lime-300 border border-gray-200 rounded-2xl text-left transition group cursor-pointer"
                   >
-                    <Icon className="w-4 h-4 text-gray-600 group-hover:text-indigo-600 mb-1.5 transition" />
-                    <div className="text-xs font-bold text-gray-800 group-hover:text-indigo-900">
+                    <Icon className="w-4 h-4 text-gray-600 group-hover:text-lime-700 mb-1.5 transition" />
+                    <div className="text-xs font-bold text-gray-800 group-hover:text-lime-950">
                       {info.label}
                     </div>
                   </button>
@@ -1037,16 +1037,16 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       {/* VIEW: LIVE PREVIEW */}
       {activeTab === 'preview' && (
         <div className="space-y-4">
-          <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 text-xs text-indigo-900 flex items-center justify-between">
+          <div className="bg-lime-50 border border-lime-200 rounded-2xl p-4 text-xs text-lime-950 flex items-center justify-between">
             <div className="flex items-center gap-2 font-medium">
-              <Eye className="w-4 h-4 text-indigo-600 shrink-0" />
+              <Eye className="w-4 h-4 text-lime-700 shrink-0" />
               <span>
                 <strong>Live Preview Mode:</strong> This is how your public attendees will experience your registration form on mobile & desktop.
               </span>
             </div>
             <button
               onClick={() => setActiveTab('edit')}
-              className="font-bold underline cursor-pointer text-indigo-700 hover:text-indigo-900 shrink-0 ml-2"
+              className="font-bold underline cursor-pointer text-lime-800 hover:text-lime-950 shrink-0 ml-2"
             >
               Return to Editor
             </button>
@@ -1061,7 +1061,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
           {/* General Details & Event Info */}
           <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-sm space-y-4">
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-indigo-600" />
+              <Calendar className="w-4 h-4 text-lime-700" />
               Event Schedule & Location Details
             </h3>
 
@@ -1078,7 +1078,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     type="text"
                     value={form.slug}
                     onChange={(e) => handleSlugChange(e.target.value)}
-                    className="flex-1 min-w-0 block w-full px-3 py-2 text-xs border border-gray-300 rounded-r-xl focus:ring-indigo-500 focus:border-indigo-500 font-mono"
+                    className="flex-1 min-w-0 block w-full px-3 py-2 text-xs border border-gray-300 rounded-r-xl focus:ring-lime-500 focus:border-lime-500 font-mono"
                   />
                 </div>
               </div>
@@ -1090,7 +1090,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 <select
                   value={form.status}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, status: e.target.value as FormStatus }))}
-                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500 bg-white"
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-lime-500 focus:border-lime-500 bg-white"
                 >
                   <option value="draft">Draft (Private)</option>
                   <option value="published">Published (Open for Registration)</option>
@@ -1107,7 +1107,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   type="datetime-local"
                   value={form.eventDate || ''}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, eventDate: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-lime-500 focus:border-lime-500"
                 />
               </div>
 
@@ -1120,7 +1120,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   placeholder="Auditorium, Address, or Online Webinar URL"
                   value={form.eventLocation || ''}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, eventLocation: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-lime-500 focus:border-lime-500"
                 />
               </div>
             </div>
@@ -1133,7 +1133,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 rows={2}
                 value={form.confirmationMessage || ''}
                 onChange={(e) => updateFormState((prev) => ({ ...prev, confirmationMessage: e.target.value }))}
-                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-lime-500 focus:border-lime-500"
               />
             </div>
           </div>
@@ -1141,7 +1141,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
           {/* Theme & Cover Image Settings */}
           <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-sm space-y-6">
             <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <Palette className="w-4 h-4 text-indigo-600" />
+              <Palette className="w-4 h-4 text-lime-700" />
               Theme Colors & Event Banner
             </h3>
 
@@ -1157,12 +1157,14 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     type="button"
                     onClick={() => updateFormState((prev) => ({ ...prev, themeColor: tc.hex }))}
                     className={`w-9 h-9 rounded-full flex items-center justify-center transition transform cursor-pointer ${
-                      form.themeColor === tc.hex ? 'ring-3 ring-offset-2 ring-indigo-500 scale-110' : 'hover:scale-105'
+                      form.themeColor === tc.hex ? 'ring-3 ring-offset-2 ring-lime-500 scale-110' : 'hover:scale-105'
                     }`}
                     style={{ backgroundColor: tc.hex }}
                     title={tc.name}
                   >
-                    {form.themeColor === tc.hex && <Check className="w-4 h-4 text-white" />}
+                    {form.themeColor === tc.hex && (
+                      <Check className={`w-4 h-4 ${tc.hex === '#A3E635' ? 'text-[#050706]' : 'text-white'}`} />
+                    )}
                   </button>
                 ))}
                 <div className="flex items-center gap-2 ml-2">
@@ -1200,17 +1202,17 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 <button
                   type="button"
                   onClick={() => galleryInputRef.current?.click()}
-                  className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
                 >
-                  <FolderOpen className="w-4 h-4 text-indigo-600" />
+                  <FolderOpen className="w-4 h-4 text-lime-700" />
                   Select from Gallery / Device Files
                 </button>
                 <button
                   type="button"
                   onClick={() => cameraInputRef.current?.click()}
-                  className="px-4 py-2.5 bg-slate-50 hover:bg-slate-100 text-gray-800 border border-gray-200 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-gray-200 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
                 >
-                  <Camera className="w-4 h-4 text-indigo-600" />
+                  <Camera className="w-4 h-4 text-lime-700" />
                   Take Picture (Camera)
                 </button>
               </div>
@@ -1225,7 +1227,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     key={bIdx}
                     onClick={() => updateFormState((prev) => ({ ...prev, coverImage: banner.url }))}
                     className={`h-20 rounded-2xl overflow-hidden relative cursor-pointer border-2 transition ${
-                      form.coverImage === banner.url ? 'border-indigo-600 ring-2 ring-indigo-500' : 'border-gray-200 opacity-80 hover:opacity-100'
+                      form.coverImage === banner.url ? 'border-lime-500 ring-2 ring-lime-400' : 'border-gray-200 opacity-80 hover:opacity-100'
                     }`}
                   >
                     <img src={banner.url} alt={banner.name} className="w-full h-full object-cover" />
@@ -1246,7 +1248,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   placeholder="https://images.unsplash.com/photo-..."
                   value={form.coverImage || ''}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, coverImage: e.target.value }))}
-                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-indigo-500 focus:border-indigo-500"
+                  className="w-full px-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-lime-500 focus:border-lime-500"
                 />
               </div>
             </div>

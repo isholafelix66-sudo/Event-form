@@ -33,6 +33,17 @@ export interface EmailCentreProps {
   isUniversalAdmin?: boolean;
 }
 
+const isLightHex = (hex?: string): boolean => {
+  if (!hex) return false;
+  const cleaned = hex.replace('#', '').trim();
+  if (cleaned.length !== 6) return false;
+  const r = parseInt(cleaned.substring(0, 2), 16);
+  const g = parseInt(cleaned.substring(2, 4), 16);
+  const b = parseInt(cleaned.substring(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.65;
+};
+
 const formatEventDateLabel = (eventDate?: string): string => {
   if (!eventDate) return 'Schedule to be announced';
   const d = new Date(eventDate);
@@ -323,15 +334,15 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
         const htmlContent = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #1e293b;">
-            <div style="border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 18px;">
-              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #4f46e5; background-color: #eef2ff; padding: 3px 8px; border-radius: 6px;">Event Update • ${stageLabel}</span>
+            <div style="border-bottom: 2px solid #A3E635; padding-bottom: 12px; margin-bottom: 18px;">
+              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #365314; background-color: #ecfccb; padding: 3px 8px; border-radius: 6px;">Event Update • ${stageLabel}</span>
               <h2 style="color: #0f172a; margin: 10px 0 4px 0; font-size: 19px; line-height: 1.35;">${personalizedSubject}</h2>
             </div>
             <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.65; margin: 0 0 20px 0;">${personalizedBody}</p>
-            <div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
-              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 3px;">Gate & Check-in Pass Code</div>
-              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: #4f46e5; letter-spacing: 1px;">${resp.reference}</div>
-              <div style="font-size: 11px; color: #64748b; margin-top: 3px;">Present this code or your digital pass at the entrance desk for rapid check-in.</div>
+            <div style="background-color: #f7fee7; border: 1px dashed #bef264; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
+              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #4d7c0f; margin-bottom: 3px;">Gate & Check-in Pass Code</div>
+              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: #365314; letter-spacing: 1px;">${resp.reference}</div>
+              <div style="font-size: 11px; color: #4d7c0f; margin-top: 3px;">Present this code or your digital pass at the entrance desk for rapid check-in.</div>
             </div>
             <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px 0;" />
             <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Official Event Organizing Committee</p>
@@ -414,23 +425,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   };
 
   useEffect(() => {
-    Promise.all([
-      dbService.getForms(ownerId),
-      dbService.getResponses(undefined, ownerId),
-      dbService.getEmailLogs(ownerId),
-      dbService.getSMTPSettings(ownerId),
-    ]).then(([f, r, l, smtp]) => {
-      setForms(f);
-      setResponses(r);
-      setEmailLogs(l);
-      setSmtpSettings(smtp);
-      if (smtp.user && (smtp.pass || smtp.hasPassword)) {
-        setVerificationStatus('verified');
-      } else {
-        setVerificationStatus('unverified');
-      }
+    let initializedComposer = false;
 
-      // Priority: initialFormId -> hash query param -> (Universal Admin only: worship form) -> first user form
+    const unsubForms = dbService.subscribeForms((f) => {
+      setForms(f);
+
       let targetFormId = initialFormId;
       const hash = window.location.hash;
       if (!targetFormId && hash.includes('form=')) {
@@ -444,7 +443,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             (item) =>
               item.title?.toLowerCase().includes('worship') ||
               item.title?.toLowerCase().includes('encounter') ||
-              item.slug?.toLowerCase().includes('worship')
+              item.slug?.toLowerCase().includes('worship') ||
+              item.slug === 'event-5917'
           );
           targetFormId = worshipForm ? worshipForm.id : f[0]?.id || '';
         } else {
@@ -452,26 +452,51 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }
       }
 
-      setSelectedFormId(targetFormId || '');
+      setSelectedFormId((prev) =>
+        prev && f.some((item) => item.id === prev) ? prev : targetFormId || ''
+      );
 
-      // Check initial template from props or hash
-      let targetTemplate = initialTemplate;
-      if (!targetTemplate && hash.includes('template=')) {
-        const match = hash.match(/template=([^&]+)/);
-        if (match) targetTemplate = decodeURIComponent(match[1]);
+      if (!initializedComposer && f.length > 0) {
+        initializedComposer = true;
+        let targetTemplate = initialTemplate;
+        if (!targetTemplate && hash.includes('template=')) {
+          const match = hash.match(/template=([^&]+)/);
+          if (match) targetTemplate = decodeURIComponent(match[1]);
+        }
+
+        if (
+          !isUniversalAdmin &&
+          targetTemplate &&
+          ['reminder_2days', 'reminder_1day', 'reminder_dday'].includes(targetTemplate)
+        ) {
+          targetTemplate = 'reminder';
+        }
+
+        applyTemplateToComposer(targetTemplate || 'confirmation', targetFormId || '', f);
       }
+    }, ownerId);
 
-      // Restrict countdown presets strictly to Universal Admin
-      if (
-        !isUniversalAdmin &&
-        targetTemplate &&
-        ['reminder_2days', 'reminder_1day', 'reminder_dday'].includes(targetTemplate)
-      ) {
-        targetTemplate = 'reminder';
+    const unsubResponses = dbService.subscribeResponses((r) => {
+      setResponses(r);
+    }, undefined, ownerId);
+
+    Promise.all([
+      dbService.getEmailLogs(ownerId),
+      dbService.getSMTPSettings(ownerId),
+    ]).then(([l, smtp]) => {
+      setEmailLogs(l);
+      setSmtpSettings(smtp);
+      if (smtp.user && (smtp.pass || smtp.hasPassword)) {
+        setVerificationStatus('verified');
+      } else {
+        setVerificationStatus('unverified');
       }
-
-      applyTemplateToComposer(targetTemplate || 'confirmation', targetFormId || '', f);
     });
+
+    return () => {
+      unsubForms();
+      unsubResponses();
+    };
   }, [initialFormId, initialTemplate, ownerId, isUniversalAdmin]);
 
   const calculateTargetCount = (): number => {
@@ -536,7 +561,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       reference: sampleResp?.reference || 'EVT-2026-0001',
       event_date: formatEventDateLabel(selectedForm?.eventDate),
       event_location: selectedForm?.eventLocation || 'Venue details to follow',
-      themeColor: selectedForm?.themeColor || '#4f46e5',
+      themeColor: selectedForm?.themeColor || '#A3E635',
     };
   };
 
@@ -612,7 +637,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         const formDateStr = formatEventDateLabel(respForm?.eventDate);
         const formLocationStr = respForm?.eventLocation || 'Venue details to follow';
         const formTitleStr = resp.formTitle || respForm?.title || 'Event';
-        const formColor = respForm?.themeColor || '#4f46e5';
+        const formColor = respForm?.themeColor || '#65a30d';
+        const emailAccentColor = isLightHex(formColor) ? '#4d7c0f' : formColor;
 
         const personalizedSubject = subject
           .replace(/{{name}}/g, resp.fullName || 'Attendee')
@@ -640,14 +666,14 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         const htmlContent = `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #1e293b;">
             <div style="border-bottom: 2px solid ${formColor}; padding-bottom: 12px; margin-bottom: 18px;">
-              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: ${formColor}; background-color: #eef2ff; padding: 3px 8px; border-radius: 6px;">${formTitleStr}</span>
+              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: ${emailAccentColor}; background-color: #f7fee7; padding: 3px 8px; border-radius: 6px;">${formTitleStr}</span>
               <h2 style="color: #0f172a; margin: 10px 0 4px 0; font-size: 19px; line-height: 1.35;">${personalizedSubject}</h2>
             </div>
             <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.65; margin: 0 0 20px 0;">${personalizedBody}</p>
-            <div style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
-              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-bottom: 3px;">Check-In Pass Reference</div>
-              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: ${formColor}; letter-spacing: 1px;">${resp.reference}</div>
-              <div style="font-size: 11px; color: #64748b; margin-top: 3px;">Present this code or your digital pass at the entrance desk for check-in.</div>
+            <div style="background-color: #f7fee7; border: 1px dashed #bef264; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
+              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #4d7c0f; margin-bottom: 3px;">Check-In Pass Reference</div>
+              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: ${emailAccentColor}; letter-spacing: 1px;">${resp.reference}</div>
+              <div style="font-size: 11px; color: #4d7c0f; margin-top: 3px;">Present this code or your digital pass at the entrance desk for check-in.</div>
             </div>
             <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px 0;" />
             <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Powered by Forgex Network</p>
@@ -771,24 +797,28 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           fromName: smtpSettings.fromName,
           to: recipient,
           subject: renderPreviewSubject(subject),
-          html: `
+          html: (() => {
+            const testBg = getSampleData().themeColor;
+            const testHeaderText = isLightHex(testBg) ? '#050706' : '#ffffff';
+            return `
             <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-              <div style="background-color: ${getSampleData().themeColor}; padding: 16px; border-radius: 12px; color: #ffffff; text-align: center;">
+              <div style="background-color: ${testBg}; padding: 16px; border-radius: 12px; color: ${testHeaderText}; text-align: center;">
                 <h3 style="margin: 0; font-size: 18px; font-weight: bold;">${getSampleData().event_title}</h3>
                 <p style="margin: 4px 0 0 0; font-size: 12px; opacity: 0.9;">Official Email Announcement Test</p>
               </div>
               <div style="padding: 20px 0;">
                 <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.6;">${renderPreviewBody(body)}</p>
               </div>
-              <div style="padding: 12px; background-color: #f8fafc; border-radius: 10px; text-align: center; margin-top: 16px;">
-                <p style="font-size: 11px; text-transform: uppercase; color: #64748b; margin: 0 0 2px 0; font-weight: bold;">Reference Pass</p>
-                <p style="font-size: 18px; font-family: monospace; font-weight: bold; color: #4f46e5; margin: 0;">${getSampleData().reference}</p>
+              <div style="padding: 12px; background-color: #f7fee7; border: 1px solid #d9f99d; border-radius: 10px; text-align: center; margin-top: 16px;">
+                <p style="font-size: 11px; text-transform: uppercase; color: #4d7c0f; margin: 0 0 2px 0; font-weight: bold;">Reference Pass</p>
+                <p style="font-size: 18px; font-family: monospace; font-weight: bold; color: #365314; margin: 0;">${getSampleData().reference}</p>
               </div>
               <div style="margin-top: 20px; padding-top: 12px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
                 <p style="margin: 0;">Powered by Forgex Network • EventForm Communication Hub</p>
               </div>
             </div>
-          `,
+          `;
+          })(),
         }),
       });
 
@@ -835,42 +865,43 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       {/* Top Banner */}
-      <div className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-[#0D110E] rounded-3xl p-6 border border-lime-500/30 text-white shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative overflow-hidden">
+        <div className="absolute top-0 left-0 right-0 h-1 bg-[#A3E635]" />
         <div>
-          <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-[#A3E635] font-bold text-xs uppercase tracking-wider mb-1">
             <Mail className="w-4 h-4" />
             Communication & Announcement Hub
           </div>
-          <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+          <h1 className="text-2xl font-black text-white tracking-tight">
             Email Centre & Notifications
           </h1>
-          <p className="text-xs text-gray-500 mt-1">
+          <p className="text-xs text-zinc-300 mt-1">
             Send passes, event announcements, and tailored updates to your registered participants.
           </p>
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl">
+        <div className="flex items-center gap-1 bg-black/40 border border-white/15 p-1 rounded-xl">
           <button
             onClick={() => setActiveTab('compose')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'compose' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            className={`px-3 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+              activeTab === 'compose' ? 'bg-[#A3E635] text-[#050706] font-extrabold shadow-xs' : 'text-zinc-300 font-semibold hover:text-white'
             }`}
           >
             Compose & Live Preview
           </button>
           <button
             onClick={() => setActiveTab('logs')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'logs' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            className={`px-3 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+              activeTab === 'logs' ? 'bg-[#A3E635] text-[#050706] font-extrabold shadow-xs' : 'text-zinc-300 font-semibold hover:text-white'
             }`}
           >
             Delivery Logs ({emailLogs.length})
           </button>
           <button
             onClick={() => setActiveTab('smtp')}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-              activeTab === 'smtp' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+              activeTab === 'smtp' ? 'bg-[#A3E635] text-[#050706] font-extrabold shadow-xs' : 'text-zinc-300 font-semibold hover:text-white'
             }`}
           >
             <Settings className="w-3.5 h-3.5" />
@@ -899,21 +930,20 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       {/* VIEW: COMPOSE & LIVE PREVIEW */}
       {activeTab === 'compose' && (
         <div className="space-y-5">
-          {/* Universal Admin Only: Countdown Reminder Auto-Predictor & Dispatch Engine */}
+          {/* Universal Admin Only: Countdown Reminder Auto-Predictor & Dispatch Engine (Obsidian + Electric Lime) */}
           {isUniversalAdmin && (
-            <div className="bg-gradient-to-br from-indigo-950 via-indigo-900 to-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-indigo-800">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-indigo-800/70">
+            <div className="bg-[#0D110E] text-white rounded-3xl p-5 sm:p-6 shadow-md border border-lime-500/40">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-white/10">
                 <div className="flex items-start sm:items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-400/20 border border-amber-400/30 flex items-center justify-center text-amber-300 shrink-0 mt-0.5 sm:mt-0">
-                    <Zap className="w-5 h-5 animate-pulse" />
+                  <div className="w-10 h-10 rounded-2xl bg-lime-400/15 border border-lime-400/35 flex items-center justify-center text-[#A3E635] shrink-0 mt-0.5 sm:mt-0">
+                    <Zap className="w-5 h-5" />
                   </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#A3E635]">
                         Time Counter Auto-Predictor & Dispatch Engine
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-slate-950 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#A3E635] text-[#050706]">
                         Auto-Trigger Armed
                       </span>
                     </div>
@@ -929,17 +959,17 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     type="button"
                     onClick={() => handleAutoPredictAndSend()}
                     disabled={autoSending}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black rounded-2xl text-xs shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-black rounded-2xl text-xs shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
                     title="Predict stage from time counter and automatically send emails to all registrants"
                   >
                     {autoSending ? (
                       <>
-                        <div className="w-3.5 h-3.5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
+                        <div className="w-3.5 h-3.5 border-2 border-[#050706] border-t-transparent rounded-full animate-spin" />
                         <span>Dispatching Auto-Batch...</span>
                       </>
                     ) : (
                       <>
-                        <Zap className="w-4 h-4 fill-slate-950" />
+                        <Zap className="w-4 h-4 fill-[#050706]" />
                         <span>⚡ Predict Stage & Auto-Send Email Now</span>
                       </>
                     )}
@@ -958,21 +988,21 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     : '🎉 D-Day (Happening Today!)';
 
                 return (
-                  <div className="mt-4 p-3.5 bg-white/5 border border-white/10 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 text-xs">
+                  <div className="mt-4 p-3.5 bg-[#050706] border border-white/10 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-indigo-300 font-bold">
+                      <span className="text-zinc-300 font-bold">
                         Predicted Stage for "{activeForm?.title || 'Event'}":
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-amber-300 bg-amber-400/20 font-black font-mono border border-amber-400/30">
+                      <span className="px-2.5 py-0.5 rounded-full text-[#A3E635] bg-lime-400/15 font-black font-mono border border-lime-400/35">
                         {predictedLabel}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-indigo-200">
+                    <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-zinc-300">
                       <span>
                         Target Audience: <strong>{responses.filter((r) => r.formId === selectedFormId).length} delegate(s)</strong>
                       </span>
-                      <span className="text-amber-300/90 font-medium hidden sm:inline">•</span>
-                      <span className="text-emerald-300 font-semibold bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-500/30">
+                      <span className="text-[#A3E635] font-medium hidden sm:inline">•</span>
+                      <span className="text-[#A3E635] font-semibold bg-lime-400/10 px-2 py-0.5 rounded-md border border-lime-400/30">
                         ⚡ Fully Automatic: No manual button click needed
                       </span>
                       <button
@@ -981,7 +1011,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
                           autoMonitorActive
                             ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                            : 'bg-white/10 text-gray-300 border-white/20'
+                            : 'bg-white/10 text-zinc-300 border-white/20'
                         }`}
                       >
                         {autoMonitorActive ? '● Background Auto-Monitor: ACTIVE' : '○ Background Auto-Monitor: PAUSED'}
@@ -995,7 +1025,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectCountdownReminder('reminder_2days')}
-                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-amber-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-lime-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -1003,12 +1033,12 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         <Clock className="w-3 h-3" />
                         48h to Go
                       </span>
-                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                      <span className="text-xs text-[#A3E635] group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
                     </div>
-                    <h4 className="text-sm font-bold text-white group-hover:text-amber-300 transition">
+                    <h4 className="text-sm font-bold text-white group-hover:text-[#A3E635] transition">
                       ⏳ 2 Days to Go
                     </h4>
-                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                    <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
                       Gate entry prep, pass readiness (reference code), arrival schedule & venue instructions.
                     </p>
                   </div>
@@ -1021,7 +1051,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectCountdownReminder('reminder_1day')}
-                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-orange-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-lime-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -1029,12 +1059,12 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         <Flame className="w-3 h-3" />
                         Tomorrow / 24h
                       </span>
-                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                      <span className="text-xs text-[#A3E635] group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
                     </div>
-                    <h4 className="text-sm font-bold text-white group-hover:text-orange-300 transition">
+                    <h4 className="text-sm font-bold text-white group-hover:text-[#A3E635] transition">
                       🔥 1 Day to Go
                     </h4>
-                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                    <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
                       Doors-open alert, parking marshals, seating advice, and family check-in verification.
                     </p>
                   </div>
@@ -1047,24 +1077,24 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectCountdownReminder('reminder_dday')}
-                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-emerald-400/50 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
+                  className="text-left bg-white/5 hover:bg-white/10 active:bg-white/15 border border-white/10 hover:border-[#A3E635]/60 rounded-2xl p-4 transition cursor-pointer group flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-lime-400/20 text-[#A3E635] border border-lime-400/35">
                         <Sparkles className="w-3 h-3" />
                         Happening Today
                       </span>
-                      <span className="text-xs text-indigo-300 group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
+                      <span className="text-xs text-[#A3E635] group-hover:translate-x-0.5 transition font-bold">Load &rarr;</span>
                     </div>
-                    <h4 className="text-sm font-bold text-white group-hover:text-emerald-300 transition">
+                    <h4 className="text-sm font-bold text-white group-hover:text-[#A3E635] transition">
                       🎉 D-Day (Today!)
                     </h4>
-                    <p className="text-[11px] text-indigo-200/80 mt-1 leading-relaxed">
+                    <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
                       Live doors-open announcement, on-site welcome greeting, and check-in desk scanner pass.
                     </p>
                   </div>
-                  <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-emerald-300 font-semibold flex items-center justify-between">
+                  <div className="mt-3 pt-2.5 border-t border-white/10 text-[10px] text-[#A3E635] font-semibold flex items-center justify-between">
                     <span>Event Day Live Dispatch</span>
                     <span className="underline font-bold">Apply Preset</span>
                   </div>
@@ -1081,7 +1111,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   Event-Tailored Email Templates
                 </span>
                 {activeEventObj && (
-                  <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
+                  <span className="text-[11px] font-semibold text-lime-800 bg-lime-50 px-2.5 py-0.5 rounded-lg border border-lime-200">
                     Tailored to: {activeEventObj.title}
                   </span>
                 )}
@@ -1140,10 +1170,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       key={tpl.id}
                       type="button"
                       onClick={() => handleTemplateSelect(tpl.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs border transition cursor-pointer ${
                         isActive
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                          : 'bg-gray-50 hover:bg-indigo-50 hover:text-indigo-600 text-gray-700 border-gray-200'
+                          ? 'bg-[#A3E635] text-[#050706] font-extrabold border-lime-500 shadow-xs'
+                          : 'bg-gray-50 hover:bg-lime-50 hover:text-lime-800 text-gray-700 font-semibold border-gray-200'
                       }`}
                     >
                       {tpl.label}
@@ -1158,10 +1188,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="button"
                   onClick={() => applyTemplateToComposer('confirmation', selectedFormId, forms)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gray-50 hover:bg-lime-50 text-gray-700 border border-gray-200 transition cursor-pointer"
                   title="Rebuild message from the selected event details"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
+                  <RefreshCw className="w-3.5 h-3.5 text-lime-700" />
                   Sync Event Template
                 </button>
               )}
@@ -1170,11 +1200,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 onClick={() => setShowPreview(!showPreview)}
                 className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition border cursor-pointer ${
                   showPreview
-                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 shadow-2xs'
+                    ? 'bg-lime-50 text-lime-800 border-lime-300 shadow-2xs'
                     : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200'
                 }`}
               >
-                {showPreview ? <Eye className="w-4 h-4 text-indigo-600" /> : <EyeOff className="w-4 h-4 text-gray-500" />}
+                {showPreview ? <Eye className="w-4 h-4 text-lime-700" /> : <EyeOff className="w-4 h-4 text-gray-500" />}
                 {showPreview ? 'Hide Live Preview' : 'Show Live Preview'}
               </button>
             </div>
@@ -1191,10 +1221,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
           <div className={`grid grid-cols-1 ${showPreview ? 'lg:grid-cols-2' : ''} gap-6`}>
             {/* Editor Form */}
-            <form onSubmit={handleSendAnnouncement} className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4">
+            <form onSubmit={handleSendAnnouncement} className="bg-white rounded-3xl p-6 border border-gray-200 shadow-xs space-y-4 text-gray-900">
               <div className="flex items-center justify-between pb-3 border-b border-gray-100">
                 <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-indigo-600" />
+                  <FileText className="w-4 h-4 text-lime-700" />
                   Email Editor
                 </h3>
                 <span className="text-[11px] text-gray-400 font-semibold">
@@ -1211,7 +1241,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   <select
                     value={recipientAudience}
                     onChange={(e) => setRecipientAudience(e.target.value as any)}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:ring-indigo-500"
+                    className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-lime-500"
                   >
                     <option value="form_specific">Registrants of a Specific Event</option>
                     <option value="all">All Registrants Across All Events</option>
@@ -1227,7 +1257,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     value={selectedFormId}
                     onChange={(e) => handleSelectedFormChange(e.target.value)}
                     disabled={forms.length === 0}
-                    className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:ring-indigo-500 disabled:opacity-60"
+                    className="w-full px-3 py-2 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-lime-500 disabled:opacity-60"
                   >
                     {forms.length === 0 ? (
                       <option value="">No events created yet</option>
@@ -1243,8 +1273,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               </div>
 
               {/* Recipient Count Pill */}
-              <div className="flex items-center gap-2 text-xs text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-xl border border-indigo-100 font-semibold w-fit">
-                <Users className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-2 text-xs text-lime-800 bg-lime-50 px-3 py-1.5 rounded-xl border border-lime-200 font-semibold w-fit">
+                <Users className="w-3.5 h-3.5 text-lime-700" />
                 Target Audience: {calculateTargetCount()} registrant(s) will receive this email.
               </div>
 
@@ -1260,7 +1290,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     setSelectedTemplateKey('custom');
                     setSubject(e.target.value);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
+                  className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
                   required
                 />
               </div>
@@ -1289,7 +1319,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                           setSelectedTemplateKey('custom');
                           setBody((prev) => `${prev} ${item.code}`);
                         }}
-                        className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer"
+                        className="px-2 py-0.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer"
                         title={`Append ${item.code} to message`}
                       >
                         + {item.code}
@@ -1304,7 +1334,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     setSelectedTemplateKey('custom');
                     setBody(e.target.value);
                   }}
-                  className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 font-sans leading-relaxed"
+                  className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-sans leading-relaxed"
                   required
                 />
               </div>
@@ -1315,7 +1345,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   type="button"
                   onClick={handleSendTestEmail}
                   disabled={testEmailSending}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-lime-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold shadow-2xs transition cursor-pointer disabled:opacity-50"
                 >
                   {testEmailSending ? 'Sending Test...' : 'Send Test Email'}
                 </button>
@@ -1323,11 +1353,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="submit"
                   disabled={sending}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-sm transition cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   {sending ? (
                     <>
-                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <div className="w-3.5 h-3.5 border-2 border-[#050706] border-t-transparent rounded-full animate-spin" />
                       Sending Batch...
                     </>
                   ) : (
@@ -1346,16 +1376,16 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <div>
                   <div className="flex items-center justify-between pb-3 border-b border-gray-100 mb-4">
                     <div className="flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-indigo-600" />
+                      <Sparkles className="w-4 h-4 text-lime-700" />
                       <h3 className="text-sm font-bold text-gray-900">Live Email Render Preview</h3>
                     </div>
 
-                    <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl">
+                    <div className="flex items-center gap-1 bg-lime-50 border border-lime-200/80 p-1 rounded-xl">
                       <button
                         type="button"
                         onClick={() => setPreviewDevice('desktop')}
                         className={`p-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                          previewDevice === 'desktop' ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-500'
+                          previewDevice === 'desktop' ? 'bg-[#A3E635] text-[#050706] shadow-2xs' : 'text-gray-600'
                         }`}
                         title="Desktop view"
                       >
@@ -1365,7 +1395,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         type="button"
                         onClick={() => setPreviewDevice('mobile')}
                         className={`p-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                          previewDevice === 'mobile' ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-500'
+                          previewDevice === 'mobile' ? 'bg-[#A3E635] text-[#050706] shadow-2xs' : 'text-gray-600'
                         }`}
                         title="Mobile view"
                       >
@@ -1375,21 +1405,21 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   </div>
 
                   {/* Sample Recipient Indicator */}
-                  <div className="mb-3 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-2.5 text-[11px] text-indigo-900 flex items-center justify-between gap-2">
+                  <div className="mb-3 bg-lime-50/80 border border-lime-200 rounded-2xl p-2.5 text-[11px] text-lime-950 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <User className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <User className="w-3.5 h-3.5 text-lime-700 shrink-0" />
                       <span className="truncate">
                         Preview Recipient: <strong>{sampleData.name}</strong> ({sampleData.email})
                       </span>
                     </div>
-                    <span className="font-mono text-indigo-600 font-bold shrink-0">{sampleData.reference}</span>
+                    <span className="font-mono text-lime-800 font-bold shrink-0">{sampleData.reference}</span>
                   </div>
 
                   {/* Simulated Mail Client Window Frame */}
                   <div
                     className={`mx-auto transition-all ${
                       previewDevice === 'mobile' ? 'max-w-xs' : 'w-full'
-                    } bg-slate-100 p-3 rounded-2xl border border-gray-200 shadow-inner font-sans`}
+                    } bg-[#F8FAF6] p-3 rounded-2xl border border-lime-200/80 shadow-inner font-sans`}
                   >
                     <div className="bg-white rounded-xl p-3 border border-gray-200 shadow-2xs mb-3 space-y-1 text-xs">
                       <div className="flex items-center gap-2 text-gray-600">
@@ -1404,7 +1434,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       </div>
                       <div className="flex items-start gap-2 border-t border-gray-100 pt-1">
                         <span className="font-bold text-gray-400 w-12 shrink-0">Subject:</span>
-                        <span className="font-bold text-indigo-950 leading-snug">
+                        <span className="font-bold text-gray-900 leading-snug">
                           {renderPreviewSubject(subject)}
                         </span>
                       </div>
@@ -1412,8 +1442,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
                     <div className="bg-white rounded-xl p-5 border border-gray-200 shadow-xs space-y-4">
                       <div
-                        className="p-4 rounded-xl text-white text-center shadow-2xs"
-                        style={{ backgroundColor: sampleData.themeColor }}
+                        className="p-4 rounded-xl text-center shadow-2xs"
+                        style={{
+                          backgroundColor: sampleData.themeColor,
+                          color: isLightHex(sampleData.themeColor) ? '#050706' : '#ffffff',
+                        }}
                       >
                         <h4 className="font-bold text-base m-0 leading-snug">{sampleData.event_title}</h4>
                         <p className="text-[11px] opacity-90 m-0 mt-1">Official Event Pass & Information</p>
@@ -1423,21 +1456,21 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         {renderPreviewBody(body)}
                       </div>
 
-                      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-center space-y-1">
-                        <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                      <div className="p-3 bg-lime-50/70 border border-lime-200 rounded-xl text-center space-y-1">
+                        <span className="text-[10px] font-bold text-lime-800 uppercase tracking-wider block">
                           Registration Reference
                         </span>
-                        <span className="font-mono text-lg font-bold text-indigo-600 tracking-wider block">
+                        <span className="font-mono text-lg font-bold text-lime-900 tracking-wider block">
                           {sampleData.reference}
                         </span>
                       </div>
 
                       <div className="pt-2 border-t border-gray-100 flex flex-wrap gap-2 text-[11px] text-gray-600">
-                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2.5 py-1 rounded-lg">
-                          <Calendar className="w-3 h-3 text-indigo-600" />
+                        <span className="inline-flex items-center gap-1 bg-[#F8FAF6] border border-gray-200 px-2.5 py-1 rounded-lg">
+                          <Calendar className="w-3 h-3 text-lime-700" />
                           {sampleData.event_date}
                         </span>
-                        <span className="inline-flex items-center gap-1 bg-slate-100 px-2.5 py-1 rounded-lg truncate">
+                        <span className="inline-flex items-center gap-1 bg-[#F8FAF6] border border-gray-200 px-2.5 py-1 rounded-lg truncate">
                           <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
                           <span className="truncate">{sampleData.event_location}</span>
                         </span>
@@ -1451,7 +1484,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 </div>
 
                 <div className="text-[11px] text-gray-400 text-center pt-2">
-                  All placeholders (<code className="font-mono text-indigo-600 font-bold">{'{{name}}'}</code>, <code className="font-mono text-indigo-600 font-bold">{'{{reference}}'}</code>) are resolved dynamically for each recipient.
+                  All placeholders (<code className="font-mono text-lime-800 font-bold">{'{{name}}'}</code>, <code className="font-mono text-lime-800 font-bold">{'{{reference}}'}</code>) are resolved dynamically for each recipient.
                 </div>
               </div>
             )}
@@ -1474,7 +1507,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             <div className="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-indigo-600" />
+                  <Mail className="w-4 h-4 text-lime-700" />
                   Delivery & Transmission Logs ({emailLogs.length})
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
@@ -1573,7 +1606,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       {filteredLogs.map((log) => (
                         <tr
                           key={log.id}
-                          className={`hover:bg-slate-50/50 ${
+                          className={`hover:bg-lime-50/40 ${
                             log.status === 'failed' ? 'bg-rose-50/30' : ''
                           }`}
                         >
@@ -1589,7 +1622,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                             )}
                           </td>
                           <td className="px-4 py-3 text-gray-700">{log.formTitle || 'Global'}</td>
-                          <td className="px-4 py-3 font-semibold text-indigo-700">
+                          <td className="px-4 py-3 font-semibold text-lime-800">
                             {log.recipientsCount} attendee(s)
                           </td>
                           <td className="px-4 py-3">
@@ -1646,8 +1679,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   </span>
                 )}
                 {verificationStatus === 'testing' && (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-[11px] font-bold">
-                    <div className="w-3 h-3 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-50 text-lime-800 border border-lime-200 rounded-full text-[11px] font-bold">
+                    <div className="w-3 h-3 border-2 border-lime-700 border-t-transparent rounded-full animate-spin" />
                     Verifying...
                   </span>
                 )}
@@ -1664,13 +1697,13 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             </div>
           </div>
 
-          <div className="bg-indigo-50/80 border border-indigo-200/90 rounded-2xl p-4 text-xs text-indigo-950 space-y-1">
-            <div className="font-bold flex items-center gap-1.5 text-indigo-900">
-              <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+          <div className="bg-lime-50/80 border border-lime-200 rounded-2xl p-4 text-xs text-lime-950 space-y-1">
+            <div className="font-bold flex items-center gap-1.5 text-lime-900">
+              <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
               Gmail & Outgoing Mail Guide
             </div>
-            <p className="text-indigo-900/90 leading-relaxed">
-              If using <strong>Gmail</strong>: Set Host to <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">smtp.gmail.com</code> and Port to <code className="bg-indigo-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-950">587</code>. For Account Password, enter a <strong>16-character Google App Password</strong> (created under your Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
+            <p className="text-lime-900/90 leading-relaxed">
+              If using <strong>Gmail</strong>: Set Host to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">smtp.gmail.com</code> and Port to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">587</code>. For Account Password, enter a <strong>16-character Google App Password</strong> (created under your Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
             </p>
           </div>
 
@@ -1684,7 +1717,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 placeholder="smtp.gmail.com"
                 value={smtpSettings.host}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, host: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -1698,7 +1731,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 placeholder="587"
                 value={smtpSettings.port}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, port: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -1712,7 +1745,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 placeholder="you@gmail.com"
                 value={smtpSettings.user}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, user: e.target.value, fromEmail: smtpSettings.fromEmail || e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -1730,7 +1763,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 }
                 value={smtpSettings.pass}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white font-mono"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
                 required={!smtpSettings.hasPassword}
               />
             </div>
@@ -1744,7 +1777,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 placeholder="Event Notifications"
                 value={smtpSettings.fromName}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, fromName: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -1758,7 +1791,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 placeholder="you@gmail.com"
                 value={smtpSettings.fromEmail}
                 onChange={(e) => setSmtpSettings({ ...smtpSettings, fromEmail: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white"
+                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 required
               />
             </div>
@@ -1769,14 +1802,14 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               type="button"
               onClick={handleSendTestEmail}
               disabled={testEmailSending}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
               {testEmailSending ? 'Testing Connection...' : 'Test Connection & Send Test Email'}
             </button>
 
             <button
               type="submit"
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+              className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-xs"
             >
               {smtpSaved ? 'Settings Saved!' : 'Save Email Settings'}
             </button>

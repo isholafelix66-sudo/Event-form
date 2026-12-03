@@ -99,36 +99,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
         if (!ownerId) {
           await dbService.seedRemoteIfEmpty();
         }
-        let list = await dbService.getForms(ownerId);
-        if (list.length === 0 && !ownerId) {
-          // Create default Worship Encounter 3.0 form only for Universal Admin if none exist
-          const defaultForm: EventForm = {
-            id: 'form-worship-encounter-3',
-            slug: 'worship-encounter-3',
-            title: 'Worship Encounter 3.0',
-            description: 'Official Worship Encounter 3.0 Registration & AI Help Desk',
-            status: 'published',
-            eventDate: '2026-11-13T22:00',
-            eventLocation: 'Ijeru Baptist Church, Ogbomoso',
-            coverImage: 'https://images.unsplash.com/photo-1548625361-18da87740f90?auto=format&fit=crop&w=1600&q=80',
-            themeColor: '#4f46e5',
-            accentColor: '#10b981',
-            fontFamily: 'sans',
-            confirmationMessage: 'Your registration for Worship Encounter 3.0 is confirmed!',
-            ownerId: 'admin-1',
-            ownerEmail: ownerEmail || 'isholafelix609@gmail.com',
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            maxAttendees: 1000,
-            questions: [
-              { id: 'q-name', type: 'short_answer', title: 'Full Name', placeholder: 'e.g. Samuel Adebayo', required: true },
-              { id: 'q-email', type: 'email', title: 'Email Address', placeholder: 'you@example.com', required: true },
-              { id: 'q-phone', type: 'phone', title: 'Phone / WhatsApp Number', placeholder: '+234 812 345 6789', required: true },
-            ],
-          };
-          await dbService.saveForm(defaultForm);
-          list = [defaultForm];
-        }
+        const list = await dbService.getForms(ownerId);
         if (isMounted) {
           setForms(list);
           if (list.length > 0) {
@@ -440,7 +411,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
   if (loading && forms.length === 0) {
     return (
       <div className="p-12 text-center">
-        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+        <div className="w-10 h-10 border-4 border-lime-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
         <p className="text-gray-500 text-sm">Loading event knowledge bases...</p>
       </div>
     );
@@ -452,33 +423,34 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
   return (
     <div className="space-y-6 pb-12">
       {/* Top Header Card */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-xl border border-indigo-900/50 flex flex-col md:flex-row md:items-center justify-between gap-6">
+      <div className="relative overflow-hidden bg-[#0D110E] rounded-2xl p-6 text-white shadow-xl border border-lime-500/30 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="absolute inset-x-0 top-0 h-1 bg-[#A3E635]" />
         <div className="flex items-start gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center font-black text-xl text-white shadow-lg shadow-indigo-600/30 shrink-0 border border-indigo-400/30">
+          <div className="w-14 h-14 rounded-2xl bg-[#A3E635] flex items-center justify-center font-black text-xl text-[#050706] shadow-md shadow-lime-500/20 shrink-0 border border-lime-400">
             WE3
           </div>
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#A3E635]">
                 Worship Encounter 3.0 Official AI Concierge
               </span>
             </div>
             <h1 className="text-2xl font-bold text-white">Event Knowledge Base & AI Concierge</h1>
-            <p className="text-slate-300 text-sm mt-1 max-w-2xl">
+            <p className="text-zinc-300 text-sm mt-1 max-w-2xl">
               Manage event overview, sections, FAQs, and contact channels. Dynamic FAQ retrieval is active for instant response accuracy.
             </p>
           </div>
         </div>
 
         {/* Event Selection Dropdown */}
-        <div className="w-full md:w-72 shrink-0 bg-slate-800/80 p-3 rounded-xl border border-slate-700">
-          <label className="block text-xs font-semibold text-slate-300 mb-1">
+        <div className="w-full md:w-72 shrink-0 bg-black/40 p-3 rounded-xl border border-white/15">
+          <label className="block text-xs font-semibold text-zinc-300 mb-1">
             Select Active Event:
           </label>
           <select
             value={selectedFormId}
             onChange={(e) => setSelectedFormId(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-700 text-white text-sm rounded-lg p-2 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+            className="w-full bg-[#050706] border border-white/15 text-white text-sm rounded-lg p-2 focus:ring-2 focus:ring-lime-500 focus:outline-none"
           >
             {forms.length === 0 ? (
               <option value="">No events created yet</option>
@@ -494,8 +466,8 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
       </div>
 
       {!loading && forms.length === 0 && (
-        <div className="bg-white rounded-3xl p-10 text-center border border-gray-200 shadow-xs space-y-2">
-          <HelpCircle className="w-10 h-10 text-indigo-400 mx-auto" />
+        <div className="bg-white rounded-3xl p-10 text-center border border-lime-200/80 shadow-xs space-y-2">
+          <HelpCircle className="w-10 h-10 text-lime-700 mx-auto" />
           <h3 className="text-base font-black text-gray-900">No Event Knowledge Base Yet</h3>
           <p className="text-xs text-gray-500 max-w-md mx-auto">
             Create an event form first in your workspace to configure its AI Help Desk Concierge, venue instructions, FAQs, and organizer contacts.
@@ -525,35 +497,35 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
 
             {/* Response Stats Cards Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-xl p-3 text-center">
                 <span className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-1">
                   Unique Users
                 </span>
-                <span className="text-lg font-black text-indigo-600">{helpDeskStats.uniqueUsers} Users</span>
+                <span className="text-lg font-black text-lime-700 tabular-nums">{helpDeskStats.uniqueUsers} Users</span>
                 <span className="block text-[10px] text-gray-400 mt-0.5">Active Devices</span>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-xl p-3 text-center">
                 <span className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-1">
                   Responses Given
                 </span>
-                <span className="text-lg font-black text-emerald-600">{helpDeskStats.responsesDelivered} Responses</span>
+                <span className="text-lg font-black text-emerald-700 tabular-nums">{helpDeskStats.responsesDelivered} Responses</span>
                 <span className="block text-[10px] text-gray-400 mt-0.5">Delivered to Visitors</span>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-xl p-3 text-center">
                 <span className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-1">
                   Saved FAQs
                 </span>
-                <span className="text-lg font-black text-slate-800">{kb.faqs?.length || 0} FAQs</span>
+                <span className="text-lg font-black text-gray-900 tabular-nums">{kb.faqs?.length || 0} FAQs</span>
                 <span className="block text-[10px] text-gray-400 mt-0.5">Priority Retrieved</span>
               </div>
 
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-center">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-xl p-3 text-center">
                 <span className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-1">
                   Accuracy Rate
                 </span>
-                <span className="text-lg font-black text-purple-600">
+                <span className="text-lg font-black text-lime-800">
                   100% Grounded
                 </span>
               </div>
@@ -561,23 +533,23 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
           </div>
 
           {/* Unique Link & Action Toolbar */}
-          <div className="bg-white border border-indigo-100 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-white border border-lime-200/90 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-lime-50 border border-lime-200 text-lime-700 flex items-center justify-center shrink-0">
                 <HelpCircle className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <span className="text-xs font-semibold text-indigo-600 uppercase tracking-wide">
+                <span className="text-xs font-bold text-lime-800 uppercase tracking-wide">
                   Unique Public Link
                 </span>
                 <p className="text-sm font-mono text-gray-800 truncate">{publicLink}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <button
                 onClick={handleCopyLink}
-                className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium text-xs rounded-xl flex items-center gap-1.5 transition-all"
+                className="px-3.5 py-2 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-semibold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" /> Copy Link
               </button>
@@ -589,13 +561,13 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     window.open(publicLink, '_blank');
                   }
                 }}
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 transition-all shadow-sm"
+                className="px-3.5 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
               >
                 <ExternalLink className="w-3.5 h-3.5" /> Open Chat Desk
               </button>
               <button
                 onClick={handleResetKb}
-                className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-all"
+                className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-all cursor-pointer"
                 title="Reset Knowledge Base"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -609,7 +581,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     showToast('Knowledge base contents cleared.', 'info');
                   }
                 }}
-                className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 font-medium text-xs rounded-xl transition-all"
+                className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 font-medium text-xs rounded-xl transition-all cursor-pointer"
               >
                 Clear KB
               </button>
@@ -620,9 +592,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
           <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto scrollbar-none pb-1">
             <button
               onClick={() => setActiveTab('overview')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'overview'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -630,9 +602,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('sections')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'sections'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -640,9 +612,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('faqs')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'faqs'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -650,9 +622,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('contacts')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'contacts'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -660,9 +632,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('paste')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'paste'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -670,9 +642,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('preview')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'preview'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -680,9 +652,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('interactions')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'interactions'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -690,9 +662,9 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             </button>
             <button
               onClick={() => setActiveTab('support')}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
+              className={`px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'support'
-                  ? 'border-indigo-600 text-indigo-600 font-bold'
+                  ? 'border-lime-500 text-lime-800 font-bold'
                   : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
@@ -702,7 +674,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             <button
               onClick={() => handleSaveKb()}
               disabled={saving}
-              className="ml-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 shrink-0"
+              className="ml-auto px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 shrink-0 cursor-pointer"
             >
               {saving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               Save All
@@ -711,11 +683,10 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
 
           {/* TAB 1: OVERVIEW & DETAILS */}
           {activeTab === 'overview' && (
-            // ... (keep the rest as is)
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                 <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-indigo-600" /> Event Information
+                  <Layers className="w-4 h-4 text-lime-700" /> Event Information
                 </h3>
 
                 <div>
@@ -728,7 +699,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       setKb(updated);
                       dbService.saveKnowledgeBase(updated);
                     }}
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -745,7 +716,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       dbService.saveKnowledgeBase(updated);
                     }}
                     placeholder="General description of the event..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -762,19 +733,19 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       dbService.saveKnowledgeBase(updated);
                     }}
                     placeholder="Venue name, directions, parking info..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
 
               <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                 <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-purple-600" /> Timetable & Dress Code
+                  <Calendar className="w-4 h-4 text-lime-700" /> Timetable & Dress Code
                 </h3>
 
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-purple-600" /> Schedule & Doors
+                    <Calendar className="w-3.5 h-3.5 text-lime-700" /> Schedule & Doors
                   </label>
                   <textarea
                     rows={4}
@@ -785,7 +756,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       dbService.saveKnowledgeBase(updated);
                     }}
                     placeholder="Door opening times, timetable, agenda..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -802,14 +773,14 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       dbService.saveKnowledgeBase(updated);
                     }}
                     placeholder="Smart casual, formal, required items..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 {/* Church / Venue Photo Upload & Gallery Manager */}
                 <div className="pt-2 border-t border-gray-200">
                   <label className="block text-xs font-bold text-gray-900 mb-1 flex items-center gap-1.5">
-                    <UploadCloud className="w-4 h-4 text-indigo-600" /> Church / Venue Photo (Mobile Upload & Gallery)
+                    <UploadCloud className="w-4 h-4 text-lime-700" /> Church / Venue Photo (Mobile Upload & Gallery)
                   </label>
                   <p className="text-[11px] text-gray-500 mb-2">
                     Upload a photo of Ijeru Baptist Church or the venue from your mobile gallery, camera, or choose a preset photo.
@@ -832,8 +803,8 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <label className="relative block border-2 border-dashed border-gray-300 hover:border-indigo-500 rounded-xl p-4 text-center bg-gray-50 hover:bg-indigo-50/30 transition-all mb-3 cursor-pointer overflow-hidden">
-                      <UploadCloud className="w-6 h-6 text-indigo-500 mx-auto mb-1" />
+                    <label className="relative block border-2 border-dashed border-gray-300 hover:border-lime-500 rounded-xl p-4 text-center bg-gray-50 hover:bg-lime-50/40 transition-all mb-3 cursor-pointer overflow-hidden">
+                      <UploadCloud className="w-6 h-6 text-lime-700 mx-auto mb-1" />
                       <p className="text-xs font-semibold text-gray-700">Tap to upload from Mobile Gallery or Camera</p>
                       <p className="text-[10px] text-gray-400">PNG, JPG, WEBP up to 5MB</p>
                       <input
@@ -862,7 +833,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       value={kb.venueImage || ''}
                       onChange={(e) => setKb({ ...kb, venueImage: e.target.value })}
                       placeholder="Or paste image URL (e.g. https://...)"
-                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-1.5 text-xs focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                     />
 
                     {/* Quick Preset Church Photos */}
@@ -879,7 +850,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                             setKb({ ...kb, venueImage: preset.url });
                             showToast(`Selected ${preset.label} preset!`, 'info');
                           }}
-                          className="px-2.5 py-1 bg-gray-100 hover:bg-indigo-100 text-gray-700 hover:text-indigo-700 text-[10px] font-medium rounded-lg whitespace-nowrap transition-all border border-gray-200"
+                          className="px-2.5 py-1 bg-gray-100 hover:bg-lime-100 text-gray-700 hover:text-lime-800 text-[10px] font-medium rounded-lg whitespace-nowrap transition-all border border-gray-200 cursor-pointer"
                         >
                           📷 {preset.label}
                         </button>
@@ -898,7 +869,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
               {/* Add Custom Section Card */}
               <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                 <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-                  <Plus className="w-4 h-4 text-indigo-600" /> Add Custom Knowledge Section
+                  <Plus className="w-4 h-4 text-lime-700" /> Add Custom Knowledge Section
                 </h3>
 
                 <div>
@@ -908,7 +879,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newSectionTitle}
                     onChange={(e) => setNewSectionTitle(e.target.value)}
                     placeholder="e.g. Keynote Speakers, Workshop Tracks, Registration Rules"
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -919,14 +890,14 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newSectionContent}
                     onChange={(e) => setNewSectionContent(e.target.value)}
                     placeholder="Detailed text notes and rules for this section..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 <button
                   onClick={handleAddSection}
                   disabled={!newSectionTitle.trim() || !newSectionContent.trim()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                  className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" /> Add Section
                 </button>
@@ -955,11 +926,11 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                             setKb(updatedKb);
                             dbService.saveKnowledgeBase(updatedKb);
                           }}
-                          className="font-bold text-sm text-gray-900 border-b border-transparent focus:border-indigo-500 focus:outline-none bg-transparent"
+                          className="font-bold text-sm text-gray-900 border-b border-transparent focus:border-lime-500 focus:outline-none bg-transparent"
                         />
                         <button
                           onClick={() => handleRemoveSection(sec.id)}
-                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-all"
+                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -975,7 +946,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                           setKb(updatedKb);
                           dbService.saveKnowledgeBase(updatedKb);
                         }}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 leading-relaxed focus:bg-white focus:ring-2 focus:ring-indigo-500"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-800 leading-relaxed focus:bg-white focus:ring-2 focus:ring-lime-500 focus:outline-none"
                       />
                     </div>
                   ))
@@ -993,7 +964,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             <div className="space-y-6">
               <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
                 <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
-                  <Plus className="w-4 h-4 text-indigo-600" /> Add New Event FAQ
+                  <Plus className="w-4 h-4 text-lime-700" /> Add New Event FAQ
                 </h3>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1004,7 +975,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       value={newQuestion}
                       onChange={(e) => setNewQuestion(e.target.value)}
                       placeholder="e.g. Is there parking at the venue?"
-                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                     />
                   </div>
                   <div>
@@ -1012,7 +983,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     <select
                       value={newCategory}
                       onChange={(e) => setNewCategory(e.target.value)}
-                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                      className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                     >
                       <option value="General">General</option>
                       <option value="Venue">Venue & Parking</option>
@@ -1030,14 +1001,14 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newAnswer}
                     onChange={(e) => setNewAnswer(e.target.value)}
                     placeholder="Provide the exact factual answer..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
                 <button
                   onClick={handleAddFaq}
                   disabled={!newQuestion.trim() || !newAnswer.trim()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                  className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" /> Add FAQ
                 </button>
@@ -1057,7 +1028,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     >
                       <div className="space-y-1 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-50 text-lime-800 border border-lime-200">
                             {faq.category || 'General'}
                           </span>
                           <input
@@ -1070,7 +1041,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                               setKb(updatedKb);
                               dbService.saveKnowledgeBase(updatedKb);
                             }}
-                            className="font-semibold text-sm text-gray-900 w-full focus:outline-none focus:border-b focus:border-indigo-500"
+                            className="font-semibold text-sm text-gray-900 w-full focus:outline-none focus:border-b focus:border-lime-500"
                           />
                         </div>
                         <textarea
@@ -1083,13 +1054,13 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                             setKb(updatedKb);
                             dbService.saveKnowledgeBase(updatedKb);
                           }}
-                          className="w-full bg-gray-50 border border-gray-200 rounded-lg p-2 text-xs text-gray-700 focus:bg-white focus:ring-1 focus:ring-indigo-500"
+                          className="w-full bg-gray-50 border border-gray-200 rounded-lg p-2 text-xs text-gray-700 focus:bg-white focus:ring-1 focus:ring-lime-500 focus:outline-none"
                         />
                       </div>
 
                       <button
                         onClick={() => handleRemoveFaq(faq.id)}
-                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-all shrink-0"
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-all shrink-0 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1117,7 +1088,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                   <select
                     value={newContactType}
                     onChange={(e) => setNewContactType(e.target.value as ContactChannelType)}
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   >
                     <option value="phone">Phone Line</option>
                     <option value="whatsapp">WhatsApp</option>
@@ -1135,7 +1106,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newContactLabel}
                     onChange={(e) => setNewContactLabel(e.target.value)}
                     placeholder="e.g. VIP Concierge Desk"
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -1146,7 +1117,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newContactValue}
                     onChange={(e) => setNewContactValue(e.target.value)}
                     placeholder="+44 7911 123456 or help@event.com"
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
 
@@ -1157,7 +1128,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     value={newContactLink}
                     onChange={(e) => setNewContactLink(e.target.value)}
                     placeholder="tel:... or mailto:... or https://..."
-                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                    className="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -1165,7 +1136,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
               <button
                 onClick={handleAddContact}
                 disabled={!newContactValue.trim()}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
               >
                 <Plus className="w-4 h-4" /> Add Contact Channel
               </button>
@@ -1182,7 +1153,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       className="p-3 bg-gray-50 rounded-xl border border-gray-200 flex items-center justify-between gap-3 text-xs"
                     >
                       <div className="flex items-center gap-2.5 truncate">
-                        <span className="font-bold uppercase text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                        <span className="font-bold uppercase text-[10px] px-2 py-0.5 rounded-full bg-lime-100 text-lime-800 border border-lime-200">
                           {cnt.type}
                         </span>
                         <span className="font-semibold text-gray-900">{cnt.label}:</span>
@@ -1190,7 +1161,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                       </div>
                       <button
                         onClick={() => handleRemoveContact(cnt.id)}
-                        className="p-1 text-red-500 hover:bg-red-100 rounded-lg transition"
+                        className="p-1 text-red-500 hover:bg-red-100 rounded-lg transition cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1213,7 +1184,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                   value={kb.fallbackMessage || ''}
                   onChange={(e) => setKb({ ...kb, fallbackMessage: e.target.value })}
                   placeholder="I don't have that information at the moment, but our support team will be happy to assist you. You can reach us through any of the contact options below."
-                  className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                  className="w-full bg-gray-50 border border-gray-300 rounded-xl p-3 text-sm focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -1223,7 +1194,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
           {activeTab === 'paste' && (
             <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-4">
               <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-indigo-600" />
+                <FileText className="w-5 h-5 text-lime-700" />
                 <h3 className="font-bold text-gray-900 text-base">Paste Knowledge Base Document</h3>
               </div>
               <p className="text-xs text-gray-600 leading-relaxed">
@@ -1235,13 +1206,13 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                 value={pastedDocumentText}
                 onChange={(e) => setPastedDocumentText(e.target.value)}
                 placeholder="Paste full event document here... (e.g. Overview, Venue, Door times, Keynotes, Parking rules, Registration FAQs, Contact info)"
-                className="w-full bg-gray-50 border border-gray-300 rounded-2xl p-4 text-xs font-mono text-gray-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+                className="w-full bg-gray-50 border border-gray-300 rounded-2xl p-4 text-xs font-mono text-gray-800 focus:ring-2 focus:ring-lime-500 focus:bg-white focus:outline-none"
               />
 
               <button
                 onClick={handleAnalyzePastedDocument}
                 disabled={!pastedDocumentText.trim() || isAnalyzingText}
-                className="px-5 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-medium text-xs rounded-xl flex items-center gap-2 shadow-md transition-all disabled:opacity-50"
+                className="px-5 py-3 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-2 shadow-md transition-all disabled:opacity-50 cursor-pointer"
               >
                 {isAnalyzingText ? (
                   <>
@@ -1260,17 +1231,17 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
 
           {/* TAB 6: AI TEST SANDBOX */}
           {activeTab === 'preview' && (
-            <div className="bg-slate-900 text-slate-100 rounded-2xl p-6 border border-slate-800 shadow-xl max-w-3xl mx-auto space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className="bg-[#0D110E] text-white rounded-2xl p-6 border border-lime-500/30 shadow-xl max-w-3xl mx-auto space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-indigo-400" /> Interactive AI Tester ({kb.eventTitle})
+                  <Sparkles className="w-4 h-4 text-[#A3E635]" /> Interactive AI Tester ({kb.eventTitle})
                 </h3>
-                <span className="text-[10px] bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-full font-semibold uppercase">
+                <span className="text-[10px] bg-lime-400/10 text-[#A3E635] border border-lime-400/25 px-2 py-0.5 rounded-full font-semibold uppercase">
                   Server-Side Gemini Model
                 </span>
               </div>
 
-              <div className="h-80 overflow-y-auto space-y-3 p-3 bg-slate-950 rounded-xl border border-slate-800">
+              <div className="h-80 overflow-y-auto space-y-3 p-3 bg-[#050706] rounded-xl border border-white/10">
                 {previewMessages.map((m, idx) => (
                   <div
                     key={idx}
@@ -1279,13 +1250,13 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                     <div
                       className={`max-w-[85%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed ${
                         m.sender === 'user'
-                          ? 'bg-indigo-600 text-white rounded-br-none'
-                          : 'bg-slate-800 text-slate-200 border border-slate-700 rounded-bl-none'
+                          ? 'bg-[#A3E635] text-[#050706] font-semibold rounded-br-none'
+                          : 'bg-[#141A16] text-gray-200 border border-white/10 rounded-bl-none'
                       }`}
                     >
                       {m.text}
                       {m.fallback && (
-                        <div className="mt-2 pt-2 border-t border-slate-700 text-[10px] text-amber-300 font-medium">
+                        <div className="mt-2 pt-2 border-t border-white/15 text-[10px] text-amber-300 font-medium">
                           ⚠️ Fallback Triggered: Contact info presented
                         </div>
                       )}
@@ -1293,8 +1264,8 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                   </div>
                 ))}
                 {previewLoading && (
-                  <div className="text-slate-500 text-xs flex items-center gap-2">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" /> Querying Gemini AI...
+                  <div className="text-gray-400 text-xs flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#A3E635]" /> Querying Gemini AI...
                   </div>
                 )}
               </div>
@@ -1306,12 +1277,12 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                   onChange={(e) => setPreviewInput(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleTestPreviewMessage()}
                   placeholder="Ask a test question to verify knowledge base grounding..."
-                  className="flex-1 bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none"
+                  className="flex-1 bg-[#050706] border border-white/15 focus:border-[#A3E635] rounded-xl px-4 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none"
                 />
                 <button
                   onClick={handleTestPreviewMessage}
                   disabled={!previewInput.trim() || previewLoading}
-                  className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-medium flex items-center gap-1 transition-all disabled:opacity-50"
+                  className="px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold flex items-center gap-1 transition-all disabled:opacity-50 cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" /> Test
                 </button>
@@ -1328,7 +1299,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-indigo-600" /> Preview Structured Knowledge Base
+                  <Sparkles className="w-5 h-5 text-lime-700" /> Preview Structured Knowledge Base
                 </h3>
                 <p className="text-xs text-gray-500">
                   Review and refine extracted sections before saving to "{importDraft.eventTitle}".
@@ -1440,7 +1411,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
               </button>
               <button
                 onClick={handleConfirmImport}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs rounded-xl flex items-center gap-1.5 shadow-md"
+                className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold text-xs rounded-xl flex items-center gap-1.5 shadow-md cursor-pointer"
               >
                 <Check className="w-4 h-4" /> Confirm & Save to Knowledge Base
               </button>
@@ -1466,7 +1437,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                             const body = encodeURIComponent(`Hello ${req.name},\n\nRegarding your request:\n"${req.query}"\n\n`);
                             window.location.href = `mailto:${req.email}?subject=${subject}&body=${body}`;
                           }}
-                          className="text-xs text-indigo-600 font-medium"
+                          className="text-xs text-lime-700 hover:text-lime-900 font-bold cursor-pointer"
                         >
                           Reply via Email
                         </button>

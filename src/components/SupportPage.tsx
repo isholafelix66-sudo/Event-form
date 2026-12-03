@@ -145,31 +145,32 @@ export const SupportPage: React.FC<SupportPageProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-12">
-      {/* Hero Banner */}
-      <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-indigo-900/50 relative overflow-hidden">
+      {/* Hero Banner — Obsidian & Electric Lime */}
+      <div className="bg-[#0D110E] rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-lime-500/30 relative overflow-hidden">
+        <div className="absolute top-0 left-0 right-0 h-1 bg-[#A3E635]" />
         <div className="relative z-10 space-y-2 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-            <LifeBuoy className="w-3.5 h-3.5" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-lime-400/15 text-[#A3E635] border border-lime-400/30">
+            <LifeBuoy className="w-3.5 h-3.5 text-[#A3E635]" />
             <span>{isUniversalAdmin ? 'Universal Admin Support Desk' : 'Workspace Support & Bug Reporting'}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
             {isUniversalAdmin ? 'Manage All Workspace Tickets' : 'Report a Problem or Request Assistance'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+          <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
             {isUniversalAdmin
               ? 'Review problem reports submitted by workspace organizers across all tenants, update statuses, and provide official resolutions.'
               : 'Encountered an issue with SMTP email delivery, form building, or PIN security? Submit a ticket here for direct Universal Admin review.'}
           </p>
         </div>
-        <div className="absolute right-0 bottom-0 w-80 h-80 bg-indigo-600/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-[#A3E635]/15 rounded-full blur-3xl pointer-events-none" />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Ticket Submission Form */}
         {!isUniversalAdmin && (
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-gray-200 shadow-sm space-y-5">
+          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-gray-200 shadow-sm space-y-5 text-gray-900">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl bg-lime-100 text-lime-800 border border-lime-200 flex items-center justify-center shrink-0">
                 <Send className="w-5 h-5" />
               </div>
               <div>
@@ -186,7 +187,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -203,7 +204,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                 <select
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 >
                   <option value="low">Low Priority</option>
                   <option value="normal">Normal Priority</option>
@@ -221,7 +222,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. SMTP 535 Authentication Error"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                   required
                 />
               </div>
@@ -235,7 +236,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   onChange={(e) => setDescription(e.target.value)}
                   rows={4}
                   placeholder="Describe what happened, steps to reproduce, or any error messages..."
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                   required
                 />
               </div>
@@ -243,7 +244,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full py-3 px-4 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <span>{submitting ? 'Submitting...' : 'Submit Support Ticket'}</span>
                 <Send className="w-3.5 h-3.5" />
@@ -255,13 +256,13 @@ export const SupportPage: React.FC<SupportPageProps> = ({
         {/* Tickets List */}
         <div className={isUniversalAdmin ? 'lg:col-span-12 space-y-4' : 'lg:col-span-7 space-y-4'}>
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-base font-black text-gray-900 tracking-tight">
+            <h2 className="text-base font-black text-white tracking-tight">
               {isUniversalAdmin ? `All Tenant Tickets (${tickets.length})` : `Your Submitted Tickets (${tickets.length})`}
             </h2>
             <button
               type="button"
               onClick={loadTickets}
-              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition cursor-pointer"
+              className="text-xs font-bold text-lime-700 hover:text-lime-900 transition cursor-pointer"
             >
               Refresh
             </button>
@@ -282,7 +283,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
               tickets.map((t) => (
                 <div
                   key={t.id}
-                  className="bg-white rounded-3xl p-5 border border-gray-200 shadow-2xs space-y-3 hover:border-indigo-200 transition"
+                  className="bg-white rounded-3xl p-5 border border-gray-200 shadow-2xs space-y-3 hover:border-lime-300 transition"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
                     <div className="flex items-center gap-2.5">
@@ -312,7 +313,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-sm font-black text-gray-900">{t.subject}</h3>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 shrink-0">
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-lime-50 text-lime-800 border border-lime-200 shrink-0">
                         {t.category.replace('_', ' ').toUpperCase()}
                       </span>
                     </div>
@@ -329,12 +330,12 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   )}
 
                   {t.adminResponse && (
-                    <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100 text-indigo-950 text-xs space-y-1">
-                      <div className="font-bold flex items-center gap-1.5 text-indigo-700">
-                        <Sparkles className="w-3.5 h-3.5" />
+                    <div className="p-3 rounded-2xl bg-lime-50/70 border border-lime-200 text-gray-900 text-xs space-y-1">
+                      <div className="font-bold flex items-center gap-1.5 text-lime-800">
+                        <Sparkles className="w-3.5 h-3.5 text-lime-700" />
                         <span>Universal Admin Response ({t.resolvedBy || 'Admin'}):</span>
                       </div>
-                      <p className="leading-relaxed">{t.adminResponse}</p>
+                      <p className="leading-relaxed text-gray-700">{t.adminResponse}</p>
                     </div>
                   )}
 
@@ -347,7 +348,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                           setAdminReplyText(t.adminResponse || '');
                           setReplyStatus(t.status === 'open' ? 'resolved' : t.status);
                         }}
-                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                        className="px-3.5 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold border border-lime-500/40 transition cursor-pointer"
                       >
                         Resolve / Reply →
                       </button>
@@ -362,29 +363,29 @@ export const SupportPage: React.FC<SupportPageProps> = ({
 
       {/* Universal Admin Reply Modal */}
       {selectedTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5"
+            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-lime-200 space-y-5"
           >
             <div>
-              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-800 mb-2">
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-lime-100 text-lime-800 border border-lime-200 mb-2">
                 Universal Administrator Resolution
               </span>
-              <h3 className="text-lg font-black text-slate-900">{selectedTicket.subject}</h3>
-              <p className="text-xs text-slate-500 mt-1">From: {selectedTicket.ownerName} ({selectedTicket.ownerEmail})</p>
+              <h3 className="text-lg font-black text-gray-900">{selectedTicket.subject}</h3>
+              <p className="text-xs text-gray-500 mt-1">From: {selectedTicket.ownerName} ({selectedTicket.ownerEmail})</p>
             </div>
 
             <form onSubmit={handleAdminUpdateTicket} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                   Ticket Status
                 </label>
                 <select
                   value={replyStatus}
                   onChange={(e) => setReplyStatus(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                 >
                   <option value="open">Open</option>
                   <option value="in_progress">In Progress</option>
@@ -394,7 +395,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
                   Admin Response / Resolution Note
                 </label>
                 <textarea
@@ -402,7 +403,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   onChange={(e) => setAdminReplyText(e.target.value)}
                   rows={4}
                   placeholder="Provide guidance or note bug fix confirmation..."
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
                   required
                 />
               </div>
@@ -411,13 +412,13 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTicket(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-md shadow-indigo-600/20"
+                  className="px-5 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold transition cursor-pointer border border-lime-500/40"
                 >
                   Save & Send Resolution
                 </button>

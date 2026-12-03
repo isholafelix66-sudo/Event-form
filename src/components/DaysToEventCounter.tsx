@@ -62,17 +62,18 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
   const pad = (num: number) => String(num).padStart(2, '0');
   const mode = variant || (compact ? 'compact' : 'default');
 
-  // Formatted string: e.g. "5d : 04h : 48m : 22s"
-  const formattedCountdown = `${timeLeft.days}d : ${pad(timeLeft.hours)}h : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
-  const compactCountdown = `${timeLeft.days}d ${pad(timeLeft.hours)}h ${pad(timeLeft.minutes)}m ${pad(timeLeft.seconds)}s`;
+  // Formatted string: e.g. "04:02:30"
+  const totalHours = timeLeft.days * 24 + timeLeft.hours;
+  const formattedCountdown = `${pad(totalHours)}:${pad(timeLeft.minutes)}:${pad(timeLeft.seconds)}`;
+  const compactCountdown = `${pad(totalHours)}:${pad(timeLeft.minutes)}:${pad(timeLeft.seconds)}`;
 
   if (mode === 'header') {
     return (
       <div
-        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-600 text-white font-mono font-bold text-xs shadow-sm shadow-indigo-500/30 border border-indigo-400/40 ${className}`}
+        className={`inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0D110E] text-lime-100 font-mono font-bold text-xs shadow-sm border border-lime-500/40 tabular-nums ${className}`}
         title="Live event countdown"
       >
-        <Timer className="w-3.5 h-3.5 text-amber-300 shrink-0 animate-pulse" />
+        <Timer className="w-3.5 h-3.5 text-[#A3E635] shrink-0 animate-pulse" />
         <span className="tracking-wider">{formattedCountdown}</span>
       </div>
     );
@@ -81,10 +82,10 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
   if (mode === 'banner') {
     return (
       <div
-        className={`inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-black/75 backdrop-blur-md text-white font-mono font-black text-xs border border-white/20 shadow-xl ${className}`}
+        className={`inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#0D110E]/85 backdrop-blur-md text-white font-mono font-black text-xs border border-lime-400/35 shadow-xl tabular-nums ${className}`}
         title="Live event countdown"
       >
-        <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+        <Clock className="w-4 h-4 text-[#A3E635] shrink-0" />
         <span className="tracking-widest">{formattedCountdown}</span>
       </div>
     );
@@ -93,10 +94,10 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
   if (mode === 'compact') {
     return (
       <div
-        className={`inline-flex items-center gap-1.5 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100 text-indigo-700 font-mono font-bold text-[11px] ${className}`}
+        className={`inline-flex items-center gap-1.5 bg-lime-50 px-2.5 py-1 rounded-lg border border-lime-200 text-lime-900 font-mono font-bold text-[11px] tabular-nums ${className}`}
         title="Live event countdown"
       >
-        <Clock className="w-3 h-3 shrink-0 text-indigo-600" />
+        <Clock className="w-3 h-3 shrink-0 text-lime-700" />
         <span>{compactCountdown}</span>
       </div>
     );
@@ -104,10 +105,10 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
 
   return (
     <div
-      className={`inline-flex items-center gap-2 bg-indigo-50 px-4 py-2 rounded-xl border border-indigo-100 text-indigo-800 font-mono font-bold text-xs shadow-2xs ${className}`}
+      className={`inline-flex items-center gap-2 bg-lime-50 px-4 py-2 rounded-xl border border-lime-200 text-lime-900 font-mono font-bold text-xs shadow-2xs tabular-nums ${className}`}
       title="Live event countdown"
     >
-      <Clock className="w-4 h-4 shrink-0 text-indigo-600 animate-spin-slow" />
+      <Clock className="w-4 h-4 shrink-0 text-lime-700 animate-spin-slow" />
       <span className="tracking-wider">{formattedCountdown}</span>
     </div>
   );

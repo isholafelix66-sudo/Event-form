@@ -32,6 +32,7 @@ import confetti from 'canvas-confetti';
 import { TicketPass } from './TicketPass';
 import { useToast } from '../context/ToastContext';
 import { UserRole } from '../types';
+import { OwnerDatabaseAuthCard } from './OwnerDatabaseAuthCard';
 
 interface ResponsesManagerProps {
   initialFormId?: string | null;
@@ -54,6 +55,9 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
   const [selectedResponse, setSelectedResponse] = useState<FormResponse | null>(null);
   const [responseToDelete, setResponseToDelete] = useState<FormResponse | null>(null);
   const [showPurgeFormConfirm, setShowPurgeFormConfirm] = useState(false);
+  const [responsesPermissionDenied, setResponsesPermissionDenied] = useState(
+    () => dbService.getResponsesPermissionDenied()
+  );
 
   const canDelete = currentRole === 'super_admin' || currentRole === 'admin';
 
@@ -282,9 +286,14 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
       setLoading(false);
     }, selectedFormId, ownerId);
 
+    const unsubPerm = dbService.subscribeResponsesPermissionDenied((denied) => {
+      setResponsesPermissionDenied(denied);
+    });
+
     return () => {
       unsubForms();
       unsubResponses();
+      unsubPerm();
     };
   }, [selectedFormId, ownerId]);
 
@@ -498,10 +507,10 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
             Registration Responses
           </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-1">
+          <p className="text-xs sm:text-sm text-zinc-300 mt-1">
             {canDelete
               ? 'Manage registrations, verify attendee details, export CSV data, or delete records.'
               : 'View attendee registrations, verify delegate status, and export CSV lists.'}
@@ -512,7 +521,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
           {canDelete && (
             <button
               onClick={() => handleOpenAddResponseModal()}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-xs font-bold shadow-sm transition active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-2xl text-xs font-extrabold shadow-sm transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
             >
               <UserPlus className="w-4 h-4" />
               <span>Add Response</span>
@@ -531,16 +540,16 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
           <button
             onClick={handleExportCSV}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-2xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-lime-50 text-gray-800 border border-gray-300 hover:border-lime-300 rounded-2xl text-xs font-bold shadow-2xs transition active:scale-95 cursor-pointer"
           >
-            <Download className="w-4 h-4 text-indigo-600" />
+            <Download className="w-4 h-4 text-lime-700" />
             Export CSV ({filteredResponses.length})
           </button>
         </div>
       </div>
 
       {/* Control Bar: Form Selector, Status Filter, Search */}
-      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-gray-200/90 shadow-2xs space-y-3">
+      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-gray-200/90 shadow-2xs space-y-3 text-gray-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Form Filter Dropdown */}
           <div className="flex items-center gap-2 min-w-[200px]">
@@ -548,7 +557,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             <select
               value={selectedFormId}
               onChange={(e) => setSelectedFormId(e.target.value)}
-              className="flex-1 px-3 py-1.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-xl focus:ring-indigo-500 text-gray-800"
+              className="flex-1 px-3 py-1.5 text-xs font-bold bg-gray-50 border border-gray-200 rounded-xl focus:ring-lime-500 text-gray-800"
             >
               <option value="all">All Events ({responses.length} total)</option>
               {forms.map((f) => {
@@ -570,7 +579,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
               placeholder="Search by name, email, phone, reference..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs bg-gray-50 rounded-xl border border-gray-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
+              className="w-full pl-9 pr-3 py-1.5 text-xs text-gray-900 bg-gray-50 rounded-xl border border-gray-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
             />
           </div>
 
@@ -582,7 +591,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 onClick={() => setStatusFilter(st)}
                 className={`px-3 py-1 rounded-xl text-xs font-bold capitalize transition cursor-pointer ${
                   statusFilter === st
-                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    ? 'bg-[#A3E635] text-[#050706] font-extrabold border border-lime-500/40 shadow-2xs'
                     : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                 }`}
               >
@@ -593,38 +602,44 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
         </div>
       </div>
 
+      {!ownerId && responsesPermissionDenied && (
+        <OwnerDatabaseAuthCard />
+      )}
+
       {/* Responses Table / Card Layout */}
       {loading ? (
         <div className="py-16 text-center text-xs text-gray-400 font-medium">
           Loading responses...
         </div>
       ) : filteredResponses.length === 0 ? (
-        <div className="bg-white rounded-3xl p-12 text-center border border-gray-200 shadow-xs">
-          <Users className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-gray-800">No responses match your filters</h3>
-          <p className="text-xs text-gray-500 mt-1">
-            {search
-              ? 'Try clearing your search query or switching form filter.'
-              : 'No registrations have been submitted yet.'}
-          </p>
-        </div>
+        !ownerId && responsesPermissionDenied ? null : (
+          <div className="bg-white rounded-3xl p-12 text-center border border-gray-200 shadow-xs">
+            <Users className="w-12 h-12 text-gray-300 mx-auto mb-3" />
+            <h3 className="text-base font-bold text-gray-800">No responses match your filters</h3>
+            <p className="text-xs text-gray-500 mt-1">
+              {search
+                ? 'Try clearing your search query or switching form filter.'
+                : 'No registrations have been submitted yet.'}
+            </p>
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           {/* Batch Selection Action Bar */}
           {selectedResponseIds.length > 0 && (
-            <div className="bg-indigo-950 text-white rounded-2xl p-3 px-4 flex flex-wrap items-center justify-between gap-3 shadow-lg border border-indigo-800 animate-in fade-in slide-in-from-top-2">
+            <div className="bg-[#0D110E] text-white rounded-2xl p-3 px-4 flex flex-wrap items-center justify-between gap-3 shadow-lg border border-lime-500/40 animate-in fade-in slide-in-from-top-2">
               <div className="flex items-center gap-2.5">
-                <span className="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center font-black text-xs">
+                <span className="w-6 h-6 rounded-full bg-[#A3E635] text-[#050706] flex items-center justify-center font-black text-xs tabular-nums">
                   {selectedResponseIds.length}
                 </span>
-                <span className="text-xs font-bold text-indigo-100">
+                <span className="text-xs font-bold text-lime-100">
                   {selectedResponseIds.length} attendee{selectedResponseIds.length > 1 ? 's' : ''} selected
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={handleOpenChangeParentBatch}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  className="px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] text-xs font-extrabold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                   title="Assign all selected attendees as children under an existing parent account"
                 >
                   <Link2 className="w-3.5 h-3.5" />
@@ -637,7 +652,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                     setTargetParentReference('');
                     setShowChangeParentModal(true);
                   }}
-                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-indigo-100 hover:text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-lime-100 hover:text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
                   title="Unlink selected attendees to become independent primary registrants"
                 >
                   <Unlink className="w-3.5 h-3.5" />
@@ -645,7 +660,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 </button>
                 <button
                   onClick={() => setSelectedResponseIds([])}
-                  className="text-indigo-300 hover:text-white text-xs font-semibold px-2 py-1 cursor-pointer"
+                  className="text-lime-300 hover:text-white text-xs font-semibold px-2 py-1 cursor-pointer"
                 >
                   Clear
                 </button>
@@ -653,9 +668,9 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             </div>
           )}
 
-          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-xs overflow-hidden">
+          <div className="bg-white rounded-3xl border border-gray-200/90 shadow-xs overflow-hidden text-gray-900">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-xs text-gray-900">
                 <thead className="bg-gray-50/80 border-b border-gray-200 text-gray-500 uppercase tracking-wider font-extrabold text-[10px]">
                   <tr>
                     <th className="px-3 py-3 w-10 text-center">
@@ -668,7 +683,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         onChange={() =>
                           handleToggleSelectAll(filteredResponses.map((r) => r.id))
                         }
-                        className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer"
+                        className="rounded text-lime-600 focus:ring-lime-500 w-3.5 h-3.5 cursor-pointer"
                         title="Select All"
                       />
                     </th>
@@ -682,13 +697,13 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredResponses.map((r) => {
+                  {filteredResponses.map((r, idx) => {
                     const isSelected = selectedResponseIds.includes(r.id);
                     return (
                       <tr
-                        key={r.id}
+                        key={`${r.id}-${idx}`}
                         className={`transition ${
-                          isSelected ? 'bg-indigo-50/50 hover:bg-indigo-50/80' : 'hover:bg-slate-50/70'
+                          isSelected ? 'bg-lime-50/50 hover:bg-lime-50/80' : 'hover:bg-lime-50/30'
                         }`}
                       >
                         <td className="px-3 py-3.5 text-center">
@@ -696,10 +711,10 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => handleToggleSelectRow(r.id)}
-                            className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer"
+                            className="rounded text-lime-600 focus:ring-lime-500 w-3.5 h-3.5 cursor-pointer"
                           />
                         </td>
-                        <td className="px-4 py-3.5 font-mono font-black text-indigo-700">
+                        <td className="px-4 py-3.5 font-mono font-black text-lime-800 tabular-nums">
                           {r.reference}
                         </td>
                         <td className="px-4 py-3.5">
@@ -711,7 +726,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                   e.stopPropagation();
                                   handleOpenChangeParentSingle(r);
                                 }}
-                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-lime-50 text-lime-800 border border-lime-200 hover:bg-lime-100 transition cursor-pointer"
                                 title="Click to change parent account or unlink"
                               >
                                 <Link2 className="w-2.5 h-2.5" />
@@ -726,11 +741,11 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         </td>
                         <td className="px-4 py-3.5">
                           {r.checkedIn ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/60">
-                              <CheckCircle2 className="w-3 h-3" /> Checked In
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-lime-900 bg-lime-100 px-2.5 py-0.5 rounded-full border border-lime-300">
+                              <CheckCircle2 className="w-3 h-3 text-lime-700" /> Checked In
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-400 bg-gray-100 px-2.5 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 bg-gray-100 px-2.5 py-0.5 rounded-full">
                               <Clock className="w-3 h-3" /> Pending
                             </span>
                           )}
@@ -741,9 +756,9 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                             onChange={(e) => handleStatusChange(r.id, e.target.value as ResponseStatus)}
                             className={`text-[11px] font-bold rounded-xl px-2.5 py-1 border transition cursor-pointer ${
                               r.status === 'attended'
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                ? 'bg-[#A3E635]/40 text-[#050706] border-lime-400'
                                 : r.status === 'confirmed'
-                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                ? 'bg-lime-50 text-lime-900 border-lime-200'
                                 : r.status === 'cancelled'
                                 ? 'bg-rose-50 text-rose-700 border-rose-200'
                                 : 'bg-amber-50 text-amber-700 border-amber-200'
@@ -769,8 +784,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                               onClick={() => handleOpenChangeParentSingle(r)}
                               className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-xl transition cursor-pointer mr-1 ${
                                 r.parent_registration_id
-                                  ? 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200'
-                                  : 'text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200'
+                                  ? 'text-lime-900 bg-lime-50 hover:bg-lime-100 border border-lime-200'
+                                  : 'text-gray-700 bg-[#F8FAF6] hover:bg-lime-50 border border-gray-200'
                               }`}
                               title={
                                 r.parent_registration_id
@@ -778,7 +793,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                   : 'Change this existing attendee to be a child under someone'
                               }
                             >
-                              <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                              <Link2 className="w-3.5 h-3.5 text-lime-700" />
                               <span>{r.parent_registration_id ? 'Change Parent' : 'Link to Parent'}</span>
                             </button>
                           )}
@@ -787,7 +802,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                           {canDelete && !r.parent_registration_id && (
                             <button
                               onClick={() => handleOpenAddChildUnderParent(r)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition cursor-pointer mr-1"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-extrabold text-[#050706] bg-[#A3E635]/40 hover:bg-[#A3E635]/70 border border-lime-400 rounded-xl transition cursor-pointer mr-1"
                               title="Register a new child or dependent under this attendee"
                             >
                               <UserPlus className="w-3.5 h-3.5" />
@@ -797,7 +812,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
                           <button
                             onClick={() => setSelectedResponse(r)}
-                            className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded-xl transition cursor-pointer mr-1"
+                            className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold text-lime-800 hover:text-lime-950 hover:bg-lime-50 rounded-xl transition cursor-pointer mr-1"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             Details
@@ -830,7 +845,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-4 border-b border-gray-100">
               <div>
-                <span className="text-[11px] font-mono font-bold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
+                <span className="text-[11px] font-mono font-bold text-lime-800 bg-lime-50 px-2.5 py-0.5 rounded-lg border border-lime-200 tabular-nums">
                   {selectedResponse.reference}
                 </span>
                 <h2 className="text-xl font-black text-gray-900 mt-1">
@@ -868,7 +883,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             </div>
 
             {/* Account Relationship & Parent Assignment (Change without opening form) */}
-            <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 space-y-3">
+            <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-2xl p-4 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
@@ -876,11 +891,11 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                       Account Relationship
                     </span>
                     {selectedResponse.parent_registration_id ? (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-lime-100 text-lime-900 border border-lime-300">
                         Child / Dependent Account
                       </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#A3E635]/30 text-[#050706] border border-lime-400/60">
                         Primary Account
                       </span>
                     )}
@@ -889,7 +904,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                   {selectedResponse.parent_registration_id ? (
                     <p className="text-xs text-gray-700 mt-1">
                       Currently linked as a child under Parent:{' '}
-                      <strong className="font-mono text-indigo-700 font-bold">
+                      <strong className="font-mono text-lime-800 font-bold">
                         {selectedResponse.parent_registration_id}
                       </strong>
                       {(() => {
@@ -914,7 +929,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => handleOpenChangeParentSingle(selectedResponse)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-2xs"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-2xs"
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>
@@ -950,24 +965,24 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
               const totalCount = 1 + dependentsList.length;
 
               return (
-                <div className="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-4 space-y-3">
+                <div className="bg-lime-50/60 border border-lime-200 rounded-2xl p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wider">
+                      <h4 className="text-xs font-black text-gray-900 uppercase tracking-wider">
                         Linked Attendees ({totalCount} Total under Main Registrant)
                       </h4>
-                      <p className="text-[11px] text-indigo-700">
+                      <p className="text-[11px] text-lime-800">
                         Primary registrant and associated family members or guests.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-1 bg-indigo-600 text-white rounded-full text-[10px] font-bold">
+                      <span className="px-2.5 py-1 bg-[#A3E635] text-[#050706] rounded-full text-[10px] font-extrabold">
                         {totalCount} Attendees
                       </span>
                       {canDelete && (
                         <button
                           onClick={() => handleOpenAddChildUnderParent(selectedResponse)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-2xs"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-2xs"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
                           <span>+ Add Child</span>
@@ -977,17 +992,17 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                   </div>
 
                   {dependentsList.length > 0 && (
-                    <div className="space-y-2 pt-2 border-t border-indigo-200/60">
+                    <div className="space-y-2 pt-2 border-t border-lime-200/70">
                       {dependentsList.map((dep, dIdx) => (
-                        <div key={dep.id} className="bg-white p-3 rounded-xl border border-indigo-100 flex items-center justify-between text-xs">
+                        <div key={dep.id} className="bg-white p-3 rounded-xl border border-lime-200 flex items-center justify-between text-xs">
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-mono font-bold text-indigo-600">{dep.reference}</span>
+                              <span className="font-mono font-bold text-lime-700">{dep.reference}</span>
                               <span className="font-bold text-gray-900">Guest #{dIdx + 1}: {dep.fullName}</span>
                             </div>
                             <div className="text-[11px] text-gray-500">{dep.email} {dep.phone ? `• ${dep.phone}` : ''}</div>
                           </div>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-lime-100 text-lime-900">
                             {dep.status}
                           </span>
                         </div>
@@ -1020,7 +1035,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             </div>
 
             {/* Check-in Status & Actions */}
-            <div className="p-4 bg-slate-50 rounded-2xl flex items-center justify-between">
+            <div className="p-4 bg-[#F8FAF6] border border-gray-200 rounded-2xl flex items-center justify-between">
               <div>
                 <div className="text-xs font-bold text-gray-700">Attendance Status</div>
                 <div className="text-xs text-gray-500 mt-0.5">
@@ -1034,7 +1049,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 {!selectedResponse.checkedIn ? (
                   <button
                     onClick={() => handleStatusChange(selectedResponse.id, 'attended')}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                    className="px-4 py-2 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 text-xs font-extrabold rounded-xl transition cursor-pointer"
                   >
                     Check In Now
                   </button>
@@ -1125,16 +1140,12 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
       {/* Modal: Add Response / Register under a Parent */}
       {showAddResponseModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#050706]/75 backdrop-blur-xs animate-in fade-in overflow-y-auto">
           <div className="bg-white rounded-3xl max-w-xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-gray-100 overflow-hidden my-auto">
             {/* Modal Header */}
-            <div className="p-5 sm:p-6 pb-4 border-b border-gray-100 flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 to-white shrink-0">
+            <div className="p-5 sm:p-6 pb-4 border-b border-gray-100 flex items-center justify-between gap-3 bg-gradient-to-r from-[#F8FAF6] to-white shrink-0">
               <div className="flex items-center gap-3">
-                <div
-                  className={`w-10 h-10 rounded-2xl flex items-center justify-center text-white shrink-0 ${
-                    isUnderParent ? 'bg-emerald-600' : 'bg-indigo-600'
-                  }`}
-                >
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 bg-[#A3E635] text-[#050706] border border-lime-500/40">
                   <UserPlus className="w-5 h-5" />
                 </div>
                 <div>
@@ -1167,14 +1178,14 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
               {createdPassResponse ? (
                 <div className="space-y-4">
-                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3">
+                  <div className="p-4 bg-lime-50 border border-lime-300 rounded-2xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-5 h-5 text-lime-700 shrink-0" />
                       <div>
-                        <div className="text-xs font-black text-emerald-950">
+                        <div className="text-xs font-black text-gray-900">
                           Registration Response Created Successfully!
                         </div>
-                        <div className="text-[11px] text-emerald-800">
+                        <div className="text-[11px] text-gray-700">
                           {createdPassResponse.parent_registration_id ? (
                             <>
                               Linked under Parent:{' '}
@@ -1206,7 +1217,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                           setModalCustomAnswers({});
                           setCreatedPassResponse(null);
                         }}
-                        className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                        className="flex-1 py-2.5 px-4 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Add Another Child under This Parent</span>
@@ -1236,7 +1247,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                       onChange={(e) => {
                         setModalFormId(e.target.value);
                       }}
-                      className="w-full px-3.5 py-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 cursor-pointer"
+                      className="w-full px-3.5 py-2.5 text-xs font-semibold bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-800 cursor-pointer"
                       required
                     >
                       {forms.map((f) => (
@@ -1248,7 +1259,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                   </div>
 
                   {/* Register under Parent Toggle */}
-                  <div className="p-3.5 bg-slate-50 border border-gray-200 rounded-2xl space-y-3">
+                  <div className="p-3.5 bg-[#F8FAF6] border border-gray-200 rounded-2xl space-y-3">
                     <label className="flex items-center gap-2.5 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -1259,10 +1270,10 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                             setModalParentRef('');
                           }
                         }}
-                        className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
+                        className="w-4 h-4 text-lime-600 rounded focus:ring-lime-500"
                       />
                       <span className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-indigo-600" />
+                        <Users className="w-3.5 h-3.5 text-lime-700" />
                         <span>Register under an Existing Parent / Primary Registrant</span>
                       </span>
                     </label>
@@ -1289,7 +1300,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                 }
                               }
                             }}
-                            className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-800 cursor-pointer"
+                            className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-800 cursor-pointer"
                           >
                             <option value="">-- Choose Existing Registrant as Parent --</option>
                             {responses
@@ -1325,7 +1336,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                 }
                               }
                             }}
-                            className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono text-gray-900 tracking-wider"
+                            className="w-full px-3 py-2 text-xs bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono text-gray-900 tracking-wider"
                             required={isUnderParent}
                           />
                         </div>
@@ -1336,7 +1347,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                               (r) => r.reference === modalParentRef || r.id === modalParentRef
                             );
                             return (
-                              <div className="p-2.5 bg-indigo-50 rounded-xl border border-indigo-100 text-[11px] text-indigo-900">
+                              <div className="p-2.5 bg-lime-50 rounded-xl border border-lime-200 text-[11px] text-lime-950">
                                 <span className="font-bold">Linked Parent:</span>{' '}
                                 {matched ? (
                                   <span>
@@ -1364,7 +1375,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         placeholder="e.g. Samuel Adebayo"
                         value={modalName}
                         onChange={(e) => setModalName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 font-medium"
+                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 font-medium"
                         required
                       />
                     </div>
@@ -1378,7 +1389,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         placeholder="samuel@example.com"
                         value={modalEmail}
                         onChange={(e) => setModalEmail(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 font-medium"
+                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 font-medium"
                         required
                       />
                     </div>
@@ -1394,13 +1405,13 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         placeholder="+44 7911 123456"
                         value={modalPhone}
                         onChange={(e) => setModalPhone(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 font-medium"
+                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 font-medium"
                       />
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                        <Building className="w-3.5 h-3.5 text-indigo-600" />
+                        <Building className="w-3.5 h-3.5 text-lime-700" />
                         <span>Church / Ministry</span>
                       </label>
                       <input
@@ -1408,7 +1419,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                         placeholder="e.g. Grace Chapel"
                         value={modalChurch}
                         onChange={(e) => setModalChurch(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 font-medium"
+                        className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 font-medium"
                       />
                     </div>
                   </div>
@@ -1451,7 +1462,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                     [q.id]: e.target.value,
                                   }))
                                 }
-                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 text-gray-800"
+                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-lime-500 text-gray-800"
                                 required={q.required}
                               >
                                 <option value="">-- Select option --</option>
@@ -1480,7 +1491,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                           [q.id]: opt,
                                         }))
                                       }
-                                      className="text-indigo-600 focus:ring-indigo-500"
+                                      className="text-lime-600 focus:ring-lime-500"
                                       required={q.required && !modalCustomAnswers[q.id]}
                                     />
                                     <span>{opt}</span>
@@ -1503,7 +1514,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                     }
                                     className={`flex-1 py-1.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                                       modalCustomAnswers[q.id] === opt
-                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        ? 'bg-[#A3E635] text-[#050706] font-extrabold border-lime-500'
                                         : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
                                     }`}
                                   >
@@ -1528,7 +1539,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                     [q.id]: e.target.value,
                                   }))
                                 }
-                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 text-gray-800"
+                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-lime-500 text-gray-800"
                                 required={q.required}
                               />
                             )}
@@ -1544,7 +1555,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                     [q.id]: e.target.value,
                                   }))
                                 }
-                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 text-gray-800"
+                                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-lime-500 text-gray-800"
                                 required={q.required}
                               />
                             )}
@@ -1565,7 +1576,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                     <button
                       type="submit"
                       disabled={isSubmittingResponse}
-                      className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+                      className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5"
                     >
                       {isSubmittingResponse ? (
                         <>
@@ -1595,7 +1606,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
             <div className="flex items-start justify-between pb-4 border-b border-gray-100">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700">
+                  <span className="p-1.5 rounded-lg bg-lime-50 text-lime-700 border border-lime-200">
                     <Link2 className="w-4 h-4" />
                   </span>
                   <h2 className="text-lg font-black text-gray-900">
@@ -1618,9 +1629,9 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
             {/* Current Target Status Overview */}
             {parentModalTarget ? (
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-1.5 text-xs">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-2xl p-3.5 space-y-1.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md border border-indigo-100">
+                  <span className="font-mono font-bold text-lime-800 bg-lime-50 px-2 py-0.5 rounded-md border border-lime-200">
                     {parentModalTarget.reference}
                   </span>
                   <span className="text-[11px] font-semibold text-gray-500">
@@ -1629,21 +1640,21 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 </div>
                 <div className="font-bold text-gray-900 text-sm">{getAttendeeName(parentModalTarget)}</div>
                 <div className="text-gray-500 text-[11px]">{parentModalTarget.email}</div>
-                <div className="pt-2 border-t border-slate-200/60 flex items-center gap-2">
+                <div className="pt-2 border-t border-gray-200/70 flex items-center gap-2">
                   <span className="text-gray-500 font-semibold">Current Relationship:</span>
                   {parentModalTarget.parent_registration_id ? (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-lime-100 text-lime-900">
                       Child under {parentModalTarget.parent_registration_id}
                     </span>
                   ) : (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#A3E635]/30 text-[#050706]">
                       Independent Primary Registrant
                     </span>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 text-xs">
+              <div className="bg-[#F8FAF6] border border-lime-200/80 rounded-2xl p-3.5 text-xs">
                 <div className="font-bold text-gray-900">
                   {selectedResponseIds.length} Registrations Selected
                 </div>
@@ -1660,12 +1671,12 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 onClick={() => setParentActionType('link')}
                 className={`p-3 rounded-2xl text-left border transition cursor-pointer ${
                   parentActionType === 'link'
-                    ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 shadow-2xs'
+                    ? 'border-lime-500 bg-lime-50/70 text-gray-900 shadow-2xs'
                     : 'border-gray-200 hover:border-gray-300 text-gray-700'
                 }`}
               >
                 <div className="flex items-center gap-2 font-bold text-xs">
-                  <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <Link2 className="w-3.5 h-3.5 text-lime-700" />
                   <span>Link as Child</span>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-1">
@@ -1710,7 +1721,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                       placeholder="Search parent by name, code (EVT-2026-...), church, or email..."
                       value={parentPickerSearch}
                       onChange={(e) => setParentPickerSearch(e.target.value)}
-                      className="w-full pl-9 pr-3.5 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 font-medium"
+                      className="w-full pl-9 pr-3.5 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 font-medium"
                     />
                   </div>
 
@@ -1765,8 +1776,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                             }}
                             className={`w-full p-2.5 rounded-xl text-left border transition cursor-pointer flex items-center justify-between text-xs ${
                               isSelected
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                                : 'bg-white hover:bg-slate-100 border-gray-200 text-gray-800'
+                                ? 'bg-[#A3E635] text-[#050706] border-lime-500 shadow-2xs'
+                                : 'bg-white hover:bg-lime-50/50 border-gray-200 text-gray-800'
                             }`}
                           >
                             <div className="min-w-0 pr-2">
@@ -1774,8 +1785,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                 <span
                                   className={`font-mono font-bold text-[11px] px-1.5 py-0.2 rounded ${
                                     isSelected
-                                      ? 'bg-indigo-700 text-white'
-                                      : 'bg-indigo-50 text-indigo-700'
+                                      ? 'bg-[#050706] text-[#A3E635]'
+                                      : 'bg-lime-50 text-lime-800'
                                   }`}
                                 >
                                   {candidate.reference}
@@ -1784,7 +1795,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                               </div>
                               <div
                                 className={`text-[11px] truncate mt-0.5 ${
-                                  isSelected ? 'text-indigo-100' : 'text-gray-500'
+                                  isSelected ? 'text-gray-900 font-medium' : 'text-gray-500'
                                 }`}
                               >
                                 {candidate.email} {church ? `• ${church}` : ''}
@@ -1795,8 +1806,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                                 <span
                                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                                     isSelected
-                                      ? 'bg-indigo-700 text-white'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      ? 'bg-[#050706] text-[#A3E635]'
+                                      : 'bg-lime-100 text-lime-900 border border-lime-300'
                                   }`}
                                 >
                                   {childCount} child{childCount > 1 ? 'ren' : ''}
@@ -1804,7 +1815,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                               ) : (
                                 <span
                                   className={`text-[10px] font-medium ${
-                                    isSelected ? 'text-indigo-200' : 'text-gray-400'
+                                    isSelected ? 'text-gray-800 font-bold' : 'text-gray-400'
                                   }`}
                                 >
                                   Primary
@@ -1828,7 +1839,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                     value={targetParentReference}
                     onChange={(e) => setTargetParentReference(e.target.value.toUpperCase())}
                     placeholder="e.g. EVT-2026-W301"
-                    className="w-full px-3.5 py-2 text-xs font-mono font-bold bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-gray-900 uppercase"
+                    className="w-full px-3.5 py-2 text-xs font-mono font-bold bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 uppercase"
                   />
 
                   {/* Verification Pill */}
@@ -1841,8 +1852,8 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                     if (verifiedParent) {
                       const church = getChurchName(verifiedParent);
                       return (
-                        <div className="mt-1.5 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-xl flex items-center gap-1.5 font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <div className="mt-1.5 text-[11px] text-lime-900 bg-lime-50 border border-lime-300 px-3 py-1 rounded-xl flex items-center gap-1.5 font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-lime-700 shrink-0" />
                           <span>
                             Verified Parent: {verifiedParent.fullName} ({verifiedParent.reference}
                             {church ? ` • ${church}` : ''})
@@ -1860,18 +1871,18 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 </div>
 
                 {/* Inherit Church Checkbox */}
-                <label className="flex items-center gap-2.5 p-3 bg-indigo-50/50 border border-indigo-100 rounded-xl cursor-pointer select-none">
+                <label className="flex items-center gap-2.5 p-3 bg-lime-50/60 border border-lime-200 rounded-xl cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={syncChurchWithParent}
                     onChange={(e) => setSyncChurchWithParent(e.target.checked)}
-                    className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                    className="rounded text-lime-600 focus:ring-lime-500 w-4 h-4 cursor-pointer"
                   />
                   <div>
-                    <span className="text-xs font-bold text-indigo-950 block">
+                    <span className="text-xs font-bold text-gray-900 block">
                       Inherit Parent's Church / Ministry
                     </span>
-                    <span className="text-[11px] text-indigo-700">
+                    <span className="text-[11px] text-lime-800">
                       Automatically syncs church affiliation to match the parent attendee.
                     </span>
                   </div>
@@ -1905,10 +1916,10 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
                 type="button"
                 onClick={handleSaveParentChange}
                 disabled={isUpdatingParent || (parentActionType === 'link' && !targetParentReference.trim())}
-                className={`px-5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5 ${
+                className={`px-5 py-2.5 rounded-xl text-xs transition cursor-pointer shadow-sm disabled:opacity-50 flex items-center gap-1.5 ${
                   parentActionType === 'unlink'
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white font-bold'
+                    : 'bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 font-extrabold'
                 }`}
               >
                 {isUpdatingParent ? (

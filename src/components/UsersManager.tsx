@@ -264,7 +264,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     const provider = u.authProvider || 'email';
     if (provider === 'google+email') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-lime-50 text-lime-800 border border-lime-200 text-[11px] font-bold">
           Google + Email
         </span>
       );
@@ -277,16 +277,16 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F8FAF6] text-gray-700 border border-gray-200 text-[11px] font-bold">
         Email & Password
       </span>
     );
   };
 
   const renderDeviceIcon = (deviceType: WebsiteVisitEntry['deviceType']) => {
-    if (deviceType === 'mobile') return <Smartphone className="w-3.5 h-3.5 text-indigo-600" />;
+    if (deviceType === 'mobile') return <Smartphone className="w-3.5 h-3.5 text-lime-700" />;
     if (deviceType === 'tablet') return <Tablet className="w-3.5 h-3.5 text-sky-600" />;
-    return <Monitor className="w-3.5 h-3.5 text-emerald-600" />;
+    return <Monitor className="w-3.5 h-3.5 text-lime-700" />;
   };
 
   const switchSection = (tab: AdminSectionTab) => {
@@ -297,7 +297,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   if (loading) {
     return (
       <div className="p-12 text-center">
-        <div className="w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+        <div className="w-10 h-10 border-4 border-lime-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
         <p className="text-gray-500 text-sm">
           Loading Universal Admin overall console (users, credentials, forms, responses, activities & visits)...
         </p>
@@ -308,17 +308,21 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   return (
     <div className="space-y-6 pb-12">
       {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-6 text-white shadow-xl border border-indigo-900/50 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <div className="bg-[#0D110E] rounded-3xl p-6 border border-lime-500/30 text-white shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative overflow-hidden">
+        <div className="absolute top-0 left-0 right-0 h-1 bg-[#A3E635]" />
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#A3E635]">
               Forgex Network Universal Control
             </span>
           </div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
-            <ShieldCheck className="w-7 h-7 text-indigo-400" /> Admin Manager Overall
+          <h1 className="text-2xl font-black text-white flex items-center gap-2.5 tracking-tight">
+            <span className="w-9 h-9 rounded-xl bg-lime-400/15 border border-lime-400/30 text-[#A3E635] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </span>
+            Admin Manager Overall
           </h1>
-          <p className="text-slate-300 text-sm mt-1 max-w-2xl">
+          <p className="text-zinc-300 text-sm mt-1 max-w-2xl">
             Inspect every Gmail and Email user account, verified sign-in credential protection, real user activity, website visits, and all forms and attendee responses across the platform.
           </p>
         </div>
@@ -327,16 +331,16 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <button
             onClick={handleRunMigration}
             disabled={migrating}
-            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-md cursor-pointer disabled:opacity-50"
+            className="px-4 py-2.5 bg-white hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer disabled:opacity-50"
             title="Safely assign legacy unowned records to Universal Admin without overwriting existing data"
           >
-            <Database className="w-4 h-4" />
+            <Database className="w-4 h-4 text-lime-700" />
             {migrating ? 'Syncing...' : 'Sync Legacy Ownership'}
           </button>
 
           <button
             onClick={loadAllData}
-            className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-md cursor-pointer"
+            className="px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" /> Refresh All Data
           </button>
@@ -348,12 +352,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         <button
           type="button"
           onClick={() => switchSection('users')}
-          className={`text-left bg-white p-5 rounded-2xl border shadow-sm transition cursor-pointer ${
-            activeSection === 'users' ? 'border-indigo-500 ring-2 ring-indigo-100' : 'border-gray-200 hover:border-gray-300'
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'users' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Total Users</span>
-          <div className="text-2xl font-black text-indigo-600 mt-1">{users.length}</div>
+          <div className="text-2xl font-black text-lime-700 tabular-nums mt-1">{users.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.googleUsers} Google • {stats.emailUsers} Email
           </div>
@@ -362,12 +366,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         <button
           type="button"
           onClick={() => switchSection('forms')}
-          className={`text-left bg-white p-5 rounded-2xl border shadow-sm transition cursor-pointer ${
-            activeSection === 'forms' ? 'border-emerald-500 ring-2 ring-emerald-100' : 'border-gray-200 hover:border-gray-300'
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'forms' ? 'border-emerald-500 ring-2 ring-emerald-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">All Created Forms</span>
-          <div className="text-2xl font-black text-emerald-600 mt-1">{forms.length}</div>
+          <div className="text-2xl font-black text-emerald-700 tabular-nums mt-1">{forms.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {forms.filter((f) => f.status === 'published').length} Published
           </div>
@@ -376,12 +380,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         <button
           type="button"
           onClick={() => switchSection('responses')}
-          className={`text-left bg-white p-5 rounded-2xl border shadow-sm transition cursor-pointer ${
-            activeSection === 'responses' ? 'border-purple-500 ring-2 ring-purple-100' : 'border-gray-200 hover:border-gray-300'
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'responses' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">All Responses</span>
-          <div className="text-2xl font-black text-purple-600 mt-1">{responses.length}</div>
+          <div className="text-2xl font-black text-gray-900 tabular-nums mt-1">{responses.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.checkedInCount} Checked-In
           </div>
@@ -390,24 +394,24 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         <button
           type="button"
           onClick={() => switchSection('activity')}
-          className={`text-left bg-white p-5 rounded-2xl border shadow-sm transition cursor-pointer ${
-            activeSection === 'activity' ? 'border-amber-500 ring-2 ring-amber-100' : 'border-gray-200 hover:border-gray-300'
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'activity' ? 'border-amber-500 ring-2 ring-amber-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">User Activity</span>
-          <div className="text-2xl font-black text-amber-600 mt-1">{activities.length}</div>
+          <div className="text-2xl font-black text-amber-600 tabular-nums mt-1">{activities.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">Verified audit actions</div>
         </button>
 
         <button
           type="button"
           onClick={() => switchSection('visits')}
-          className={`col-span-2 lg:col-span-1 text-left bg-white p-5 rounded-2xl border shadow-sm transition cursor-pointer ${
-            activeSection === 'visits' ? 'border-sky-500 ring-2 ring-sky-100' : 'border-gray-200 hover:border-gray-300'
+          className={`col-span-2 lg:col-span-1 text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'visits' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
           <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Website Visits</span>
-          <div className="text-2xl font-black text-sky-600 mt-1">{visits.length}</div>
+          <div className="text-2xl font-black text-lime-800 tabular-nums mt-1">{visits.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.uniqueSessions} Unique Sessions
           </div>
@@ -415,7 +419,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* Sub-Navigation Tabs */}
-      <div className="bg-white p-2 rounded-2xl border border-gray-200 shadow-sm flex flex-wrap gap-1.5">
+      <div className="bg-white p-2 rounded-2xl border border-lime-200/80 shadow-xs flex flex-wrap gap-1.5">
         {[
           { id: 'users' as const, label: 'Users & Sign-In Credentials', count: users.length, icon: Users },
           { id: 'forms' as const, label: 'All Created Forms', count: forms.length, icon: Layers },
@@ -430,17 +434,17 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               key={tab.id}
               type="button"
               onClick={() => switchSection(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs flex items-center gap-2 transition cursor-pointer ${
                 active
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
+                  ? 'bg-[#A3E635] text-[#050706] font-extrabold border border-lime-500/40 shadow-xs'
+                  : 'text-gray-600 font-bold hover:bg-lime-50 hover:text-gray-900'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
               <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
-                  active ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums ${
+                  active ? 'bg-[#050706]/10 text-[#050706]' : 'bg-gray-100 text-gray-600'
                 }`}
               >
                 {tab.count}
@@ -451,7 +455,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* Contextual Search & Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 text-gray-900">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
           <input
@@ -469,7 +473,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 ? 'Search activity logs by actor, action, or details...'
                 : 'Search website visits by path, event slug, email, or session...'
             }
-            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
           />
         </div>
 
@@ -484,7 +488,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   onClick={() => setProviderFilter(p)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                     providerFilter === p
-                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                      ? 'bg-lime-50 text-lime-800 border-lime-300'
                       : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
                   }`}
                 >
@@ -498,7 +502,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             <select
               value={formStatusFilter}
               onChange={(e) => setFormStatusFilter(e.target.value)}
-              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500"
             >
               <option value="all">All Statuses</option>
               <option value="published">Published</option>
@@ -512,7 +516,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             <select
               value={selectedFormFilter}
               onChange={(e) => setSelectedFormFilter(e.target.value)}
-              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 max-w-xs"
+              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500 max-w-xs"
             >
               <option value="all">All Forms ({forms.length})</option>
               {forms.map((f) => (
@@ -527,7 +531,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             <select
               value={activityCategoryFilter}
               onChange={(e) => setActivityCategoryFilter(e.target.value)}
-              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500"
             >
               <option value="all">All Categories</option>
               <option value="auth">Sign-In & Auth</option>
@@ -543,7 +547,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               <select
                 value={visitRouteFilter}
                 onChange={(e) => setVisitRouteFilter(e.target.value)}
-                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500"
               >
                 <option value="all">All Routes</option>
                 <option value="home">Home</option>
@@ -557,7 +561,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               <select
                 value={visitVisitorFilter}
                 onChange={(e) => setVisitVisitorFilter(e.target.value as 'all' | 'guest' | 'authenticated')}
-                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500"
               >
                 <option value="all">All Visitors</option>
                 <option value="authenticated">Signed-In Users</option>
@@ -570,10 +574,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
       {/* TAB 1: USERS & SIGN-IN CREDENTIALS */}
       {activeSection === 'users' && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 bg-lime-50/70 border-b border-lime-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-lime-950">
             <span className="font-semibold flex items-center gap-1.5">
-              <KeyRound className="w-4 h-4 text-indigo-600" />
+              <KeyRound className="w-4 h-4 text-lime-700" />
               Sign-In Credential Security: Passwords and PINs are scrypt-hashed and encrypted at rest; only safe verification metadata is shown.
             </span>
           </div>
@@ -598,14 +602,14 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                       u.uid === 'admin-1' || u.email.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
 
                     return (
-                      <tr key={u.uid || u.email} className="hover:bg-gray-50/80 transition">
+                      <tr key={u.uid || u.email} className="hover:bg-lime-50/30 transition">
                         <td className="p-4">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-gray-900">
                               {u.displayName || u.email.split('@')[0]}
                             </span>
                             {isMaster && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-lime-100 text-lime-900 border border-lime-300 text-[10px] font-bold">
                                 <ShieldCheck className="w-3 h-3" /> UNIVERSAL ADMIN
                               </span>
                             )}
@@ -692,7 +696,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                               setSelectedUser(u);
                               setExpandedResponseId(null);
                             }}
-                            className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-medium rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                            className="px-3 py-1.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5" /> Inspect
                           </button>
@@ -759,7 +763,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                     const formResponsesCount = responses.filter((r) => r.formId === f.id).length;
                     const countToShow = Math.max(formResponsesCount, f.responseCount || 0);
                     return (
-                      <tr key={f.id} className="hover:bg-gray-50/80 transition">
+                      <tr key={f.id} className="hover:bg-lime-50/30 transition">
                         <td className="p-4">
                           <div className="font-bold text-gray-900">{f.title}</div>
                           <div className="text-[11px] text-gray-500 font-mono">/f/{f.slug}</div>
@@ -774,10 +778,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
                               f.status === 'published'
-                                ? 'bg-emerald-100 text-emerald-700'
+                                ? 'bg-[#A3E635] text-[#050706]'
                                 : f.status === 'draft'
                                 ? 'bg-amber-100 text-amber-700'
-                                : 'bg-slate-100 text-slate-700'
+                                : 'bg-gray-100 text-gray-700'
                             }`}
                           >
                             {f.status}
@@ -797,7 +801,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                               setSelectedFormFilter(f.id);
                               switchSection('responses');
                             }}
-                            className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                            className="px-3 py-1.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
                           >
                             <ClipboardList className="w-3.5 h-3.5" /> Responses ({countToShow})
                           </button>
@@ -805,7 +809,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                             <button
                               type="button"
                               onClick={() => onOpenPublicLink(f.slug)}
-                              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                              className="px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 font-extrabold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
                             >
                               <ExternalLink className="w-3.5 h-3.5" /> Open Live
                             </button>
@@ -831,14 +835,14 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       {activeSection === 'responses' && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-4 sm:p-5 space-y-3">
           {filteredResponses.length > 0 ? (
-            filteredResponses.map((r) => {
+            filteredResponses.map((r, idx) => {
               const isExpanded = expandedResponseId === r.id;
               return (
-                <div key={r.id} className="bg-gray-50 rounded-2xl border border-gray-200 overflow-hidden text-xs">
+                <div key={`${r.id}-${idx}`} className="bg-gray-50 rounded-2xl border border-gray-200 overflow-hidden text-xs">
                   <button
                     type="button"
                     onClick={() => setExpandedResponseId(isExpanded ? null : r.id)}
-                    className="w-full p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left hover:bg-gray-100/80 transition cursor-pointer"
+                    className="w-full p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left hover:bg-lime-50/40 transition cursor-pointer"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <div className="font-bold text-sm text-gray-900 truncate">
@@ -846,7 +850,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                         <span className="font-normal text-xs text-gray-500">({r.email})</span>
                       </div>
                       <div className="text-[11px] text-gray-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="font-semibold text-indigo-700">{r.formTitle}</span>
+                        <span className="font-semibold text-lime-800">{r.formTitle}</span>
                         <span>•</span>
                         <span className="font-mono">Ref: {r.reference}</span>
                         {r.ownerEmail && (
@@ -863,8 +867,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                           r.checkedIn || r.status === 'attended'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-slate-200 text-slate-700'
+                            ? 'bg-lime-100 text-lime-900'
+                            : 'bg-gray-200 text-gray-700'
                         }`}
                       >
                         {r.checkedIn ? 'Checked In' : r.status}
@@ -933,7 +937,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                         {a.actorEmail && <div className="text-[11px] text-gray-500">{a.actorEmail}</div>}
                       </td>
                       <td className="p-4">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
+                        <span className="px-2 py-0.5 rounded-md bg-[#F8FAF6] border border-gray-200 text-gray-700 text-[10px] font-bold uppercase">
                           {a.category}
                         </span>
                       </td>
@@ -1033,7 +1037,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 </h3>
                 <div className="text-xs text-gray-500 space-y-1.5 mt-1.5">
                   <div>
-                    Email: <strong className="text-indigo-600">{selectedUser.email}</strong> • UID:{' '}
+                    Email: <strong className="text-lime-700">{selectedUser.email}</strong> • UID:{' '}
                     <span className="font-mono text-gray-700">{selectedUser.uid}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -1112,7 +1116,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                                 setSelectedUser(null);
                                 onOpenPublicLink(f.slug);
                               }}
-                              className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold rounded-lg cursor-pointer"
+                              className="px-2.5 py-1 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-bold rounded-lg cursor-pointer"
                             >
                               Open Form
                             </button>
@@ -1134,10 +1138,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               </h4>
               {selectedUserResponses.length > 0 ? (
                 <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                  {selectedUserResponses.map((r) => {
+                  {selectedUserResponses.map((r, idx) => {
                     const isExpanded = expandedResponseId === r.id;
                     return (
-                      <div key={r.id} className="bg-gray-50 rounded-2xl border border-gray-200 overflow-hidden text-xs">
+                      <div key={`${r.id}-${idx}`} className="bg-gray-50 rounded-2xl border border-gray-200 overflow-hidden text-xs">
                         <button
                           type="button"
                           onClick={() => setExpandedResponseId(isExpanded ? null : r.id)}
@@ -1154,7 +1158,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                           <div className="flex items-center gap-2 shrink-0">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                r.checkedIn ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-700'
+                                r.checkedIn ? 'bg-lime-100 text-lime-900' : 'bg-gray-200 text-gray-700'
                               }`}
                             >
                               {r.checkedIn ? 'Checked In' : r.status}

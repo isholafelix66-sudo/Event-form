@@ -22,6 +22,7 @@ import {
 import { EventKnowledgeBase, ContactOption } from '../types';
 import { dbService } from '../services/db';
 import { answerFromKnowledgeBaseUniversal } from '../services/aiHelpDeskEngine';
+import { BrandLogo } from './BrandLogo';
 
 interface ChatMessage {
   id: string;
@@ -169,14 +170,17 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
     }
   }, [messages.length, isSending]);
 
-  const renderFormattedText = (text: string) => {
+  const renderFormattedText = (text: string, isUserBubble = false) => {
     const parts = text.split(/(\*\*.*?\*\*)/g);
     return (
       <span>
         {parts.map((part, i) => {
           if (part.startsWith('**') && part.endsWith('**')) {
             return (
-              <strong key={i} className="font-semibold text-white">
+              <strong
+                key={i}
+                className={isUserBubble ? 'font-extrabold text-[#050706]' : 'font-semibold text-white'}
+              >
                 {part.slice(2, -2)}
               </strong>
             );
@@ -308,26 +312,26 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
 
   if (loading) {
     return (
-      <div className="h-dvh w-full bg-slate-950 text-white flex flex-col items-center justify-center p-4">
-        <div className="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-slate-300 font-medium text-sm animate-pulse">Loading Event Concierge...</p>
+      <div className="h-dvh w-full bg-[#050706] text-white flex flex-col items-center justify-center p-4">
+        <div className="w-12 h-12 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-zinc-300 font-medium text-sm animate-pulse">Loading Event Concierge...</p>
       </div>
     );
   }
 
   if (!kb) {
     return (
-      <div className="h-dvh w-full bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center">
+      <div className="h-dvh w-full bg-[#050706] text-white flex flex-col items-center justify-center p-6 text-center">
         <div className="w-16 h-16 bg-red-500/10 text-red-400 rounded-full flex items-center justify-center mb-4 border border-red-500/20">
           <HelpCircle className="w-8 h-8" />
         </div>
         <h2 className="text-xl font-bold mb-2">Help Desk Not Found</h2>
-        <p className="text-slate-400 text-sm max-w-md mb-6">
+        <p className="text-zinc-400 text-sm max-w-md mb-6">
           The requested event help desk link does not exist or may have been updated.
         </p>
         <button
           onClick={() => (window.location.hash = '')}
-          className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-xl text-sm transition-all shadow-lg"
+          className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold rounded-xl text-sm transition-all shadow-lg cursor-pointer"
         >
           Return to Event Portal
         </button>
@@ -345,18 +349,16 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       ];
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col font-sans relative overflow-hidden select-none max-w-full">
+    <div className="fixed inset-0 h-[100dvh] w-full bg-[#050706] text-zinc-100 flex flex-col font-sans relative overflow-hidden select-none max-w-full">
       {/* Subtle Background Glow */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-indigo-600/15 rounded-full blur-[120px] pointer-events-none" />
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[500px] h-[300px] bg-[#A3E635]/10 rounded-full blur-[120px] pointer-events-none" />
 
       {/* Header Bar */}
-      <header className="shrink-0 z-20 backdrop-blur-xl bg-slate-900/95 border-b border-slate-800/80 px-3 sm:px-4 py-3 flex items-center justify-between shadow-md">
+      <header className="shrink-0 z-20 backdrop-blur-xl bg-[#0D110E]/95 border-b border-white/10 px-3 sm:px-4 py-3 flex items-center justify-between shadow-md">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="relative shrink-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center text-white shadow-md shadow-indigo-600/30">
-              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse" />
-            </div>
-            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-slate-900 rounded-full" />
+            <BrandLogo variant="dark" size="md" showText={false} />
+            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-emerald-500 border-2 border-[#0D110E] rounded-full" />
           </div>
 
           <div className="min-w-0">
@@ -365,8 +367,8 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
                 {kb.eventTitle}
               </h1>
             </div>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 flex items-center gap-1 font-medium mt-0.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <p className="text-[10px] sm:text-[11px] text-zinc-400 flex items-center gap-1 font-medium mt-0.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />
               <span>Official Event Concierge • Powered by Forgex Network</span>
             </p>
           </div>
@@ -375,18 +377,18 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             onClick={handleClearDeviceChat}
-            className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700/80 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95"
+            className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
             title="Start fresh conversation on this device"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-slate-400" />
+            <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
             <span className="hidden sm:inline">New Chat</span>
           </button>
           <button
             onClick={() => setShowInfoModal(true)}
-            className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95"
+            className="p-2 sm:px-3 sm:py-1.5 rounded-xl bg-lime-400/15 hover:bg-lime-400/25 border border-lime-400/35 text-[#A3E635] text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
             title="Event Guide Info"
           >
-            <Info className="w-4 h-4 text-indigo-400" />
+            <Info className="w-4 h-4 text-[#A3E635]" />
             <span className="hidden sm:inline">Event Guide</span>
           </button>
         </div>
@@ -408,25 +410,25 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
             >
               <div className="flex items-end gap-2.5 max-w-[88%] sm:max-w-[78%]">
                 {!isUser && (
-                  <div className="w-7 h-7 rounded-xl bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 flex items-center justify-center shrink-0 text-[10px] font-black mb-1" title="Event Concierge">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-300" />
+                  <div className="w-7 h-7 rounded-xl bg-lime-400/15 border border-lime-400/35 text-[#A3E635] flex items-center justify-center shrink-0 text-[10px] font-black mb-1" title="Event Concierge">
+                    <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
                   </div>
                 )}
 
                 <div
                   className={`rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed tracking-normal ${
                     isUser
-                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-br-xs shadow-md shadow-indigo-600/20'
-                      : 'bg-slate-900 border border-slate-800/90 text-slate-100 rounded-bl-xs shadow-sm'
+                      ? 'bg-[#A3E635] text-[#050706] font-medium rounded-br-xs shadow-md shadow-lime-400/15'
+                      : 'bg-[#0D110E] border border-white/10 text-zinc-100 rounded-bl-xs shadow-sm'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap break-words">{renderFormattedText(msg.text)}</div>
+                  <div className="whitespace-pre-wrap break-words">{renderFormattedText(msg.text, isUser)}</div>
 
                   {/* Fallback Contact Card (if unanswerable question or explicit contact request) */}
                   {!isUser && msg.requiresFallback && (
-                    <div className="mt-3.5 pt-3 border-t border-slate-800 bg-slate-950/70 rounded-xl p-3 border border-indigo-500/20">
-                      <p className="text-[11px] text-indigo-300 font-semibold mb-2.5 flex items-center gap-1.5">
-                        <Phone className="w-3.5 h-3.5 text-indigo-400" />
+                    <div className="mt-3.5 pt-3 border-t border-white/10 bg-[#050706]/80 rounded-xl p-3 border border-lime-400/25">
+                      <p className="text-[11px] text-[#A3E635] font-semibold mb-2.5 flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 text-[#A3E635]" />
                         <span>{msg.fallbackDetails?.message || kb.fallbackMessage || 'Event Support Options:'}</span>
                       </p>
 
@@ -437,25 +439,25 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
                             href={cnt.link || '#'}
                             target={cnt.link?.startsWith('http') ? '_blank' : '_self'}
                             rel="noopener noreferrer"
-                            className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-200 font-medium transition-all active:scale-95 group"
+                            className="flex items-center justify-between p-2.5 rounded-xl bg-[#0D110E] hover:bg-white/10 border border-white/10 text-zinc-200 font-medium transition-all active:scale-95 group"
                           >
                             <div className="flex items-center gap-2 truncate">
                               {cnt.type === 'phone' && <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
                               {cnt.type === 'whatsapp' && <MessageSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
-                              {cnt.type === 'email' && <Mail className="w-3.5 h-3.5 text-blue-400 shrink-0" />}
-                              {cnt.type === 'website' && <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
-                              {cnt.type === 'social' && <ExternalLink className="w-3.5 h-3.5 text-purple-400 shrink-0" />}
+                              {cnt.type === 'email' && <Mail className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />}
+                              {cnt.type === 'website' && <Globe className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />}
+                              {cnt.type === 'social' && <ExternalLink className="w-3.5 h-3.5 text-lime-300 shrink-0" />}
                               {cnt.type === 'other' && <HelpCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
                               <span className="truncate">{cnt.label || cnt.value}</span>
                             </div>
-                            <ChevronRight className="w-3 h-3 text-slate-500 group-hover:text-white transition-colors" />
+                            <ChevronRight className="w-3 h-3 text-zinc-500 group-hover:text-white transition-colors" />
                           </a>
                         ))}
                       </div>
 
                       <button
                         onClick={() => setShowSupportModal(true)}
-                        className="w-full mt-3 flex items-center justify-center gap-2 p-2.5 rounded-xl bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-500 transition-all active:scale-95"
+                        className="w-full mt-3 flex items-center justify-center gap-2 p-2.5 rounded-xl bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold text-xs transition-all active:scale-95 cursor-pointer"
                       >
                         <Mail className="w-3.5 h-3.5" /> Request Human Support
                       </button>
@@ -464,7 +466,7 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
 
                   <div
                     className={`text-[10px] mt-1.5 text-right ${
-                      isUser ? 'text-indigo-200/80' : 'text-slate-500'
+                      isUser ? 'text-[#050706]/70 font-semibold' : 'text-zinc-500'
                     }`}
                   >
                     {msg.timestamp}
@@ -477,14 +479,14 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
 
         {/* Animated Typing Indicator */}
         {isSending && (
-          <div className="flex items-center gap-2.5 text-slate-400 text-xs">
-            <div className="w-7 h-7 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
-              <Sparkles className="w-3.5 h-3.5 text-indigo-300" />
+          <div className="flex items-center gap-2.5 text-zinc-400 text-xs">
+            <div className="w-7 h-7 rounded-xl bg-lime-400/15 border border-lime-400/35 text-[#A3E635] flex items-center justify-center shrink-0">
+              <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
             </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl rounded-bl-xs px-4 py-3 flex items-center gap-1.5 shadow-sm">
-              <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
-              <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
-              <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce" />
+            <div className="bg-[#0D110E] border border-white/10 rounded-2xl rounded-bl-xs px-4 py-3 flex items-center gap-1.5 shadow-sm">
+              <span className="w-2 h-2 bg-[#A3E635] rounded-full animate-bounce [animation-delay:-0.3s]" />
+              <span className="w-2 h-2 bg-[#A3E635] rounded-full animate-bounce [animation-delay:-0.15s]" />
+              <span className="w-2 h-2 bg-[#A3E635] rounded-full animate-bounce" />
             </div>
           </div>
         )}
@@ -496,7 +498,7 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       {showScrollBottomBtn && (
         <button
           onClick={() => scrollToBottom(true)}
-          className="absolute bottom-20 right-6 z-30 p-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full shadow-xl border border-indigo-400/40 transition-all active:scale-90 flex items-center justify-center"
+          className="absolute bottom-20 right-6 z-30 p-2.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-full shadow-xl border border-lime-500/40 transition-all active:scale-90 flex items-center justify-center cursor-pointer"
           title="Scroll to latest"
         >
           <ArrowDown className="w-4 h-4" />
@@ -506,29 +508,29 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       {/* Suggested Quick Questions */}
       {messages.length < 4 && kb && (
         <div className="shrink-0 px-4 py-1.5 max-w-3xl w-full mx-auto overflow-x-auto scrollbar-none flex items-center gap-2">
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider shrink-0 mr-1">
+          <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider shrink-0 mr-1">
             Suggested:
           </span>
           {kb.venueDetails && (
             <button
               onClick={() => handleSendMessage('Where is the venue and directions?')}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 flex items-center gap-1.5 active:scale-95"
+              className="px-3 py-1.5 rounded-xl bg-[#0D110E] hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 flex items-center gap-1.5 active:scale-95 cursor-pointer"
             >
-              <MapPin className="w-3 h-3 text-emerald-400" /> Venue & Directions
+              <MapPin className="w-3 h-3 text-[#A3E635]" /> Venue & Directions
             </button>
           )}
           {kb.scheduleDetails && (
             <button
               onClick={() => handleSendMessage('What is the schedule and door times?')}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 flex items-center gap-1.5 active:scale-95"
+              className="px-3 py-1.5 rounded-xl bg-[#0D110E] hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 flex items-center gap-1.5 active:scale-95 cursor-pointer"
             >
-              <Calendar className="w-3 h-3 text-purple-400" /> Schedule & Timing
+              <Calendar className="w-3 h-3 text-[#A3E635]" /> Schedule & Timing
             </button>
           )}
           {kb.dressCode && (
             <button
               onClick={() => handleSendMessage('What is the dress code?')}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 active:scale-95"
+              className="px-3 py-1.5 rounded-xl bg-[#0D110E] hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white text-xs whitespace-nowrap transition-all shrink-0 active:scale-95 cursor-pointer"
             >
               👔 Dress Code
             </button>
@@ -537,7 +539,7 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       )}
 
       {/* Anchored Input Footer */}
-      <footer className="shrink-0 z-20 backdrop-blur-xl bg-slate-900/95 border-t border-slate-800/80 p-3 sm:p-4">
+      <footer className="shrink-0 z-20 backdrop-blur-xl bg-[#0D110E]/95 border-t border-white/10 p-3 sm:p-4">
         <div className="max-w-3xl w-full mx-auto relative flex items-center gap-2">
           <input
             type="text"
@@ -546,12 +548,12 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
             onKeyDown={handleKeyDown}
             placeholder={`Ask a question about ${kb.eventTitle}...`}
             disabled={isSending}
-            className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-2xl px-4 py-3 pr-12 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 transition-all disabled:opacity-50"
+            className="w-full bg-[#050706] border border-white/15 focus:border-[#A3E635] rounded-2xl px-4 py-3 pr-12 text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#A3E635]/20 transition-all disabled:opacity-50"
           />
           <button
             onClick={() => handleSendMessage()}
             disabled={!inputText.trim() || isSending}
-            className="absolute right-2 top-2 bottom-2 px-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white rounded-xl flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-md shadow-indigo-600/30 active:scale-95"
+            className="absolute right-2 top-2 bottom-2 px-3.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-xl flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-md shadow-lime-400/20 active:scale-95 cursor-pointer"
           >
             <Send className="w-4 h-4" />
           </button>
@@ -561,21 +563,21 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       {/* Event Info Modal */}
       {showInfoModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 text-slate-200 max-h-[85vh] overflow-y-auto relative animate-in zoom-in-95 duration-150 shadow-2xl">
+          <div className="bg-[#0D110E] border border-white/15 rounded-3xl max-w-lg w-full p-6 text-zinc-200 max-h-[85vh] overflow-y-auto relative animate-in zoom-in-95 duration-150 shadow-2xl">
             <button
               onClick={() => setShowInfoModal(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 transition"
+              className="absolute top-4 right-4 text-zinc-400 hover:text-white p-2 rounded-full bg-white/5 hover:bg-white/10 transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
             <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
-              <Info className="w-5 h-5 text-indigo-400" /> {kb.eventTitle} Event Guide
+              <Info className="w-5 h-5 text-[#A3E635]" /> {kb.eventTitle} Event Guide
             </h3>
 
             {/* Church / Venue Photo Banner if present */}
             {kb.venueImage && (
-              <div className="my-3 rounded-2xl overflow-hidden border border-slate-800 shadow-md">
+              <div className="my-3 rounded-2xl overflow-hidden border border-white/10 shadow-md">
                 <img
                   src={kb.venueImage}
                   alt={kb.eventTitle}
@@ -584,46 +586,45 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
               </div>
             )}
 
-            <p className="text-xs text-slate-400 mb-5 leading-relaxed">{kb.overview}</p>
-
+            <p className="text-xs text-zinc-400 mb-5 leading-relaxed">{kb.overview}</p>
 
             <div className="space-y-4 text-xs">
               {kb.venueDetails && (
-                <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800/90">
-                  <h4 className="font-semibold text-emerald-400 mb-1 flex items-center gap-1.5">
+                <div className="p-3.5 bg-[#050706] rounded-2xl border border-white/10">
+                  <h4 className="font-semibold text-[#A3E635] mb-1 flex items-center gap-1.5">
                     <MapPin className="w-4 h-4" /> Venue & Location
                   </h4>
-                  <p className="text-slate-300 leading-relaxed">{kb.venueDetails}</p>
+                  <p className="text-zinc-300 leading-relaxed">{kb.venueDetails}</p>
                 </div>
               )}
 
               {kb.scheduleDetails && (
-                <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800/90">
-                  <h4 className="font-semibold text-purple-400 mb-1 flex items-center gap-1.5">
+                <div className="p-3.5 bg-[#050706] rounded-2xl border border-white/10">
+                  <h4 className="font-semibold text-[#A3E635] mb-1 flex items-center gap-1.5">
                     <Calendar className="w-4 h-4" /> Schedule & Timetable
                   </h4>
-                  <p className="text-slate-300 leading-relaxed">{kb.scheduleDetails}</p>
+                  <p className="text-zinc-300 leading-relaxed">{kb.scheduleDetails}</p>
                 </div>
               )}
 
               {kb.dressCode && (
-                <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800/90">
+                <div className="p-3.5 bg-[#050706] rounded-2xl border border-white/10">
                   <h4 className="font-semibold text-amber-400 mb-1">👔 Dress Code</h4>
-                  <p className="text-slate-300">{kb.dressCode}</p>
+                  <p className="text-zinc-300">{kb.dressCode}</p>
                 </div>
               )}
 
               {/* Dynamic Custom Sections */}
               {kb.sections && kb.sections.length > 0 && kb.sections.map((sec) => (
-                <div key={sec.id} className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800/90">
-                  <h4 className="font-semibold text-indigo-300 mb-1">{sec.title}</h4>
-                  <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">{sec.content}</p>
+                <div key={sec.id} className="p-3.5 bg-[#050706] rounded-2xl border border-white/10">
+                  <h4 className="font-semibold text-[#A3E635] mb-1">{sec.title}</h4>
+                  <p className="text-zinc-300 leading-relaxed whitespace-pre-wrap">{sec.content}</p>
                 </div>
               ))}
 
               {/* Contact Channels */}
-              <div className="p-3.5 bg-indigo-950/40 rounded-2xl border border-indigo-500/20">
-                <h4 className="font-semibold text-indigo-300 mb-2">Organizer Support Channels</h4>
+              <div className="p-3.5 bg-lime-400/10 rounded-2xl border border-lime-400/25">
+                <h4 className="font-semibold text-[#A3E635] mb-2">Organizer Support Channels</h4>
                 <div className="space-y-2">
                   {activeContacts.map((cnt, idx) => (
                     <a
@@ -631,9 +632,9 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
                       href={cnt.link || '#'}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-2 p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 font-medium hover:bg-slate-800 transition"
+                      className="flex items-center gap-2 p-2 rounded-xl bg-[#050706] border border-white/10 text-zinc-200 font-medium hover:bg-white/10 transition"
                     >
-                      <span className="font-bold text-indigo-400">{cnt.label}:</span>
+                      <span className="font-bold text-[#A3E635]">{cnt.label}:</span>
                       <span className="truncate">{cnt.value}</span>
                     </a>
                   ))}
@@ -643,7 +644,7 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
 
             <button
               onClick={() => setShowInfoModal(false)}
-              className="w-full mt-6 py-3 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-2xl text-xs transition-all active:scale-98"
+              className="w-full mt-6 py-3 bg-white/10 hover:bg-white/15 text-white font-semibold rounded-2xl text-xs transition-all active:scale-98 cursor-pointer"
             >
               Close Guide
             </button>
@@ -652,14 +653,14 @@ export const PublicHelpDesk: React.FC<PublicHelpDeskProps> = ({ slugOrId }) => {
       )}
       {showSupportModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-sm w-full p-6 text-slate-200 relative animate-in zoom-in-95 duration-150">
-            <button onClick={() => setShowSupportModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+          <div className="bg-[#0D110E] border border-white/15 rounded-3xl max-w-sm w-full p-6 text-zinc-200 relative animate-in zoom-in-95 duration-150">
+            <button onClick={() => setShowSupportModal(false)} className="absolute top-4 right-4 text-zinc-400 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
             <h3 className="text-lg font-bold text-white mb-4">Request Human Support</h3>
             <div className="space-y-3">
-              <input type="text" placeholder="Your Name" value={supportName} onChange={(e) => setSupportName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm" />
-              <input type="email" placeholder="Your Email" value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm" />
-              <textarea placeholder="How can we help you?" value={supportQuery} onChange={(e) => setSupportQuery(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-sm" rows={4} />
-              <button onClick={handleSendSupportRequest} disabled={isSendingSupport} className="w-full py-3 bg-indigo-600 text-white font-bold rounded-xl text-sm hover:bg-indigo-500 disabled:opacity-50">
+              <input type="text" placeholder="Your Name" value={supportName} onChange={(e) => setSupportName(e.target.value)} className="w-full bg-[#050706] border border-white/15 focus:border-[#A3E635] rounded-xl p-3 text-sm text-white focus:outline-none" />
+              <input type="email" placeholder="Your Email" value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} className="w-full bg-[#050706] border border-white/15 focus:border-[#A3E635] rounded-xl p-3 text-sm text-white focus:outline-none" />
+              <textarea placeholder="How can we help you?" value={supportQuery} onChange={(e) => setSupportQuery(e.target.value)} className="w-full bg-[#050706] border border-white/15 focus:border-[#A3E635] rounded-xl p-3 text-sm text-white focus:outline-none" rows={4} />
+              <button onClick={handleSendSupportRequest} disabled={isSendingSupport} className="w-full py-3 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold rounded-xl text-sm disabled:opacity-50 cursor-pointer">
                 {isSendingSupport ? 'Sending...' : 'Send Request'}
               </button>
             </div>

@@ -1,5 +1,6 @@
 import React from 'react';
-import { ShieldAlert, KeyRound, ArrowLeft, ExternalLink } from 'lucide-react';
+import { ShieldAlert, KeyRound, ArrowLeft } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface NotFoundPageProps {
   onOpenPortal?: () => void;
@@ -7,36 +8,42 @@ interface NotFoundPageProps {
 
 export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenPortal }) => {
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-center p-6 text-center select-none">
-      <div className="max-w-md w-full bg-slate-800/80 backdrop-blur-xl border border-slate-700/60 rounded-3xl p-8 shadow-2xl relative overflow-hidden">
-        {/* Top Accent Gradient */}
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-rose-500 via-amber-500 to-indigo-500" />
+    <div className="min-h-screen bg-[#050706] text-zinc-100 flex flex-col items-center justify-center p-6 text-center select-none relative overflow-hidden">
+      <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-[480px] h-[260px] bg-[#A3E635]/10 rounded-full blur-[120px] pointer-events-none" />
 
-        {/* 404 Badge */}
-        <div className="mx-auto w-20 h-20 bg-indigo-500/10 border border-indigo-500/20 rounded-2xl flex items-center justify-center text-indigo-400 mb-6 shadow-inner">
-          <ShieldAlert className="w-10 h-10" />
+      <div className="mb-6 relative z-10">
+        <BrandLogo variant="dark" size="lg" />
+      </div>
+
+      <div className="max-w-md w-full bg-[#0D110E] border border-white/10 rounded-3xl p-8 shadow-2xl relative overflow-hidden z-10">
+        {/* Top Accent Bar */}
+        <div className="absolute top-0 left-0 right-0 h-1.5 bg-[#A3E635]" />
+
+        {/* Shield Badge */}
+        <div className="mx-auto w-16 h-16 bg-lime-400/15 border border-lime-400/35 rounded-2xl flex items-center justify-center text-[#A3E635] mb-5 shadow-inner">
+          <ShieldAlert className="w-8 h-8" />
         </div>
 
-        <span className="inline-block px-3 py-1 bg-slate-700/60 border border-slate-600/50 rounded-full text-xs font-mono font-semibold text-indigo-300 uppercase tracking-widest mb-3">
+        <span className="inline-block px-3 py-1 bg-lime-400/15 border border-lime-400/30 rounded-full text-xs font-mono font-semibold text-[#A3E635] uppercase tracking-widest mb-3">
           Event Registration Platform
         </span>
 
-        <h1 className="text-3xl font-black tracking-tight text-white mb-2">
+        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mb-2">
           Registrant Portal & Events
         </h1>
 
-        <p className="text-slate-400 text-sm leading-relaxed mb-6">
+        <p className="text-zinc-400 text-sm leading-relaxed mb-6">
           Access your existing registration pass and manage your dependents using your unique Registration Code, or explore active event registration forms.
         </p>
 
-        <div className="space-y-3 pt-4 border-t border-slate-700/50">
+        <div className="space-y-3 pt-4 border-t border-white/10">
           <button
             onClick={() => {
               window.location.hash = 'portal';
               if (onOpenPortal) onOpenPortal();
               else window.location.reload();
             }}
-            className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-indigo-600/20"
+            className="w-full py-3 px-4 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-lime-400/15"
           >
             <KeyRound className="w-4 h-4" />
             <span>Open Registrant Portal</span>
@@ -47,15 +54,15 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenPortal }) => {
               window.location.hash = '';
               window.location.reload();
             }}
-            className="w-full py-2.5 px-4 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-2.5 px-4 bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Go to EventForm Sign In</span>
+            <span>Go to EventForm Home</span>
           </button>
         </div>
       </div>
-      <p className="text-xs text-slate-500 mt-6 font-mono">
-        Event Management Platform • Main Registrant & Dependent System
+      <p className="text-xs text-zinc-500 mt-6 font-mono relative z-10">
+        EventForm • Main Registrant & Dependent System
       </p>
     </div>
   );

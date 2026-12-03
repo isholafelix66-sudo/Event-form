@@ -44,7 +44,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                 ? 'bg-slate-900/95 text-white border-slate-700/60'
                 : toast.type === 'error'
                 ? 'bg-rose-950/95 text-rose-100 border-rose-800/80'
-                : 'bg-indigo-950/95 text-indigo-100 border-indigo-800/80'
+                : 'bg-[#0D110E]/95 text-lime-100 border-lime-500/40'
             }`}
           >
             <div className="flex items-start gap-3">
@@ -59,7 +59,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                 </div>
               )}
               {toast.type === 'info' && (
-                <div className="w-6 h-6 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-6 h-6 rounded-full bg-[#A3E635]/20 text-[#A3E635] flex items-center justify-center shrink-0 mt-0.5">
                   <Info className="w-4 h-4" />
                 </div>
               )}
@@ -92,7 +92,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
                     ? 'bg-emerald-400'
                     : toast.type === 'error'
                     ? 'bg-rose-400'
-                    : 'bg-indigo-400'
+                    : 'bg-[#A3E635]'
                 }`}
                 style={{
                   animation: 'toastCountdown 3s linear forwards',
