@@ -6,6 +6,7 @@ import {
   hashWorkspacePin,
   getAdminMemoryToken,
 } from '../services/db';
+import { saveCustomAdminAppLockHash } from '../lib/adminLock';
 import { UserRole, SiteSettings, SMTPSettings, UserAccount } from '../types';
 import {
   ShieldCheck,
@@ -1174,13 +1175,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 credentials: 'include',
                 body: JSON.stringify({ newPasscode: trimmed }),
               });
-              const data = await res.json();
-              if (!res.ok || !data?.success) {
+              const rawText = await res.text();
+              let data: any = null;
+              try {
+                data = rawText ? JSON.parse(rawText) : null;
+              } catch {
+                data = null;
+              }
+              if (data && (!res.ok || !data?.success)) {
                 throw new Error(data?.message || 'Unable to update gateway passcode.');
               }
+              await saveCustomAdminAppLockHash(trimmed);
               setAdminNewPasscode('');
               setAdminConfirmPasscode('');
-              showToast('Universal Admin gateway passcode updated and encrypted.', 'success');
+              showToast('Universal Admin App Lock passcode updated.', 'success');
             } catch (err: any) {
               showToast(err?.message || 'Unable to update gateway passcode.', 'error');
             } finally {

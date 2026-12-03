@@ -1274,7 +1274,7 @@ class DatabaseService {
         authProvider: 'google+email',
         emailVerified: true,
         hasPassword: true,
-        credentialLabel: 'Server Passcode (scrypt) + Google OAuth',
+        credentialLabel: 'Server Passcode (App Lock)',
         createdAt: new Date().toISOString(),
       });
     }

@@ -804,7 +804,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 Launch your isolated EventForm workspace today.
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Create an account with email or Google sign-in, build your first public form, and keep your team operations organized.
+                Create an account with your email and password, build your first public form, and keep your team operations organized.
               </p>
             </div>
 

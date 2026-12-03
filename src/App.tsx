@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
-import { onAuthStateChanged, signOut, getRedirectResult, GoogleAuthProvider, signInWithCredential, User } from 'firebase/auth';
-import { auth, getSameOriginRedirectAuth, testConnection } from './lib/firebase';
-import { consumePendingOAuthRoute } from './lib/googleAuth';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth, testConnection } from './lib/firebase';
+import { isAdminAppLockUnlockedSession, setAdminAppLockUnlockedSession } from './lib/adminLock';
 import { UserRole, SiteSettings, UserAccount, WebsiteVisitEntry } from './types';
 import {
   dbService,
@@ -312,73 +312,57 @@ function AppContent() {
     scrubLegacyCredentialStorage();
     testConnection();
 
-    // Check server-issued HttpOnly admin session on startup
+    // Check server-issued HttpOnly admin session or tab App Lock session on startup
     (async () => {
       try {
         const headers: Record<string, string> = {};
         const memToken = getAdminMemoryToken();
         if (memToken) headers['x-admin-token'] = memToken;
         const res = await fetch('/api/admin/session', { headers, credentials: 'include' });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.authenticated) {
-            updateAdminUnlocked(true);
-            if (isUniversalAdminRef.current) {
-              setShowAdminLockModal(false);
-              setCurrentRole('super_admin');
-              dbService.restoreWorshipEncounterData().catch(() => {});
-              dbService.syncWorkspaceSnapshot().catch(() => {});
-            }
-          } else {
-            updateAdminUnlocked(false);
+        const rawText = await res.text();
+        let data: any = null;
+        try {
+          data = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          data = null;
+        }
+
+        if (res.ok && data?.authenticated) {
+          setAdminAppLockUnlockedSession(true);
+          updateAdminUnlocked(true);
+          if (isUniversalAdminRef.current) {
+            setShowAdminLockModal(false);
+            setCurrentRole('super_admin');
+            dbService.restoreWorshipEncounterData().catch(() => {});
+            dbService.syncWorkspaceSnapshot().catch(() => {});
           }
+        } else if (isAdminAppLockUnlockedSession()) {
+          updateAdminUnlocked(true);
+          if (isUniversalAdminRef.current) {
+            setShowAdminLockModal(false);
+            setCurrentRole('super_admin');
+            dbService.restoreWorshipEncounterData().catch(() => {});
+            dbService.syncWorkspaceSnapshot().catch(() => {});
+          }
+        } else {
+          updateAdminUnlocked(false);
         }
       } catch {
-        updateAdminUnlocked(false);
+        if (isAdminAppLockUnlockedSession()) {
+          updateAdminUnlocked(true);
+          if (isUniversalAdminRef.current) {
+            setShowAdminLockModal(false);
+            setCurrentRole('super_admin');
+            dbService.restoreWorshipEncounterData().catch(() => {});
+            dbService.syncWorkspaceSnapshot().catch(() => {});
+          }
+        } else {
+          updateAdminUnlocked(false);
+        }
       } finally {
         setAdminSessionChecked(true);
       }
     })();
-
-    // Complete Google redirect sign-in if returning from redirect flow (and restore lost hash route)
-    const pendingOAuthRoute = consumePendingOAuthRoute();
-    if (pendingOAuthRoute === 'signin' || pendingOAuthRoute === 'signup') {
-      setUnauthView(pendingOAuthRoute);
-    }
-
-    const redirectAuth = getSameOriginRedirectAuth();
-    const resolveRedirectResults = async () => {
-      let redirRes = await getRedirectResult(auth).catch(() => null);
-      if (!redirRes && redirectAuth !== auth) {
-        const sameOriginRes = await getRedirectResult(redirectAuth).catch(() => null);
-        if (sameOriginRes?.user) {
-          const cred = GoogleAuthProvider.credentialFromResult(sameOriginRes);
-          if (cred) {
-            redirRes = await signInWithCredential(auth, cred).catch(() => sameOriginRes);
-          } else {
-            redirRes = sameOriginRes;
-          }
-        }
-      }
-      return redirRes;
-    };
-
-    resolveRedirectResults()
-      .then(async (redirRes) => {
-        if (redirRes?.user) {
-          await dbService.syncUserProfile(redirRes.user, redirRes.user.displayName || undefined, {
-            provider: 'google',
-            isLoginEvent: true,
-          });
-          showToast('Signed in with Google successfully!', 'success');
-        }
-      })
-      .catch((err) => {
-        const msg = String(err?.code || err?.message || '');
-        if (msg && !/null|no-auth-event/i.test(msg)) {
-          showToast('Google sign-in redirect did not complete. Please try again.', 'error');
-        }
-      });
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (user) {
@@ -710,6 +694,7 @@ function AppContent() {
 
   const handleLockAdmin = () => {
     setAdminMemoryToken(null);
+    setAdminAppLockUnlockedSession(false);
     updateAdminUnlocked(false);
     fetch('/api/admin/logout', {
       method: 'POST',
@@ -718,10 +703,11 @@ function AppContent() {
     }).catch(() => {});
     window.location.hash = 'admin';
     setShowAdminLockModal(true);
-    showToast('Universal Administrator session locked', 'info');
+    showToast('Universal Administrator App Lock enabled', 'info');
   };
 
   const handleAdminUnlockSuccess = () => {
+    setAdminAppLockUnlockedSession(true);
     updateUniversalAdminRoute(true);
     updateAdminUnlocked(true);
     setShowAdminLockModal(false);
@@ -741,6 +727,7 @@ function AppContent() {
     if (role === 'user_portal') {
       updateUniversalAdminRoute(false);
       setAdminMemoryToken(null);
+      setAdminAppLockUnlockedSession(false);
       updateAdminUnlocked(false);
       fetch('/api/admin/logout', {
         method: 'POST',

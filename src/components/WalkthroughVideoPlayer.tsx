@@ -53,7 +53,7 @@ const CHAPTERS: WalkthroughChapter[] = [
       },
       {
         atSec: 9,
-        text: 'Fill in your Name or Organization (e.g. Grace Outreach Demo), Email Address, and a strong password—or click Continue with Google.',
+        text: 'Fill in your Name or Organization (e.g. Grace Outreach Demo), Email Address, and a strong password to create your workspace.',
       },
       {
         atSec: 20,
@@ -437,7 +437,7 @@ export const WalkthroughVideoPlayer: React.FC = () => {
                     <div className="text-[11px] text-slate-400 truncate">
                       {chapterProgress > 0.65
                         ? 'Account synced cleanly to isolated workspace'
-                        : 'Option A: Create with Email · Option B: Continue with Google'}
+                        : 'Create your private workspace with Email & Password'}
                     </div>
                     <span className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold shrink-0">
                       {chapterProgress > 0.7 ? 'Workspace Created' : 'Create Account'}

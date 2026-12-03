@@ -8,7 +8,6 @@ import {
 } from 'firebase/auth';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { auth } from '../lib/firebase';
-import { signInWithGoogleSmart, buildTopWindowAuthUrl } from '../lib/googleAuth';
 import { dbService, setUserMemoryToken, scrubLegacyCredentialStorage } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import { WalkthroughVideoPlayer } from './WalkthroughVideoPlayer';
@@ -25,7 +24,6 @@ import {
   Check,
   Clock,
   RefreshCw,
-  ExternalLink,
 } from 'lucide-react';
 
 interface AuthScreenProps {
@@ -56,14 +54,8 @@ function formatAuthErrorMessage(err: any, isSignUp: boolean): string {
   if (/too-many-requests/i.test(raw)) {
     return 'Access temporarily restricted due to repeated attempts. Please wait a moment and try again.';
   }
-  if (/popup-closed-by-user|cancelled-popup-request/i.test(raw)) {
-    return 'Google sign-in window was closed before completion. Please try again.';
-  }
-  if (/popup-blocked/i.test(raw)) {
-    return 'Pop-up window was blocked by your browser. Please allow pop-ups and try again.';
-  }
-  if (/unauthorized-domain|operation-not-allowed/i.test(raw)) {
-    return 'Google sign-in is not authorized for this domain yet. Please use Email & Password or try again.';
+  if (/operation-not-allowed/i.test(raw)) {
+    return 'Email & Password sign-in is temporarily unavailable. Please try again shortly.';
   }
   if (/network-request-failed|network/i.test(raw)) {
     return 'Unable to connect right now. Please check your internet connection and retry.';
@@ -91,7 +83,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [isQueuing, setIsQueuing] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(suspendedMessage);
-  const [googleTopWindowUrl, setGoogleTopWindowUrl] = useState<string | null>(null);
   const { showToast } = useToast();
 
   // Failed Attempts & 5-Minute Lockout State
@@ -162,7 +153,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorBanner(null);
-    setGoogleTopWindowUrl(null);
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
@@ -283,6 +273,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     switchMode('signin');
   };
 
+  const safeParseAuthJson = async (res: Response): Promise<Record<string, any> | null> => {
+    try {
+      const text = await res.text();
+      if (!text) return null;
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, any>) : null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleServerSignup = async (trimmedEmail: string, trimmedPassword: string, trimmedName: string) => {
     const res = await fetch('/api/auth/signup', {
       method: 'POST',
@@ -297,8 +298,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         displayName: trimmedName || trimmedEmail.split('@')[0],
       }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
+    const data = await safeParseAuthJson(res);
+    if (!res.ok || !data?.success) {
       throw { code: data?.code, message: data?.message || 'Unable to create account right now.' };
     }
     if (data.userToken) {
@@ -320,8 +321,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         password: trimmedPassword,
       }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
+    const data = await safeParseAuthJson(res);
+    if (!res.ok || !data?.success) {
       throw { code: data?.code, message: data?.message || 'Invalid email or password.' };
     }
     if (data.userToken) {
@@ -448,46 +449,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } catch (error: any) {
       dbService.setPendingSignupDisplayName(null);
       const msg = formatAuthErrorMessage(error, isSignUp);
-      setErrorBanner(msg);
-      showToast(msg, 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setErrorBanner(null);
-    setGoogleTopWindowUrl(null);
-    setLoading(true);
-    try {
-      const targetRoute = isSignUp ? 'signup' : 'signin';
-      const outcome = await signInWithGoogleSmart({ route: targetRoute });
-      if (outcome.status === 'redirected') {
-        return;
-      }
-      if (outcome.status === 'needs_top_window') {
-        setGoogleTopWindowUrl(buildTopWindowAuthUrl(targetRoute));
-        setErrorBanner(outcome.message);
-        showToast('Tap Open Full Tab for Google Sign-In to continue.', 'info');
-        return;
-      }
-      if (outcome.status === 'error') {
-        setErrorBanner(outcome.message);
-        showToast(outcome.message, 'error');
-        return;
-      }
-
-      const ok = await finalizeSignedInUser(
-        outcome.user,
-        outcome.user.displayName || undefined,
-        'google'
-      );
-      if (ok) {
-        showToast('Signed in with Google successfully!', 'success');
-        onSuccess(outcome.user);
-      }
-    } catch (err: any) {
-      const msg = formatAuthErrorMessage(err, false);
       setErrorBanner(msg);
       showToast(msg, 'error');
     } finally {
@@ -672,19 +633,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                           <span>{errorBanner}</span>
                         </div>
-                        {googleTopWindowUrl && (
-                          <div className="pt-0.5">
-                            <a
-                              href={googleTopWindowUrl}
-                              target="_top"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white text-slate-950 font-bold text-xs hover:bg-slate-200 transition shadow-sm"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                              <span>Open Full Tab for Google Sign-In</span>
-                            </a>
-                          </div>
-                        )}
                       </div>
                     </motion.div>
                   )}
@@ -892,46 +840,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <ArrowRight className="w-4 h-4 shrink-0" />
                   </motion.button>
                 </form>
-
-                {!isForgotPassword && (
-                  <>
-                    <div className="my-5 flex items-center gap-3 text-[11px] text-slate-500 font-medium">
-                      <div className="flex-1 h-px bg-slate-800" />
-                      <span>OR</span>
-                      <div className="flex-1 h-px bg-slate-800" />
-                    </div>
-
-                    <motion.button
-                      type="button"
-                      onClick={handleGoogleSignIn}
-                      disabled={loading}
-                      whileHover={loading ? undefined : { y: -1 }}
-                      whileTap={loading ? undefined : { scale: 0.985 }}
-                      transition={{ duration: 0.15 }}
-                      className="w-full min-h-[46px] py-2.5 px-4 bg-slate-950 hover:bg-slate-800/80 border border-slate-800 text-slate-200 rounded-xl text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                        <path
-                          fill="#EA4335"
-                          d="M12 5c1.617 0 3.063.556 4.205 1.646l3.153-3.153C17.454 1.69 14.92 1 12 1 7.398 1 3.438 3.635 1.508 7.476l3.672 2.848C6.048 7.674 8.778 5 12 5z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M23.49 12.275c0-.85-.076-1.668-.218-2.455H12v4.644h6.445a5.51 5.51 0 0 1-2.39 3.614l3.666 2.843c2.144-1.976 3.769-4.888 3.769-8.646z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.18 14.324A7.015 7.015 0 0 1 4.812 12c0-.809.139-1.594.368-2.324L1.508 6.828A11.977 11.977 0 0 0 .25 12c0 1.938.464 3.77 1.258 5.394l3.672-3.07z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 23c3.24 0 5.956-1.074 7.94-2.912l-3.666-2.843c-1.076.721-2.452 1.148-4.274 1.148-3.222 0-5.952-2.174-6.93-5.095L1.398 16.146C3.328 19.985 7.398 23 12 23z"
-                        />
-                      </svg>
-                      <span>Continue with Google</span>
-                    </motion.button>
-                  </>
-                )}
 
                 {isForgotPassword && (
                   <div className="mt-6 pt-5 border-t border-slate-800 text-center">

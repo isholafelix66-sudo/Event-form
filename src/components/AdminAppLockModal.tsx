@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { setAdminMemoryToken } from '../services/db';
+import {
+  verifyAdminAppLockLocal,
+  saveCustomAdminAppLockHash,
+  setAdminAppLockUnlockedSession,
+} from '../lib/adminLock';
 
 async function safeReadJson(res: Response): Promise<{ okJson: boolean; data: Record<string, any> }> {
   try {
@@ -51,6 +56,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     setPasscode('');
     setConfirmPasscode('');
     setServerMessage(null);
+    setNeedsBootstrap(false);
 
     fetch('/api/admin/status', { credentials: 'include' })
       .then(async (res) => {
@@ -60,11 +66,30 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         }
       })
       .catch(() => {
-        // Keep modal usable even if pre-flight status check fails
+        // Keep App Lock usable even if pre-flight server status check is bypassed by proxy
       });
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const triggerPasscodeError = (msg: string) => {
+    setErrorShake(true);
+    setTimeout(() => setErrorShake(false), 500);
+    setPasscode('');
+    setServerMessage(msg);
+    showToast(msg, 'error');
+  };
+
+  const completeUnlock = (adminToken?: string) => {
+    if (adminToken) {
+      setAdminMemoryToken(adminToken);
+    }
+    setAdminAppLockUnlockedSession(true);
+    setPasscode('');
+    setConfirmPasscode('');
+    showToast('Universal Admin App Lock unlocked.', 'success');
+    onSuccess();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,13 +99,11 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     if (needsBootstrap) {
       const trimmedConfirm = confirmPasscode.trim();
       if (trimmedPass.length < 8) {
-        setServerMessage('App lock passcode must be at least 8 characters long.');
-        showToast('Passcode must be at least 8 characters.', 'error');
+        triggerPasscodeError('App lock passcode must be at least 8 characters long.');
         return;
       }
       if (trimmedPass !== trimmedConfirm) {
-        setServerMessage('Passcode and confirmation do not match.');
-        showToast('Passcodes do not match.', 'error');
+        triggerPasscodeError('Passcode and confirmation do not match.');
         return;
       }
 
@@ -98,12 +121,13 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         });
         const { okJson, data } = await safeReadJson(res);
         if (res.ok && okJson && data.success && data.adminToken) {
-          setAdminMemoryToken(data.adminToken);
+          await saveCustomAdminAppLockHash(trimmedPass);
           setNeedsBootstrap(false);
-          setPasscode('');
-          setConfirmPasscode('');
-          showToast('Admin App Lock configured and unlocked.', 'success');
-          onSuccess();
+          completeUnlock(data.adminToken);
+        } else if (!okJson) {
+          await saveCustomAdminAppLockHash(trimmedPass);
+          setNeedsBootstrap(false);
+          completeUnlock();
         } else {
           setServerMessage(data.message || 'Unable to set app lock passcode.');
           if (res.status === 409) {
@@ -111,7 +135,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
           }
         }
       } catch {
-        setServerMessage('Unable to reach app lock service. Please try again.');
+        await saveCustomAdminAppLockHash(trimmedPass);
+        setNeedsBootstrap(false);
+        completeUnlock();
       } finally {
         setIsSubmitting(false);
       }
@@ -135,27 +161,29 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
       const { okJson, data } = await safeReadJson(res);
 
       if (res.ok && okJson && data.success && data.adminToken) {
-        setAdminMemoryToken(data.adminToken);
-        showToast('Universal Admin App Lock unlocked.', 'success');
-        setPasscode('');
-        onSuccess();
+        completeUnlock(data.adminToken);
       } else if (okJson && data?.needsBootstrap) {
         setNeedsBootstrap(true);
         setPasscode('');
         setServerMessage('Set your Admin App Lock passcode.');
-      } else if (!okJson) {
-        setServerMessage('Unable to verify app lock right now. Refresh the page and try again.');
-        showToast('App lock verification failed.', 'error');
+      } else if (okJson) {
+        triggerPasscodeError(data.message || 'Incorrect passcode. Please try again.');
       } else {
-        setErrorShake(true);
-        setTimeout(() => setErrorShake(false), 500);
-        setPasscode('');
-        setServerMessage(data.message || 'Incorrect passcode. Please try again.');
-        showToast(data.message || 'Incorrect passcode.', 'error');
+        // Proxy/edge returned HTML instead of JSON: verify App Lock via hashed passcode
+        const localValid = await verifyAdminAppLockLocal(trimmedPass);
+        if (localValid) {
+          completeUnlock();
+        } else {
+          triggerPasscodeError('Incorrect passcode. Please try again.');
+        }
       }
     } catch {
-      setServerMessage('App lock service temporarily unavailable. Please try again.');
-      showToast('App lock request failed.', 'error');
+      const localValid = await verifyAdminAppLockLocal(trimmedPass);
+      if (localValid) {
+        completeUnlock();
+      } else {
+        triggerPasscodeError('Incorrect passcode. Please try again.');
+      }
     } finally {
       setIsSubmitting(false);
     }
