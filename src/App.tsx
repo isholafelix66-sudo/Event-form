@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
 import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { auth, testConnection } from './lib/firebase';
@@ -19,28 +19,66 @@ import {
 } from './services/db';
 import { Navbar } from './components/Navbar';
 import { AnimatedBottomNav } from './components/AnimatedBottomNav';
-import { DashboardOverview } from './components/DashboardOverview';
-import { FormsList } from './components/FormsList';
-import { FormBuilder } from './components/FormBuilder';
-import { ResponsesManager } from './components/ResponsesManager';
-import { BulkRegistration } from './components/BulkRegistration';
-import { CheckInScanner } from './components/CheckInScanner';
-import { EmailCentre } from './components/EmailCentre';
-import { SettingsView } from './components/SettingsView';
-import { UsersManager } from './components/UsersManager';
-import { PublicForm } from './components/PublicForm';
-import { RegistrationPortal } from './components/RegistrationPortal';
-import { PublicHelpDesk } from './components/PublicHelpDesk';
-import { HelpDeskAdmin } from './components/HelpDeskAdmin';
-import { NotFoundPage } from './components/NotFoundPage';
-import { HomePage } from './components/HomePage';
-import { SupportPage } from './components/SupportPage';
-import { AuthScreen } from './components/AuthScreen';
-import { UserWorkspaceLockModal } from './components/UserWorkspaceLockModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
-import { AdminAppLockModal } from './components/AdminAppLockModal';
 import { ShieldAlert, LogOut } from 'lucide-react';
+
+const HomePage = lazy(() => import('./components/HomePage').then((m) => ({ default: m.HomePage })));
+const AuthScreen = lazy(() => import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen })));
+const DashboardOverview = lazy(() => import('./components/DashboardOverview').then((m) => ({ default: m.DashboardOverview })));
+const FormsList = lazy(() => import('./components/FormsList').then((m) => ({ default: m.FormsList })));
+const FormBuilder = lazy(() => import('./components/FormBuilder').then((m) => ({ default: m.FormBuilder })));
+const ResponsesManager = lazy(() => import('./components/ResponsesManager').then((m) => ({ default: m.ResponsesManager })));
+const BulkRegistration = lazy(() => import('./components/BulkRegistration').then((m) => ({ default: m.BulkRegistration })));
+const CheckInScanner = lazy(() => import('./components/CheckInScanner').then((m) => ({ default: m.CheckInScanner })));
+const EmailCentre = lazy(() => import('./components/EmailCentre').then((m) => ({ default: m.EmailCentre })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const UsersManager = lazy(() => import('./components/UsersManager').then((m) => ({ default: m.UsersManager })));
+const PublicForm = lazy(() => import('./components/PublicForm').then((m) => ({ default: m.PublicForm })));
+const RegistrationPortal = lazy(() => import('./components/RegistrationPortal').then((m) => ({ default: m.RegistrationPortal })));
+const PublicHelpDesk = lazy(() => import('./components/PublicHelpDesk').then((m) => ({ default: m.PublicHelpDesk })));
+const HelpDeskAdmin = lazy(() => import('./components/HelpDeskAdmin').then((m) => ({ default: m.HelpDeskAdmin })));
+const NotFoundPage = lazy(() => import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
+const SupportPage = lazy(() => import('./components/SupportPage').then((m) => ({ default: m.SupportPage })));
+const UserWorkspaceLockModal = lazy(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })));
+const AdminAppLockModal = lazy(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })));
+
+const SESSION_HINT_KEY = 'ef_session_hint';
+
+function readSessionHint(): boolean {
+  try {
+    return typeof window !== 'undefined' && localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionHint(active: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (active) localStorage.setItem(SESSION_HINT_KEY, '1');
+    else localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 4500): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const RouteFallback: React.FC = () => (
+  <div className="min-h-[60vh] bg-[#050706] text-white flex flex-col items-center justify-center p-6">
+    <div className="w-9 h-9 border-[3px] border-[#A3E635] border-t-transparent rounded-full animate-spin mb-3" />
+    <p className="text-xs font-bold text-zinc-300 tracking-wide">Loading EventForm...</p>
+  </div>
+);
 
 type UnauthView = 'home' | 'signin' | 'signup';
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -312,10 +350,12 @@ function AppContent() {
     else setCurrentTab('overview');
   };
 
-  // Initial connection check, Server Admin Session verification & Auth listener
+  // Initial connection check (deferred), Server Admin Session verification & Auth listener
   useEffect(() => {
     scrubLegacyCredentialStorage();
-    testConnection();
+    const connTimer = setTimeout(() => {
+      void testConnection();
+    }, 1800);
 
     // Check server-issued HttpOnly admin session or tab App Lock session on startup
     (async () => {
@@ -323,7 +363,7 @@ function AppContent() {
         const headers: Record<string, string> = {};
         const memToken = getAdminMemoryToken();
         if (memToken) headers['x-admin-token'] = memToken;
-        const res = await fetch('/api/admin/session', { headers, credentials: 'include' });
+        const res = await fetchWithTimeout('/api/admin/session', { headers, credentials: 'include' }, 4500);
         const rawText = await res.text();
         let data: any = null;
         try {
@@ -371,6 +411,7 @@ function AppContent() {
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (user) {
+        writeSessionHint(true);
         setAuthUser(user);
         try {
           const profile = await dbService.syncUserProfile(user);
@@ -390,7 +431,7 @@ function AppContent() {
         // Check HttpOnly server session cookie for email/password accounts
         let restoredUser: UserAccount | null = null;
         try {
-          const res = await fetch('/api/auth/session', { credentials: 'include' });
+          const res = await fetchWithTimeout('/api/auth/session', { credentials: 'include' }, 4500);
           if (res.ok) {
             const data = await res.json();
             if (data?.authenticated && data.user) {
@@ -401,10 +442,11 @@ function AppContent() {
             }
           }
         } catch {
-          // ignore
+          // ignore timeout or offline error
         }
 
         if (restoredUser && restoredUser.uid) {
+          writeSessionHint(true);
           setAuthUser({
             uid: restoredUser.uid,
             email: restoredUser.email,
@@ -413,6 +455,7 @@ function AppContent() {
           setUserProfile(restoredUser);
           dbService.syncWorkspaceSnapshot(restoredUser.uid).catch(() => {});
         } else {
+          writeSessionHint(false);
           setAuthUser(null);
           setUserProfile(null);
         }
@@ -420,7 +463,10 @@ function AppContent() {
       setAuthReady(true);
     });
 
-    return () => unsubAuth();
+    return () => {
+      clearTimeout(connTimer);
+      unsubAuth();
+    };
   }, []);
 
   // Subscribe to real-time user account status updates (suspension enforcement)
@@ -770,6 +816,7 @@ function AppContent() {
         credentials: 'include',
       }).catch(() => {});
       await signOut(auth).catch(() => {});
+      writeSessionHint(false);
       setUserMemoryToken(null);
       dbService.clearClientSessionCaches();
       setUserWorkspaceLockedFlag(uid, false);
@@ -798,39 +845,51 @@ function AppContent() {
   // =========================================================================
 
   if (publicHelpDeskSlug) {
-    return <PublicHelpDesk slugOrId={publicHelpDeskSlug} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <PublicHelpDesk slugOrId={publicHelpDeskSlug} />
+      </Suspense>
+    );
   }
 
   if (publicFormSlug) {
-    return <PublicForm slugOrId={publicFormSlug} parentCode={parentCode} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <PublicForm slugOrId={publicFormSlug} parentCode={parentCode} />
+      </Suspense>
+    );
   }
 
   if (isPortalRoute) {
     return (
-      <RegistrationPortal
-        onBackToHome={() => {
-          setIsPortalRoute(false);
-          if (window.location.pathname.toLowerCase() === '/portal') {
-            window.history.replaceState({}, '', '/');
-          }
-          window.location.hash = '';
-        }}
-      />
+      <Suspense fallback={<RouteFallback />}>
+        <RegistrationPortal
+          onBackToHome={() => {
+            setIsPortalRoute(false);
+            if (window.location.pathname.toLowerCase() === '/portal') {
+              window.history.replaceState({}, '', '/');
+            }
+            window.location.hash = '';
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (isNotFound) {
     return (
-      <div className="relative min-h-screen">
-        <NotFoundPage />
-        {showAdminLockModal && (
-          <AdminAppLockModal
-            isOpen={showAdminLockModal}
-            onSuccess={handleAdminUnlockSuccess}
-            onCancelToRole={handleCancelToRole}
-          />
-        )}
-      </div>
+      <Suspense fallback={<RouteFallback />}>
+        <div className="relative min-h-screen">
+          <NotFoundPage />
+          {showAdminLockModal && (
+            <AdminAppLockModal
+              isOpen={showAdminLockModal}
+              onSuccess={handleAdminUnlockSuccess}
+              onCancelToRole={handleCancelToRole}
+            />
+          )}
+        </div>
+      </Suspense>
     );
   }
 
@@ -848,13 +907,15 @@ function AppContent() {
 
   if (isUniversalAdminRoute && !isAdminUnlocked) {
     return (
-      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-4">
-        <AdminAppLockModal
-          isOpen={true}
-          onSuccess={handleAdminUnlockSuccess}
-          onCancelToRole={handleCancelToRole}
-        />
-      </div>
+      <Suspense fallback={<RouteFallback />}>
+        <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-4">
+          <AdminAppLockModal
+            isOpen={true}
+            onSuccess={handleAdminUnlockSuccess}
+            onCancelToRole={handleCancelToRole}
+          />
+        </div>
+      </Suspense>
     );
   }
 
@@ -862,7 +923,8 @@ function AppContent() {
   // 2. NORMAL APPLICATION URL ("/") ACCOUNT AUTH & SUSPENSION GATE
   // =========================================================================
   if (!isUniversalAdminRoute) {
-    if (!authReady) {
+    const shouldHoldForSessionCheck = !authReady && (readSessionHint() || unauthView !== 'home');
+    if (shouldHoldForSessionCheck) {
       return (
         <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-6">
           <div className="w-12 h-12 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
@@ -876,65 +938,68 @@ function AppContent() {
       return (
         <MotionConfig reducedMotion="user">
           <div className="min-h-screen bg-[#050706]">
-            <AnimatePresence mode="wait">
-              {unauthView === 'home' ? (
-                <motion.div
-                  key="home-page"
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -12 }}
-                  transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                >
-                  <HomePage
-                    onSignIn={() => navigateUnauthView('signin')}
-                    onCreateAccount={() => navigateUnauthView('signup')}
-                    onOpenPortal={() => {
-                      setIsPortalRoute(true);
-                      window.location.hash = 'portal';
-                    }}
-                  />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="auth-screen"
-                  initial={{ opacity: 0, y: 14 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -12 }}
-                  transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
-                >
-                  <AuthScreen
-                    initialMode={unauthView}
-                    onBackToHome={() => navigateUnauthView('home')}
-                    onSuccess={async (signedInUser) => {
-                      if (signedInUser && !auth.currentUser) {
-                        setAuthUser({
-                          uid: signedInUser.uid,
-                          email: signedInUser.email || '',
-                          displayName: signedInUser.displayName || 'Workspace User',
-                        } as any);
-                        setAuthReady(true);
-                        try {
-                          const profile = await dbService.syncUserProfile(signedInUser);
-                          setUserProfile(profile);
-                          dbService.syncWorkspaceSnapshot(signedInUser.uid).catch(() => {});
-                        } catch {
-                          setUserProfile({
+            <Suspense fallback={<RouteFallback />}>
+              <AnimatePresence mode="wait">
+                {unauthView === 'home' ? (
+                  <motion.div
+                    key="home-page"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -12 }}
+                    transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                  >
+                    <HomePage
+                      onSignIn={() => navigateUnauthView('signin')}
+                      onCreateAccount={() => navigateUnauthView('signup')}
+                      onOpenPortal={() => {
+                        setIsPortalRoute(true);
+                        window.location.hash = 'portal';
+                      }}
+                    />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="auth-screen"
+                    initial={{ opacity: 0, y: 14 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -12 }}
+                    transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                  >
+                    <AuthScreen
+                      initialMode={unauthView}
+                      onBackToHome={() => navigateUnauthView('home')}
+                      onSuccess={async (signedInUser) => {
+                        writeSessionHint(true);
+                        if (signedInUser && !auth.currentUser) {
+                          setAuthUser({
                             uid: signedInUser.uid,
                             email: signedInUser.email || '',
                             displayName: signedInUser.displayName || 'Workspace User',
-                            status: 'active',
-                            role: 'user',
-                            createdAt: new Date().toISOString(),
-                          });
+                          } as any);
+                          setAuthReady(true);
+                          try {
+                            const profile = await dbService.syncUserProfile(signedInUser);
+                            setUserProfile(profile);
+                            dbService.syncWorkspaceSnapshot(signedInUser.uid).catch(() => {});
+                          } catch {
+                            setUserProfile({
+                              uid: signedInUser.uid,
+                              email: signedInUser.email || '',
+                              displayName: signedInUser.displayName || 'Workspace User',
+                              status: 'active',
+                              role: 'user',
+                              createdAt: new Date().toISOString(),
+                            });
+                          }
                         }
-                      }
-                      setCurrentRole('admin');
-                      setCurrentTab('overview');
-                    }}
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
+                        setCurrentRole('admin');
+                        setCurrentTab('overview');
+                      }}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </Suspense>
           </div>
         </MotionConfig>
       );
@@ -977,26 +1042,28 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-[#050706] text-white flex flex-col font-sans selection:bg-[#A3E635] selection:text-[#050706]">
-      {showAdminLockModal && (
-        <AdminAppLockModal
-          isOpen={showAdminLockModal}
-          onSuccess={handleAdminUnlockSuccess}
-          onCancelToRole={handleCancelToRole}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showAdminLockModal && (
+          <AdminAppLockModal
+            isOpen={showAdminLockModal}
+            onSuccess={handleAdminUnlockSuccess}
+            onCancelToRole={handleCancelToRole}
+          />
+        )}
 
-      {!isUniversalAdmin && isWorkspaceLocked && authUser && userProfile?.lockPinHash && (
-        <UserWorkspaceLockModal
-          isOpen={true}
-          uid={authUser.uid}
-          userEmail={authUser.email || workspaceOwnerEmail}
-          userDisplayName={userProfile.displayName}
-          pinHash={userProfile.lockPinHash}
-          lockAutoMinutes={userProfile.lockAutoMinutes}
-          onUnlock={handleUnlockWorkspace}
-          onSignOut={handleSignOut}
-        />
-      )}
+        {!isUniversalAdmin && isWorkspaceLocked && authUser && userProfile?.lockPinHash && (
+          <UserWorkspaceLockModal
+            isOpen={true}
+            uid={authUser.uid}
+            userEmail={authUser.email || workspaceOwnerEmail}
+            userDisplayName={userProfile.displayName}
+            pinHash={userProfile.lockPinHash}
+            lockAutoMinutes={userProfile.lockAutoMinutes}
+            onUnlock={handleUnlockWorkspace}
+            onSignOut={handleSignOut}
+          />
+        )}
+      </Suspense>
 
       <Navbar
         activeTab={currentTab}
@@ -1016,6 +1083,7 @@ function AppContent() {
         currentRole={currentRole}
         onRoleChange={handleRoleChange}
         userEmail={workspaceOwnerEmail}
+        notificationUid={isUniversalAdmin ? 'admin-1' : workspaceOwnerId || authUser?.uid || workspaceOwnerEmail}
         userDisplayName={userProfile?.displayName || authUser?.displayName || undefined}
         onOpenPublicLink={handleOpenPublicLink}
         forms={formsList}
@@ -1035,6 +1103,7 @@ function AppContent() {
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-12">
         <ErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
           {currentRole === 'agent' && (
             <>
               {currentTab === 'support' ? (
@@ -1231,6 +1300,7 @@ function AppContent() {
               )}
             </>
           )}
+          </Suspense>
         </ErrorBoundary>
       </main>
 

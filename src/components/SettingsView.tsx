@@ -49,7 +49,7 @@ interface SettingsViewProps {
 }
 
 const ACCENT_COLORS = [
-  { name: 'Electric Lime', hex: '#A3E635' },
+  { name: 'Electric Green', hex: '#A3E635' },
   { name: 'Emerald', hex: '#059669' },
   { name: 'Forest Lime', hex: '#4d7c0f' },
   { name: 'Sunset Amber', hex: '#d97706' },
@@ -649,21 +649,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
                   <KeyRound className="w-5 h-5 text-lime-700" />
-                  Workspace Lock PIN & Auto-Lock Timer
+                  Workspace Screen Lock & Auto-Lock Timer
                 </h3>
                 {hasActivePin ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-lime-100 text-lime-900 border border-lime-300 rounded-full text-[11px] font-bold">
                     <Lock className="w-3 h-3 text-lime-700" />
-                    PIN Lock Enabled
+                    Screen Lock Enabled
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#F8FAF6] text-gray-600 border border-gray-200 rounded-full text-[11px] font-bold">
-                    PIN Not Set
+                    Lock Code Not Set
                   </span>
                 )}
               </div>
               <p className="text-xs text-gray-500">
-                Protect your account dashboard with a private screen lock PIN and choose when idle sessions lock automatically.
+                Protect your account dashboard with a private screen lock code and choose when idle sessions lock automatically.
               </p>
             </div>
 
@@ -753,7 +753,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {hasActivePin && (
             <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-gray-500">
-                Your PIN is salted and hashed with SHA-256 before syncing. Forgot your PIN? You can always sign out and re-authenticate with your account password.
+                Your workspace lock code is saved privately to your account. If you ever forget it, you can sign out and re-authenticate with your account password.
               </p>
 
               {!confirmDisablePin ? (
@@ -762,7 +762,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() => setConfirmDisablePin(true)}
                   className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
                 >
-                  Disable PIN Lock
+                  Disable Workspace Lock
                 </button>
               ) : (
                 <div className="flex items-center gap-2">

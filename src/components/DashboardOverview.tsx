@@ -20,7 +20,6 @@ import {
   Check,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { DaysToEventCounter } from './DaysToEventCounter';
 import { OwnerDatabaseAuthCard } from './OwnerDatabaseAuthCard';
 
 interface DashboardOverviewProps {
@@ -423,10 +422,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       />
                     ) : (
                       <div
-                        className="w-full h-full flex items-center justify-center text-white min-h-[120px]"
-                        style={{ backgroundColor: f.themeColor || '#142210' }}
+                        className="w-full h-full flex items-center justify-center text-[#050706] min-h-[120px]"
+                        style={{ backgroundColor: f.themeColor || '#A3E635' }}
                       >
-                        <Sparkles className="w-7 h-7 opacity-40 text-[#A3E635]" />
+                        <Sparkles className={`w-7 h-7 ${f.themeColor ? 'opacity-70 text-white' : 'opacity-60 text-[#050706]'}`} />
                       </div>
                     )}
                     <div className="hidden sm:block absolute inset-0 bg-gradient-to-t from-[#0D110E] via-black/30 to-transparent" />
@@ -466,13 +465,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         {f.description || 'Event registration portal and attendee pass delivery.'}
                       </p>
 
-                      {isUniversalAdmin &&
-                        f.eventDate &&
-                        new Date(f.eventDate).getTime() > Date.now() && (
-                          <div className="pt-1">
-                            <DaysToEventCounter eventDate={f.eventDate} compact={true} />
-                          </div>
-                        )}
                     </div>
 
                     {/* Card Footer Stats + Actions */}
@@ -484,7 +476,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         </span>
                         <span className="hidden sm:inline text-zinc-600">|</span>
                         <span className="tabular-nums truncate">
-                          {f.questions.length} questions
+                          {(f.questions || []).length} questions
                         </span>
                       </div>
 

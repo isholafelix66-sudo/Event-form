@@ -25,6 +25,8 @@ import {
   PassLookup,
   ActivityLogEntry,
   WebsiteVisitEntry,
+  GlobalNotification,
+  GlobalNotificationType,
 } from '../types';
 
 const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
@@ -35,6 +37,8 @@ const LOCAL_SUBMISSION_QUEUE_KEY = 'eventform_submission_queue';
 const LOCAL_USER_LOCK_CFG_PREFIX = 'eventform_user_lock_cfg_';
 const SESSION_USER_LOCKED_PREFIX = 'eventform_user_locked_';
 const SESSION_USER_ACTIVITY_PREFIX = 'eventform_user_last_activity_';
+const LOCAL_GLOBAL_NOTIFICATIONS_KEY = 'eventform_global_notifications_v1';
+const LOCAL_READ_NOTIFS_PREFIX = 'eventform_read_notifs_';
 
 export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 
@@ -246,6 +250,9 @@ class DatabaseService {
   private lastVisitTrackKey = '';
   private lastVisitTrackTs = 0;
   private authRefreshListeners = new Set<() => void>();
+  private globalNotifListeners = new Set<() => void>();
+  private notificationReadsListeners = new Set<string>();
+  private readNotifCallbacks = new Map<string, Set<(readIds: Set<string>) => void>>();
   private responsesPermissionDenied = false;
   private permissionDeniedListeners = new Set<(denied: boolean) => void>();
 
@@ -719,7 +726,7 @@ class DatabaseService {
           ? 'Google OAuth + Encrypted Password'
           : authProvider === 'google'
           ? 'Google OAuth 2.0 Verified'
-          : 'Encrypted Password (scrypt)';
+          : 'Encrypted Password';
 
       const serverSynced = await this.syncAuthUserToServer(firebaseUser, {
         displayName: effectiveOverride,
@@ -1502,32 +1509,49 @@ class DatabaseService {
     if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId)) return null;
     const cached = this.getCachedForm(slugOrId, ownerId);
 
-    // 1. Direct document ID read (works for public published docs AND owner's drafts)
-    try {
-      const docSnap = await getDoc(doc(db, 'forms', slugOrId));
-      if (docSnap.exists()) {
-        const fetched = docSnap.data() as EventForm;
-        if (!ownerId || fetched.ownerId === ownerId) {
-          return fetched;
-        }
+    const cacheForm = (found: EventForm): EventForm => {
+      try {
+        const list = this.getScopedForms(ownerId);
+        const idx = list.findIndex((f) => f.id === found.id);
+        const next = idx >= 0 ? list.map((f, i) => (i === idx ? found : f)) : [found, ...list];
+        this.setScopedForms(next, ownerId);
+      } catch {
+        // ignore cache write issues
       }
-    } catch {
-      // continue to query
-    }
+      return found;
+    };
 
-    // 2. Public query by slug where status == 'published' (strict rules compatible)
-    try {
-      const pubQ = query(
+    // Run direct document read & public published slug query in parallel for fast loading
+    const directReadPromise = getDoc(doc(db, 'forms', slugOrId))
+      .then((snap) => {
+        if (!snap.exists()) return null;
+        const fetched = snap.data() as EventForm;
+        return !ownerId || fetched.ownerId === ownerId ? fetched : null;
+      })
+      .catch(() => null);
+
+    const pubSlugPromise = getDocs(
+      query(
         collection(db, 'forms'),
         where('slug', '==', slugOrId),
         where('status', '==', 'published')
-      );
-      const pubSnap = await getDocs(pubQ);
-      if (!pubSnap.empty) {
-        return pubSnap.docs[0].data() as EventForm;
-      }
-    } catch {
-      // continue
+      )
+    )
+      .then((snap) => (!snap.empty ? (snap.docs[0].data() as EventForm) : null))
+      .catch(() => null);
+
+    const parallelLookup = Promise.all([directReadPromise, pubSlugPromise]).then(([byId, bySlug]) => byId || bySlug);
+
+    // If a cached copy exists, cap waiting on slow/offline networks at 4.5s
+    const primaryResult = cached
+      ? await Promise.race<EventForm | null>([
+          parallelLookup,
+          new Promise<EventForm | null>((resolve) => setTimeout(() => resolve(null), 4500)),
+        ])
+      : await parallelLookup;
+
+    if (primaryResult) {
+      return cacheForm(primaryResult);
     }
 
     // 3. Authenticated owner query by slug (covers drafts/closed forms in FormBuilder)
@@ -1541,7 +1565,7 @@ class DatabaseService {
         );
         const ownerSnap = await getDocs(ownerQ);
         if (!ownerSnap.empty) {
-          return ownerSnap.docs[0].data() as EventForm;
+          return cacheForm(ownerSnap.docs[0].data() as EventForm);
         }
       } catch {
         // continue
@@ -1553,7 +1577,7 @@ class DatabaseService {
       try {
         const adminForms = await this.getForms();
         const found = adminForms.find((f) => f.slug === slugOrId || f.id === slugOrId);
-        if (found) return found;
+        if (found) return cacheForm(found);
       } catch {
         // ignore
       }
@@ -1567,6 +1591,8 @@ class DatabaseService {
     const ownerEmail = form.ownerEmail || auth.currentUser?.email || UNIVERSAL_ADMIN_EMAIL;
     const updatedForm: EventForm = {
       ...form,
+      themeColor: form.themeColor || '#A3E635',
+      accentColor: form.accentColor || '#A3E635',
       ownerId,
       ownerEmail,
       updatedAt: new Date().toISOString(),
@@ -3275,6 +3301,453 @@ class DatabaseService {
       await setDoc(doc(db, 'platform_updates', update.id), update, { merge: true });
     } catch {
       // ignore
+    }
+  }
+
+  // =========================================================================
+  // GLOBAL PLATFORM NOTIFICATIONS & PER-USER READ STATUS
+  // =========================================================================
+
+  private getCachedGlobalNotifications(): GlobalNotification[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_GLOBAL_NOTIFICATIONS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private setCachedGlobalNotifications(list: GlobalNotification[]): void {
+    try {
+      localStorage.setItem(LOCAL_GLOBAL_NOTIFICATIONS_KEY, JSON.stringify(list));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private getCachedReadNotifIds(uid: string): Set<string> {
+    if (!uid) return new Set();
+    try {
+      const raw = localStorage.getItem(`${LOCAL_READ_NOTIFS_PREFIX}${uid}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private setCachedReadNotifIds(uid: string, ids: Set<string>): void {
+    if (!uid) return;
+    try {
+      localStorage.setItem(`${LOCAL_READ_NOTIFS_PREFIX}${uid}`, JSON.stringify(Array.from(ids)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  private emitGlobalNotifRefresh(): void {
+    this.globalNotifListeners.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  private emitReadIdsForUid(uid: string, readIds: Set<string>): void {
+    const callbacks = this.readNotifCallbacks.get(uid);
+    if (!callbacks) return;
+    callbacks.forEach((cb) => {
+      try {
+        cb(new Set(readIds));
+      } catch {
+        // ignore
+      }
+    });
+  }
+
+  async getGlobalNotifications(includeDrafts: boolean = false): Promise<GlobalNotification[]> {
+    const map = new Map<string, GlobalNotification>();
+
+    // 1. Seed with cached notifications when filtering or offline
+    const cached = this.getCachedGlobalNotifications();
+    cached.forEach((n) => {
+      if (n && n.id) map.set(n.id, n);
+    });
+
+    // 2. Fetch authoritative notifications from backend with timeout protection
+    try {
+      const headers = await getAuthHeaders();
+      const endpoint = includeDrafts ? '/api/admin/notifications' : '/api/notifications';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(endpoint, { headers, credentials: 'include', signal: controller.signal });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.notifications)) {
+            // When server responds cleanly, treat it as authoritative to reflect edits/deletes
+            map.clear();
+            data.notifications.forEach((n: GlobalNotification) => {
+              if (n && n.id) map.set(n.id, n);
+            });
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Fall back to Firestore & local cache
+    }
+
+    // 3. Merge Firestore global_notifications
+    try {
+      const q = includeDrafts
+        ? collection(db, 'global_notifications')
+        : query(collection(db, 'global_notifications'), where('published', '==', true));
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => {
+        const data = d.data() as GlobalNotification;
+        if (data && (data.id || d.id)) {
+          const id = data.id || d.id;
+          const prev = map.get(id);
+          const prevTime = prev ? new Date(prev.updatedAt || prev.createdAt || 0).getTime() : 0;
+          const nextTime = new Date(data.updatedAt || data.createdAt || 0).getTime();
+          if (!prev || nextTime >= prevTime) {
+            map.set(id, { ...data, id });
+          }
+        }
+      });
+    } catch {
+      // Firestore may deny drafts for non-admin or when signed in with server HMAC token only
+    }
+
+    const fullSorted = Array.from(map.values()).sort(
+      (a, b) =>
+        new Date(b.updatedAt || b.createdAt || 0).getTime() -
+        new Date(a.updatedAt || a.createdAt || 0).getTime()
+    );
+    this.setCachedGlobalNotifications(fullSorted);
+
+    return fullSorted.filter((n) => includeDrafts || n.published === true);
+  }
+
+  subscribeGlobalNotifications(
+    callback: (notifications: GlobalNotification[]) => void,
+    includeDrafts: boolean = false
+  ): () => void {
+    let isDisposed = false;
+    let unsubFirestore: (() => void) | null = null;
+
+    const refresh = () => {
+      this.getGlobalNotifications(includeDrafts)
+        .then((list) => {
+          if (!isDisposed) callback(list);
+        })
+        .catch(() => {});
+    };
+
+    const cached = this.getCachedGlobalNotifications().filter((n) => includeDrafts || n.published === true);
+    if (cached.length > 0) {
+      callback(cached);
+    }
+
+    refresh();
+
+    const attachFirestore = () => {
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {
+          // ignore
+        }
+        unsubFirestore = null;
+      }
+      if (isDisposed) return;
+      try {
+        const q = includeDrafts
+          ? collection(db, 'global_notifications')
+          : query(collection(db, 'global_notifications'), where('published', '==', true));
+        unsubFirestore = onSnapshot(
+          q,
+          () => {
+            refresh();
+          },
+          () => {
+            // Fall back silently to periodic server polling
+          }
+        );
+      } catch {
+        // ignore listener setup errors
+      }
+    };
+
+    attachFirestore();
+    this.globalNotifListeners.add(refresh);
+    this.authRefreshListeners.add(attachFirestore);
+    const pollTimer = setInterval(refresh, 45_000);
+
+    return () => {
+      isDisposed = true;
+      clearInterval(pollTimer);
+      this.globalNotifListeners.delete(refresh);
+      this.authRefreshListeners.delete(attachFirestore);
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+
+  async saveGlobalNotification(input: {
+    id?: string;
+    title: string;
+    message: string;
+    type: GlobalNotificationType;
+    published: boolean;
+    createdAt?: string;
+    createdBy?: string;
+  }): Promise<GlobalNotification> {
+    const cleanTitle = input.title.trim().slice(0, 200);
+    const cleanMessage = input.message.trim().slice(0, 2000);
+    if (!cleanTitle || !cleanMessage) {
+      throw new Error('Notification title and message are required.');
+    }
+
+    const headers = await getAuthHeaders();
+    const isEdit = Boolean(input.id);
+    const endpoint = isEdit
+      ? `/api/admin/notifications/${encodeURIComponent(input.id!)}`
+      : '/api/admin/notifications';
+
+    const res = await fetch(endpoint, {
+      method: isEdit ? 'PUT' : 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({
+        id: input.id,
+        title: cleanTitle,
+        message: cleanMessage,
+        type: input.type,
+        published: Boolean(input.published),
+        createdAt: input.createdAt,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.notification) {
+      throw new Error(data?.error || 'Universal administrator authorization is required to manage notifications.');
+    }
+
+    const saved = data.notification as GlobalNotification;
+
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'global_notifications', saved.id), cleanForFirestore(saved)).catch(() => {});
+    }
+
+    const prev = this.getCachedGlobalNotifications().filter((n) => n.id !== saved.id);
+    this.setCachedGlobalNotifications([saved, ...prev]);
+    this.emitGlobalNotifRefresh();
+    return saved;
+  }
+
+  async deleteGlobalNotification(id: string): Promise<void> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || 'Universal administrator authorization is required to delete notifications.');
+    }
+
+    if (auth.currentUser) {
+      await deleteDoc(doc(db, 'global_notifications', id)).catch(() => {});
+    }
+
+    const remaining = this.getCachedGlobalNotifications().filter((n) => n.id !== id);
+    this.setCachedGlobalNotifications(remaining);
+    this.emitGlobalNotifRefresh();
+  }
+
+  async getUserReadNotificationIds(uid: string): Promise<Set<string>> {
+    if (!uid) return new Set();
+    const merged = this.getCachedReadNotifIds(uid);
+
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/notifications', { headers, credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.readIds)) {
+          data.readIds.forEach((id: string) => {
+            if (typeof id === 'string') merged.add(id);
+          });
+        }
+      }
+    } catch {
+      // continue to Firestore fallback
+    }
+
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      try {
+        const snap = await getDocs(collection(db, 'users', uid, 'notification_reads'));
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          merged.add(data?.notificationId || d.id);
+        });
+      } catch {
+        // ignore Firestore read error
+      }
+    }
+
+    this.setCachedReadNotifIds(uid, merged);
+    return merged;
+  }
+
+  subscribeUserNotificationReads(
+    uid: string,
+    callback: (readIds: Set<string>) => void
+  ): () => void {
+    if (!uid) {
+      callback(new Set());
+      return () => {};
+    }
+
+    let isDisposed = false;
+    let unsubFirestore: (() => void) | null = null;
+
+    if (!this.readNotifCallbacks.has(uid)) {
+      this.readNotifCallbacks.set(uid, new Set());
+    }
+    this.readNotifCallbacks.get(uid)!.add(callback);
+
+    callback(this.getCachedReadNotifIds(uid));
+
+    const refresh = () => {
+      this.getUserReadNotificationIds(uid)
+        .then((ids) => {
+          if (!isDisposed) callback(ids);
+        })
+        .catch(() => {});
+    };
+
+    refresh();
+
+    const attachFirestore = () => {
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {
+          // ignore
+        }
+        unsubFirestore = null;
+      }
+      if (isDisposed) return;
+      if (auth.currentUser && auth.currentUser.uid === uid) {
+        try {
+          unsubFirestore = onSnapshot(
+            collection(db, 'users', uid, 'notification_reads'),
+            (snap) => {
+              const set = this.getCachedReadNotifIds(uid);
+              snap.docs.forEach((d) => {
+                const data = d.data();
+                set.add(data?.notificationId || d.id);
+              });
+              this.setCachedReadNotifIds(uid, set);
+              if (!isDisposed) callback(new Set(set));
+            },
+            () => {
+              // ignore snapshot errors
+            }
+          );
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    attachFirestore();
+    this.authRefreshListeners.add(attachFirestore);
+
+    return () => {
+      isDisposed = true;
+      this.readNotifCallbacks.get(uid)?.delete(callback);
+      this.authRefreshListeners.delete(attachFirestore);
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }
+
+  async markGlobalNotificationRead(uid: string, notificationId: string): Promise<void> {
+    if (!uid || !notificationId) return;
+    const now = new Date().toISOString();
+    const updated = this.getCachedReadNotifIds(uid);
+    updated.add(notificationId);
+    this.setCachedReadNotifIds(uid, updated);
+    this.emitReadIdsForUid(uid, updated);
+
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // non-blocking
+    }
+
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      await setDoc(
+        doc(db, 'users', uid, 'notification_reads', notificationId),
+        cleanForFirestore({ notificationId, userId: uid, readAt: now })
+      ).catch(() => {});
+    }
+  }
+
+  async markAllGlobalNotificationsRead(uid: string, notificationIds: string[]): Promise<void> {
+    if (!uid || notificationIds.length === 0) return;
+    const now = new Date().toISOString();
+    const updated = this.getCachedReadNotifIds(uid);
+    notificationIds.forEach((id) => updated.add(id));
+    this.setCachedReadNotifIds(uid, updated);
+    this.emitReadIdsForUid(uid, updated);
+
+    try {
+      const headers = await getAuthHeaders();
+      await fetch('/api/notifications/read-all', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ ids: notificationIds }),
+      });
+    } catch {
+      // non-blocking
+    }
+
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      await Promise.all(
+        notificationIds.map((id) =>
+          setDoc(
+            doc(db, 'users', uid, 'notification_reads', id),
+            cleanForFirestore({ notificationId: id, userId: uid, readAt: now })
+          ).catch(() => {})
+        )
+      );
     }
   }
 }

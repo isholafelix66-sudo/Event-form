@@ -80,17 +80,17 @@ export class ErrorBoundary extends Component<Props, State> {
       const friendlyFirestore = parseFriendlyFirestoreMessage(this.state.error);
 
       return (
-        <div className="min-h-screen bg-[#F8FAF6] flex items-center justify-center p-4 sm:p-6 font-sans">
-          <div className="max-w-xl w-full bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-lime-200 text-center space-y-6">
-            <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
+        <div className="min-h-screen bg-[#050706] text-zinc-100 flex items-center justify-center p-4 sm:p-6 font-sans">
+          <div className="max-w-xl w-full bg-[#0D110E] rounded-3xl p-6 sm:p-8 shadow-2xl border border-lime-400/25 text-center space-y-6">
+            <div className="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-400 flex items-center justify-center mx-auto shadow-xs">
               <AlertTriangle className="w-8 h-8" />
             </div>
 
             <div className="space-y-2">
-              <h1 className="text-2xl font-black text-gray-900 tracking-tight">
+              <h1 className="text-2xl font-black text-white tracking-tight">
                 Something went wrong
               </h1>
-              <p className="text-xs sm:text-sm text-gray-600 leading-relaxed max-w-md mx-auto">
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-md mx-auto">
                 {friendlyFirestore ||
                   'An unexpected interface issue occurred. Your event configurations and attendee records remain safe and saved.'}
               </p>
@@ -107,34 +107,34 @@ export class ErrorBoundary extends Component<Props, State> {
 
               <button
                 onClick={this.handleReload}
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
                 Reload Page
               </button>
             </div>
 
-            <div className="pt-4 border-t border-gray-100 text-left">
+            <div className="pt-4 border-t border-white/10 text-left">
               <button
                 type="button"
                 onClick={() => this.setState((prev) => ({ showDetails: !prev.showDetails }))}
-                className="w-full flex items-center justify-between text-xs font-semibold text-gray-500 hover:text-gray-800 transition py-1 cursor-pointer"
+                className="w-full flex items-center justify-between text-xs font-semibold text-zinc-400 hover:text-white transition py-1 cursor-pointer"
               >
                 <span>Technical diagnostic details</span>
                 {this.state.showDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </button>
 
               {this.state.showDetails && (
-                <div className="mt-3 p-4 bg-slate-900 text-slate-200 rounded-2xl text-[11px] font-mono overflow-x-auto space-y-3 relative">
-                  <div className="flex items-center justify-between text-slate-400 border-b border-slate-800 pb-2">
+                <div className="mt-3 p-4 bg-[#050706] border border-white/10 text-zinc-200 rounded-2xl text-[11px] font-mono overflow-x-auto space-y-3 relative">
+                  <div className="flex items-center justify-between text-zinc-400 border-b border-white/10 pb-2">
                     <span>Error Log</span>
                     <button
                       onClick={this.handleCopyError}
-                      className="inline-flex items-center gap-1 text-[10px] text-slate-300 hover:text-white transition cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[10px] text-zinc-300 hover:text-[#A3E635] transition cursor-pointer"
                     >
                       {this.state.copied ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-400" /> Copied
+                          <Check className="w-3 h-3 text-[#A3E635]" /> Copied
                         </>
                       ) : (
                         <>
@@ -147,7 +147,7 @@ export class ErrorBoundary extends Component<Props, State> {
                     {this.state.error?.toString()}
                   </div>
                   {this.state.errorInfo?.componentStack && (
-                    <div className="text-slate-400 whitespace-pre-wrap text-[10px] leading-relaxed max-h-48 overflow-y-auto">
+                    <div className="text-zinc-400 whitespace-pre-wrap text-[10px] leading-relaxed max-h-48 overflow-y-auto">
                       {this.state.errorInfo.componentStack}
                     </div>
                   )}

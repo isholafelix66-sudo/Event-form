@@ -3,6 +3,8 @@ import {
   ActivityLogEntry,
   EventForm,
   FormResponse,
+  GlobalNotification,
+  GlobalNotificationType,
   UserAccount,
   WebsiteVisitEntry,
 } from '../types';
@@ -14,11 +16,11 @@ import {
   UserX,
   Trash2,
   Eye,
+  EyeOff,
   Mail,
   Search,
   RefreshCw,
   Lock,
-  Unlock,
   ShieldCheck,
   X,
   ChevronDown,
@@ -29,20 +31,27 @@ import {
   Activity,
   Globe,
   KeyRound,
-  ExternalLink,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Smartphone,
   Monitor,
   Tablet,
   Filter,
+  Bell,
+  Plus,
+  Edit3,
+  Send,
+  Megaphone,
+  Unlock,
+  ExternalLink,
 } from 'lucide-react';
 
 interface UsersManagerProps {
   onOpenPublicLink?: (slug: string) => void;
 }
 
-type AdminSectionTab = 'users' | 'forms' | 'responses' | 'activity' | 'visits';
+type AdminSectionTab = 'users' | 'forms' | 'responses' | 'activity' | 'visits' | 'notifications';
 
 export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) => {
   const { showToast } = useToast();
@@ -51,6 +60,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [responses, setResponses] = useState<FormResponse[]>([]);
   const [activities, setActivities] = useState<ActivityLogEntry[]>([]);
   const [visits, setVisits] = useState<WebsiteVisitEntry[]>([]);
+  const [notifications, setNotifications] = useState<GlobalNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [migrating, setMigrating] = useState(false);
 
@@ -62,6 +72,16 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [activityCategoryFilter, setActivityCategoryFilter] = useState<string>('all');
   const [visitRouteFilter, setVisitRouteFilter] = useState<string>('all');
   const [visitVisitorFilter, setVisitVisitorFilter] = useState<'all' | 'guest' | 'authenticated'>('all');
+  const [notificationStatusFilter, setNotificationStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+
+  // Notification CRUD form state
+  const [editingNotification, setEditingNotification] = useState<GlobalNotification | null>(null);
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMessage, setNotifMessage] = useState('');
+  const [notifType, setNotifType] = useState<GlobalNotificationType>('announcement');
+  const [notifPublished, setNotifPublished] = useState(true);
+  const [notifSaving, setNotifSaving] = useState(false);
+  const [notificationToDelete, setNotificationToDelete] = useState<GlobalNotification | null>(null);
 
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
   const [expandedResponseId, setExpandedResponseId] = useState<string | null>(null);
@@ -70,12 +90,16 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const overview = await dbService.getAdminOverview();
+      const [overview, allNotifications] = await Promise.all([
+        dbService.getAdminOverview(),
+        dbService.getGlobalNotifications(true),
+      ]);
       setUsers(overview.users);
       setForms(overview.forms);
       setResponses(overview.responses);
       setActivities(overview.activities);
       setVisits(overview.visits);
+      setNotifications(allNotifications);
     } catch (err) {
       console.error('Failed to load Universal Admin overview:', err);
       showToast('Failed to load Universal Admin overview data', 'error');
@@ -257,6 +281,109 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     });
   }, [visits, visitRouteFilter, visitVisitorFilter, query]);
 
+  const resetNotificationForm = () => {
+    setEditingNotification(null);
+    setNotifTitle('');
+    setNotifMessage('');
+    setNotifType('announcement');
+    setNotifPublished(true);
+  };
+
+  const handleSaveNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifMessage.trim()) {
+      showToast('Please enter both a notification title and message.', 'error');
+      return;
+    }
+    setNotifSaving(true);
+    try {
+      const saved = await dbService.saveGlobalNotification({
+        id: editingNotification?.id,
+        title: notifTitle.trim(),
+        message: notifMessage.trim(),
+        type: notifType,
+        published: notifPublished,
+      });
+      setNotifications((prev) => {
+        const exists = prev.some((item) => item.id === saved.id);
+        return exists
+          ? prev.map((item) => (item.id === saved.id ? saved : item))
+          : [saved, ...prev];
+      });
+      showToast(
+        editingNotification
+          ? 'Global notification updated.'
+          : notifPublished
+          ? 'Global notification published to all users.'
+          : 'Global notification saved as draft.',
+        'success'
+      );
+      resetNotificationForm();
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to save global notification.', 'error');
+    } finally {
+      setNotifSaving(false);
+    }
+  };
+
+  const handleToggleNotificationPublish = async (item: GlobalNotification) => {
+    try {
+      const updated = await dbService.saveGlobalNotification({
+        id: item.id,
+        title: item.title,
+        message: item.message,
+        type: item.type,
+        published: !item.published,
+      });
+      setNotifications((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      showToast(
+        updated.published
+          ? 'Notification published to all users.'
+          : 'Notification moved back to drafts.',
+        'success'
+      );
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update notification publish state.', 'error');
+    }
+  };
+
+  const handleEditNotificationClick = (item: GlobalNotification) => {
+    setEditingNotification(item);
+    setNotifTitle(item.title);
+    setNotifMessage(item.message);
+    setNotifType(item.type);
+    setNotifPublished(item.published);
+  };
+
+  const confirmDeleteNotification = async () => {
+    if (!notificationToDelete) return;
+    try {
+      await dbService.deleteGlobalNotification(notificationToDelete.id);
+      setNotifications((prev) => prev.filter((n) => n.id !== notificationToDelete.id));
+      if (editingNotification?.id === notificationToDelete.id) {
+        resetNotificationForm();
+      }
+      showToast('Global notification deleted.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to delete notification.', 'error');
+    } finally {
+      setNotificationToDelete(null);
+    }
+  };
+
+  const filteredNotifications = useMemo(() => {
+    return notifications.filter((n) => {
+      if (notificationStatusFilter === 'published' && !n.published) return false;
+      if (notificationStatusFilter === 'draft' && n.published) return false;
+      if (!query) return true;
+      return (
+        n.title.toLowerCase().includes(query) ||
+        n.message.toLowerCase().includes(query) ||
+        n.type.toLowerCase().includes(query)
+      );
+    });
+  }, [notifications, notificationStatusFilter, query]);
+
   const selectedUserForms = selectedUser ? getFormsForUser(selectedUser) : [];
   const selectedUserResponses = selectedUser ? getResponsesForUser(selectedUser) : [];
 
@@ -271,7 +398,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     }
     if (provider === 'google') {
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 text-[11px] font-bold">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-lime-50 text-lime-900 border border-lime-300 text-[11px] font-bold">
           Google / Gmail
         </span>
       );
@@ -285,7 +412,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
   const renderDeviceIcon = (deviceType: WebsiteVisitEntry['deviceType']) => {
     if (deviceType === 'mobile') return <Smartphone className="w-3.5 h-3.5 text-lime-700" />;
-    if (deviceType === 'tablet') return <Tablet className="w-3.5 h-3.5 text-sky-600" />;
+    if (deviceType === 'tablet') return <Tablet className="w-3.5 h-3.5 text-lime-700" />;
     return <Monitor className="w-3.5 h-3.5 text-lime-700" />;
   };
 
@@ -348,7 +475,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         <button
           type="button"
           onClick={() => switchSection('users')}
@@ -406,7 +533,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         <button
           type="button"
           onClick={() => switchSection('visits')}
-          className={`col-span-2 lg:col-span-1 text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
             activeSection === 'visits' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
           }`}
         >
@@ -414,6 +541,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <div className="text-2xl font-black text-lime-800 tabular-nums mt-1">{visits.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.uniqueSessions} Unique Sessions
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchSection('notifications')}
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'notifications' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
+          }`}
+        >
+          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Notifications</span>
+          <div className="text-2xl font-black text-lime-700 tabular-nums mt-1">{notifications.length}</div>
+          <div className="text-[11px] text-gray-500 mt-1">
+            {notifications.filter((n) => n.published).length} Published
           </div>
         </button>
       </div>
@@ -426,6 +567,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           { id: 'responses' as const, label: 'All Responses', count: responses.length, icon: ClipboardList },
           { id: 'activity' as const, label: 'User Activity Log', count: activities.length, icon: Activity },
           { id: 'visits' as const, label: 'Website Visits', count: visits.length, icon: Globe },
+          { id: 'notifications' as const, label: 'Global Notifications', count: notifications.length, icon: Bell },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeSection === tab.id;
@@ -471,6 +613,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 ? 'Search attendees by name, email, reference, or form...'
                 : activeSection === 'activity'
                 ? 'Search activity logs by actor, action, or details...'
+                : activeSection === 'notifications'
+                ? 'Search notifications by title, message, or type...'
                 : 'Search website visits by path, event slug, email, or session...'
             }
             className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
@@ -569,6 +713,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               </select>
             </>
           )}
+
+          {activeSection === 'notifications' && (
+            <select
+              value={notificationStatusFilter}
+              onChange={(e) =>
+                setNotificationStatusFilter(e.target.value as 'all' | 'published' | 'draft')
+              }
+              className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-700 focus:outline-none focus:ring-2 focus:ring-lime-500"
+            >
+              <option value="all">All Notifications</option>
+              <option value="published">Published Only</option>
+              <option value="draft">Drafts Only</option>
+            </select>
+          )}
         </div>
       </div>
 
@@ -578,7 +736,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <div className="px-5 py-3.5 bg-lime-50/70 border-b border-lime-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-lime-950">
             <span className="font-semibold flex items-center gap-1.5">
               <KeyRound className="w-4 h-4 text-lime-700" />
-              Sign-In Credential Security: Passwords and PINs are scrypt-hashed and encrypted at rest; only safe verification metadata is shown.
+              Sign-In Credential Security: Account credentials and access settings are encrypted at rest; only safe verification metadata is shown.
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -647,7 +805,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                               )}
                               <span>•</span>
                               <span className="text-gray-500">
-                                {u.credentialLabel || (u.hasPassword ? 'scrypt Protected' : 'OAuth Token')}
+                                {u.credentialLabel || (u.hasPassword ? 'Password Protected' : 'OAuth Token')}
                               </span>
                             </div>
                           </div>
@@ -657,7 +815,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                           <div className="space-y-1">
                             <div className="flex items-center gap-1.5">
                               <Lock className="w-3 h-3 text-gray-400" />
-                              <span>PIN Lock:</span>
+                              <span>Workspace Lock:</span>
                               <strong className={u.lockEnabled ? 'text-emerald-700' : 'text-gray-500'}>
                                 {u.lockEnabled ? 'Enabled' : 'Off'}
                               </strong>
@@ -981,7 +1139,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                       </td>
                       <td className="p-4">
                         <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 text-[10px] font-bold uppercase">
+                          <span className="px-2 py-0.5 rounded-md bg-lime-50 text-lime-800 border border-lime-200 text-[10px] font-bold uppercase">
                             {v.routeType.replace('_', ' ')}
                           </span>
                           <span className="font-mono text-xs text-gray-800">{v.path}</span>
@@ -1026,41 +1184,259 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         </div>
       )}
 
+      {/* TAB 6: GLOBAL NOTIFICATIONS MANAGEMENT */}
+      {activeSection === 'notifications' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Create / Edit Notification Panel */}
+          <form
+            onSubmit={handleSaveNotification}
+            className="lg:col-span-5 bg-[#0D110E] text-white rounded-2xl border border-lime-400/25 p-5 sm:p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#A3E635]/15 border border-[#A3E635]/35 text-[#A3E635] flex items-center justify-center shrink-0">
+                  {editingNotification ? <Edit3 className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                </span>
+                <div>
+                  <h3 className="text-sm font-black text-white">
+                    {editingNotification ? 'Edit Global Notification' : 'Create Global Notification'}
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Broadcast updates to all organizer notification bells
+                  </p>
+                </div>
+              </div>
+              {editingNotification && (
+                <button
+                  type="button"
+                  onClick={resetNotificationForm}
+                  className="text-xs font-bold text-zinc-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                Title <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="e.g. Scheduled System Upgrade"
+                required
+                maxLength={140}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050706] border border-white/15 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                  Notification Type
+                </label>
+                <select
+                  value={notifType}
+                  onChange={(e) => setNotifType(e.target.value as GlobalNotificationType)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#050706] border border-white/15 text-xs text-white focus:outline-none focus:border-[#A3E635]"
+                >
+                  <option value="announcement">Announcement</option>
+                  <option value="feature">New Feature</option>
+                  <option value="maintenance">Maintenance</option>
+                  <option value="alert">Alert</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                  Visibility
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setNotifPublished((prev) => !prev)}
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-bold border transition flex items-center justify-between cursor-pointer ${
+                    notifPublished
+                      ? 'bg-[#A3E635]/15 text-[#A3E635] border-[#A3E635]/40'
+                      : 'bg-white/5 text-zinc-300 border-white/15'
+                  }`}
+                >
+                  <span>{notifPublished ? 'Published Live' : 'Saved as Draft'}</span>
+                  {notifPublished ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-zinc-300 mb-1.5">
+                Message <span className="text-rose-400">*</span>
+              </label>
+              <textarea
+                value={notifMessage}
+                onChange={(e) => setNotifMessage(e.target.value)}
+                rows={4}
+                required
+                maxLength={1200}
+                placeholder="Write clear instructions or update details for users..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#050706] border border-white/15 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] leading-relaxed"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={notifSaving}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#A3E635] hover:bg-[#96D926] text-[#050706] text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>
+                {notifSaving
+                  ? 'Saving...'
+                  : editingNotification
+                  ? 'Update Notification'
+                  : notifPublished
+                  ? 'Create & Publish Notification'
+                  : 'Save Draft Notification'}
+              </span>
+            </button>
+          </form>
+
+          {/* Existing Notifications List */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+            <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-gray-800 flex items-center gap-2">
+                <Megaphone className="w-4 h-4 text-lime-700" />
+                <span>All Global Notifications ({filteredNotifications.length})</span>
+              </span>
+              <span className="text-[11px] text-gray-500">
+                Published alerts appear in user notification bells
+              </span>
+            </div>
+
+            <div className="divide-y divide-gray-100">
+              {filteredNotifications.length > 0 ? (
+                filteredNotifications.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-4 sm:p-5 hover:bg-lime-50/25 transition space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-sm font-bold text-gray-900">{item.title}</h4>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                              item.published
+                                ? 'bg-lime-100 text-lime-900 border border-lime-300'
+                                : 'bg-gray-100 text-gray-600 border border-gray-200'
+                            }`}
+                          >
+                            {item.published ? 'Published' : 'Draft'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#0D110E] text-[#A3E635] text-[10px] font-bold uppercase">
+                            {item.type}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-600 leading-relaxed whitespace-pre-line">
+                          {item.message}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 text-[11px] text-gray-500">
+                      <span>
+                        Updated {new Date(item.updatedAt || item.createdAt).toLocaleString()}
+                      </span>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleNotificationPublish(item)}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1 ${
+                            item.published
+                              ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                              : 'bg-lime-50 hover:bg-lime-100 text-lime-900 border-lime-300'
+                          }`}
+                        >
+                          {item.published ? (
+                            <>
+                              <EyeOff className="w-3 h-3" />
+                              <span>Unpublish</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3" />
+                              <span>Publish</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleEditNotificationClick(item)}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-[#A3E635] hover:bg-[#96D926] text-[#050706] transition cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setNotificationToDelete(item)}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="p-10 text-center text-gray-500 text-xs">
+                  No global notifications match your filter. Use the form on the left to publish an announcement.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* User Account & Sign-In Credential Inspector Modal */}
       {selectedUser && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-4xl w-full p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-6 animate-in zoom-in-95">
-            <div className="flex items-start justify-between border-b pb-4 gap-4">
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white border border-lime-400/25 rounded-3xl max-w-4xl w-full p-6 shadow-2xl max-h-[88vh] overflow-y-auto space-y-6">
+            <div className="flex items-start justify-between border-b border-white/10 pb-4 gap-4">
               <div>
-                <h3 className="text-lg font-black text-gray-900">
+                <h3 className="text-lg font-black text-white">
                   Account & Credential Inspector: {selectedUser.displayName || selectedUser.email}
                 </h3>
-                <div className="text-xs text-gray-500 space-y-1.5 mt-1.5">
+                <div className="text-xs text-zinc-400 space-y-1.5 mt-1.5">
                   <div>
-                    Email: <strong className="text-lime-700">{selectedUser.email}</strong> • UID:{' '}
-                    <span className="font-mono text-gray-700">{selectedUser.uid}</span>
+                    Email: <strong className="text-[#A3E635]">{selectedUser.email}</strong> • UID:{' '}
+                    <span className="font-mono text-zinc-300">{selectedUser.uid}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {renderProviderBadge(selectedUser)}
-                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 font-semibold">
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
                       Credential: {selectedUser.credentialLabel || 'Protected'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 font-semibold">
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
                       Verified: {selectedUser.emailVerified ? 'Yes' : 'No'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 font-semibold">
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
                       Logins: {selectedUser.loginCount ?? 1}
                     </span>
                   </div>
                   <div>
-                    Organization: <strong>{selectedUser.organizationName || 'Personal Workspace'}</strong> • Status:{' '}
-                    <span className="uppercase font-bold">{selectedUser.status}</span> • PIN Lock:{' '}
-                    <strong>{selectedUser.lockEnabled ? 'Enabled' : 'Disabled'}</strong>
+                    Organization: <strong className="text-white">{selectedUser.organizationName || 'Personal Workspace'}</strong> • Status:{' '}
+                    <span className="uppercase font-bold text-[#A3E635]">{selectedUser.status}</span> • Workspace Lock:{' '}
+                    <strong className="text-white">{selectedUser.lockEnabled ? 'Enabled' : 'Disabled'}</strong>
                     {typeof selectedUser.smtpConfigured === 'boolean' && (
                       <span>
                         {' '}
                         • SMTP:{' '}
-                        <strong className={selectedUser.smtpConfigured ? 'text-emerald-600' : 'text-amber-600'}>
+                        <strong className={selectedUser.smtpConfigured ? 'text-[#A3E635]' : 'text-amber-400'}>
                           {selectedUser.smtpConfigured
                             ? `Configured (${selectedUser.smtpEmail || 'Verified'})`
                             : 'Not Configured'}
@@ -1072,7 +1448,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               </div>
               <button
                 onClick={() => setSelectedUser(null)}
-                className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl cursor-pointer"
+                className="p-2 bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 rounded-xl cursor-pointer"
                 title="Close"
               >
                 <X className="w-4 h-4" />
@@ -1081,7 +1457,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
             {/* User Forms Section */}
             <div className="space-y-3">
-              <h4 className="font-bold text-sm text-gray-800">
+              <h4 className="font-bold text-sm text-[#A3E635]">
                 Forms Created by User ({selectedUserForms.length})
               </h4>
               {selectedUserForms.length > 0 ? (
@@ -1091,11 +1467,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                     return (
                       <div
                         key={f.id}
-                        className="p-3.5 bg-gray-50 rounded-2xl border border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="p-3.5 bg-[#050706] rounded-2xl border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
                         <div>
-                          <div className="font-bold text-gray-900">{f.title}</div>
-                          <div className="text-[11px] text-gray-500 font-mono">
+                          <div className="font-bold text-white">{f.title}</div>
+                          <div className="text-[11px] text-zinc-400 font-mono">
                             /f/{f.slug} • {f.questions?.length || 0} fields • {count} responses
                           </div>
                         </div>
@@ -1103,8 +1479,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                           <span
                             className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] ${
                               f.status === 'published'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-700'
+                                ? 'bg-[#A3E635]/15 text-[#A3E635] border border-[#A3E635]/35'
+                                : 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
                             }`}
                           >
                             {f.status}
@@ -1116,7 +1492,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                                 setSelectedUser(null);
                                 onOpenPublicLink(f.slug);
                               }}
-                              className="px-2.5 py-1 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-bold rounded-lg cursor-pointer"
+                              className="px-2.5 py-1 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] font-extrabold rounded-lg cursor-pointer"
                             >
                               Open Form
                             </button>
@@ -1127,13 +1503,13 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   })}
                 </div>
               ) : (
-                <p className="text-xs text-gray-500">No forms created by this user.</p>
+                <p className="text-xs text-zinc-400">No forms created by this user.</p>
               )}
             </div>
 
             {/* User Form Submissions Section */}
             <div className="space-y-3">
-              <h4 className="font-bold text-sm text-gray-800">
+              <h4 className="font-bold text-sm text-[#A3E635]">
                 Form Responses Received ({selectedUserResponses.length})
               </h4>
               {selectedUserResponses.length > 0 ? (
@@ -1141,24 +1517,24 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   {selectedUserResponses.map((r, idx) => {
                     const isExpanded = expandedResponseId === r.id;
                     return (
-                      <div key={`${r.id}-${idx}`} className="bg-gray-50 rounded-2xl border border-gray-200 overflow-hidden text-xs">
+                      <div key={`${r.id}-${idx}`} className="bg-[#050706] rounded-2xl border border-white/10 overflow-hidden text-xs">
                         <button
                           type="button"
                           onClick={() => setExpandedResponseId(isExpanded ? null : r.id)}
-                          className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-100/70 transition cursor-pointer"
+                          className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/5 transition cursor-pointer"
                         >
                           <div className="min-w-0">
-                            <div className="font-bold text-gray-900 truncate">
-                              {r.fullName} <span className="font-normal text-gray-500">({r.email})</span>
+                            <div className="font-bold text-white truncate">
+                              {r.fullName} <span className="font-normal text-zinc-400">({r.email})</span>
                             </div>
-                            <div className="text-[11px] text-gray-500 font-mono">
+                            <div className="text-[11px] text-zinc-400 font-mono">
                               Event: {r.formTitle} • Ref: {r.reference} • {new Date(r.createdAt).toLocaleString()}
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                r.checkedIn ? 'bg-lime-100 text-lime-900' : 'bg-gray-200 text-gray-700'
+                                r.checkedIn ? 'bg-[#A3E635]/20 text-[#A3E635]' : 'bg-white/10 text-zinc-300'
                               }`}
                             >
                               {r.checkedIn ? 'Checked In' : r.status}
@@ -1168,20 +1544,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                         </button>
 
                         {isExpanded && (
-                          <div className="px-3.5 pb-3.5 pt-2 border-t border-gray-200 bg-white space-y-1.5">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                          <div className="px-3.5 pb-3.5 pt-2 border-t border-white/10 bg-black/40 space-y-1.5">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#A3E635]">
                               Submitted Form Answers
                             </div>
                             {r.phone && (
                               <div className="flex justify-between text-xs">
-                                <span className="text-gray-500">Phone:</span>
-                                <span className="font-medium text-gray-900">{r.phone}</span>
+                                <span className="text-zinc-400">Phone:</span>
+                                <span className="font-medium text-white">{r.phone}</span>
                               </div>
                             )}
                             {Object.entries(r.answers || {}).map(([k, v]) => (
-                              <div key={k} className="flex justify-between gap-4 text-xs border-b border-gray-50 pb-1">
-                                <span className="text-gray-500 truncate">{k}:</span>
-                                <span className="font-medium text-gray-900 text-right break-all">
+                              <div key={k} className="flex justify-between gap-4 text-xs border-b border-white/5 pb-1">
+                                <span className="text-zinc-400 truncate">{k}:</span>
+                                <span className="font-medium text-white text-right break-all">
                                   {Array.isArray(v) ? v.join(', ') : String(v ?? '')}
                                 </span>
                               </div>
@@ -1193,8 +1569,41 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   })}
                 </div>
               ) : (
-                <p className="text-xs text-gray-500">No responses received for this user's forms.</p>
+                <p className="text-xs text-zinc-400">No responses received for this user's forms.</p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Notification Confirmation Modal */}
+      {notificationToDelete && (
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Delete Global Notification?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Are you sure you want to delete <strong className="text-[#A3E635]">"{notificationToDelete.title}"</strong>? It will be removed from all user notification feeds.
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setNotificationToDelete(null)}
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteNotification}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Yes, Delete
+              </button>
             </div>
           </div>
         </div>
@@ -1202,17 +1611,22 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
       {/* Delete Confirmation Modal */}
       {userToDelete && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-200 space-y-4">
-            <h3 className="text-lg font-black text-gray-900">Remove User & Workspace?</h3>
-            <p className="text-xs text-gray-600 leading-relaxed">
-              This will permanently remove <strong className="text-gray-900">{userToDelete.email}</strong> along with all their event forms, registration submissions, email logs, and SMTP settings.
-            </p>
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Remove User & Workspace?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                This will permanently remove <strong className="text-[#A3E635]">{userToDelete.email}</strong> along with all their event forms, registration submissions, email logs, and SMTP settings.
+              </p>
+            </div>
             <div className="flex gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setUserToDelete(null)}
-                className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer"
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>

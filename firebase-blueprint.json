@@ -265,6 +265,33 @@
       },
       "required": ["id", "version", "title", "summary", "category", "published", "publishedAt"]
     },
+    "GlobalNotification": {
+      "title": "GlobalNotification",
+      "description": "Global platform notifications created by the Universal Administrator and delivered to workspace users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "type": { "type": "string", "enum": ["announcement", "feature", "maintenance", "alert"] },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "title", "message", "type", "published", "createdAt"]
+    },
+    "NotificationRead": {
+      "title": "NotificationRead",
+      "description": "Per-user persistent read marker for global notifications.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "readAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["notificationId", "userId", "readAt"]
+    },
     "HealthCheck": {
       "title": "HealthCheck",
       "description": "Connectivity verification document.",
@@ -278,6 +305,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "UserAccount" },
       "description": "Workspace user account profiles and suspension statuses."
+    },
+    "/users/{userId}/notification_reads/{notificationId}": {
+      "schema": { "$ref": "NotificationRead" },
+      "description": "Per-user persistent read status for global notifications."
     },
     "/forms/{formId}": {
       "schema": { "$ref": "Form" },
@@ -330,6 +361,10 @@
     "/platform_updates/{updateId}": {
       "schema": { "$ref": "PlatformUpdate" },
       "description": "Product release notes and What's New announcements."
+    },
+    "/global_notifications/{notificationId}": {
+      "schema": { "$ref": "GlobalNotification" },
+      "description": "Global platform notifications created and published by the Universal Administrator."
     },
     "/test/{docId}": {
       "schema": { "$ref": "HealthCheck" },

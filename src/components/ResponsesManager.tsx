@@ -1069,17 +1069,17 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
       {/* Confirmation Modal for Deleting Response */}
       {responseToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
-            <div className="text-center space-y-1">
-              <h3 className="text-lg font-black text-gray-900">Delete Registration?</h3>
-              <p className="text-xs text-gray-500 leading-relaxed">
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Delete Registration?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 Are you sure you want to delete the registration for{' '}
-                <strong className="text-gray-800">"{responseToDelete.fullName}"</strong> (Ref: {responseToDelete.reference})? This cannot be undone.
+                <strong className="text-[#A3E635]">"{responseToDelete.fullName}"</strong> (Ref: {responseToDelete.reference})? This cannot be undone.
               </p>
             </div>
 
@@ -1087,7 +1087,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
               <button
                 type="button"
                 onClick={() => setResponseToDelete(null)}
-                className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Cancel
               </button>
@@ -1105,16 +1105,16 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
 
       {/* Confirmation Modal for Purging Event Responses */}
       {showPurgeFormConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
-            <div className="text-center space-y-1">
-              <h3 className="text-lg font-black text-gray-900">Purge Event Responses?</h3>
-              <p className="text-xs text-gray-500 leading-relaxed">
-                Are you sure you want to delete all <strong className="text-gray-900">{filteredResponses.length}</strong> attendee registration records for this event form? This cannot be undone.
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Purge Event Responses?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Are you sure you want to delete all <strong className="text-[#A3E635]">{filteredResponses.length}</strong> attendee registration records for this event form? This cannot be undone.
               </p>
             </div>
 
@@ -1122,7 +1122,7 @@ export const ResponsesManager: React.FC<ResponsesManagerProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPurgeFormConfirm(false)}
-                className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Cancel
               </button>

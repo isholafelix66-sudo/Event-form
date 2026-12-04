@@ -60,6 +60,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
   const [helpDeskStats, setHelpDeskStats] = useState<{ uniqueUsers: number; responsesDelivered: number }>({ uniqueUsers: 28, responsesDelivered: 146 });
   const [interactions, setInteractions] = useState<any[]>([]);
   const [supportRequests, setSupportRequests] = useState<any[]>([]);
+  const [pendingKbAction, setPendingKbAction] = useState<'reset' | 'clear' | null>(null);
 
   // Paste Knowledge Base state
   // ... (rest of state)
@@ -169,13 +170,25 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
     }
   };
 
-  const handleResetKb = async () => {
+  const handleResetKb = () => {
     if (!kb) return;
-    if (window.confirm(`Are you sure you want to reset the knowledge base for "${kb.eventTitle}"?`)) {
+    setPendingKbAction('reset');
+  };
+
+  const confirmPendingKbAction = async () => {
+    if (!kb || !pendingKbAction) return;
+    const action = pendingKbAction;
+    setPendingKbAction(null);
+    if (action === 'reset') {
       await dbService.deleteKnowledgeBase(kb.eventId);
       const fresh = await dbService.getKnowledgeBase(kb.eventId);
       setKb(fresh);
       showToast('Knowledge base reset to default', 'info');
+    } else {
+      await dbService.clearKnowledgeBaseContents(kb.eventId);
+      const fresh = await dbService.getKnowledgeBase(kb.eventId);
+      setKb(fresh);
+      showToast('Knowledge base contents cleared.', 'info');
     }
   };
 
@@ -567,21 +580,14 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
               </button>
               <button
                 onClick={handleResetKb}
-                className="p-2 text-slate-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-all cursor-pointer"
+                className="p-2 text-gray-500 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-all cursor-pointer"
                 title="Reset Knowledge Base"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={async () => {
-                  if (kb && window.confirm('Are you sure you want to clear all FAQs and custom sections?')) {
-                    await dbService.clearKnowledgeBaseContents(kb.eventId);
-                    const fresh = await dbService.getKnowledgeBase(kb.eventId);
-                    setKb(fresh);
-                    showToast('Knowledge base contents cleared.', 'info');
-                  }
-                }}
-                className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 font-medium text-xs rounded-xl transition-all cursor-pointer"
+                onClick={() => kb && setPendingKbAction('clear')}
+                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-xs rounded-xl transition-all cursor-pointer"
               >
                 Clear KB
               </button>
@@ -1449,6 +1455,52 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                 )}
               </div>
           )}
+
+      {pendingKbAction && kb && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">
+                {pendingKbAction === 'reset'
+                  ? 'Reset Knowledge Base?'
+                  : 'Clear FAQs & Custom Sections?'}
+              </h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                {pendingKbAction === 'reset' ? (
+                  <>
+                    Reset the knowledge base for{' '}
+                    <strong className="text-[#A3E635]">"{kb.eventTitle}"</strong> back to defaults?
+                  </>
+                ) : (
+                  <>
+                    Remove all custom FAQs and sections from{' '}
+                    <strong className="text-[#A3E635]">"{kb.eventTitle}"</strong>?
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingKbAction(null)}
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmPendingKbAction}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+              >
+                {pendingKbAction === 'reset' ? 'Yes, Reset' : 'Yes, Clear KB'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

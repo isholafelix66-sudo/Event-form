@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
 import {
   ArrowRight,
@@ -25,11 +25,15 @@ import {
   Laptop,
   Smartphone,
   Camera,
+  ChevronDown,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { WalkthroughVideoPlayer } from './WalkthroughVideoPlayer';
 import { dbService } from '../services/db';
 import { useToast } from '../context/ToastContext';
+
+const WalkthroughVideoPlayer = lazy(() =>
+  import('./WalkthroughVideoPlayer').then((m) => ({ default: m.WalkthroughVideoPlayer }))
+);
 import realLaptopImg from '../assets/images/hero_real_laptop_1796289900726.jpg';
 import realPhoneImg from '../assets/images/hero_real_phone_1796289901589.jpg';
 
@@ -66,69 +70,64 @@ const QUICK_HIGHLIGHTS = [
   },
 ];
 
-const CAPABILITIES = [
+const WORKSPACE_STAGES = [
   {
-    num: '01.',
-    span: 'lg:col-span-7',
+    step: '01',
+    stage: 'CREATE',
     icon: Layers,
-    title: 'Dynamic Form Builder & Public Registration Links',
-    summary:
-      'Design tailored event forms with custom fields, venue metadata, accent branding, and instant /f/slug public URLs that attendees submit with zero account login required.',
-    meta: 'Public Registration · Auto Pass Codes · Zero Attendee Friction',
+    description: 'Build and publish event registration forms.',
   },
   {
-    num: '02.',
-    span: 'lg:col-span-5',
+    step: '02',
+    stage: 'COLLECT',
+    icon: Users,
+    description: 'Receive and manage attendee registrations.',
+  },
+  {
+    step: '03',
+    stage: 'CONFIRM',
     icon: Mail,
-    title: 'Private AES-256 SMTP Vault & Event Templates',
-    summary:
-      'Connect your own Gmail App Password in Account Settings. Send branded confirmations, 2-day reminders, 1-day alerts, and D-Day check-in notices directly from your inbox.',
-    meta: 'Encrypted Credentials · Event-Specific Copy',
+    description: 'Send email confirmations, reminders and attendee passes.',
   },
   {
-    num: '03.',
-    span: 'lg:col-span-5',
+    step: '04',
+    stage: 'VERIFY',
     icon: QrCode,
-    title: 'Live QR Check-In Desk & Attendee Pass Portal',
-    summary:
-      'Verify registrant passes (EVT-2026-XXXX) at the venue door with live attendance counters, CSV/print exports, and a dedicated self-service Attendee Portal.',
-    meta: 'Instant Verification · Door Scanner Ready',
+    description: 'Scan QR passes and manage event check-in.',
   },
-  {
-    num: '04.',
-    span: 'lg:col-span-7',
-    icon: Lock,
-    title: 'Isolated Multi-User Workspaces & Personal PIN Lock',
-    summary:
-      'Every creator receives a strictly private dashboard partitioned by user account. Protect sensitive guest lists anytime with a SHA-256 security PIN and inactivity auto-lock timer.',
-    meta: 'SHA-256 PIN Lock · Custom Idle Timeout · Tenant Isolation',
-  },
+];
+
+const SHOWCASE_MODES: Array<'composed' | 'desk' | 'laptop' | 'phone'> = [
+  'composed',
+  'desk',
+  'laptop',
+  'phone',
 ];
 
 const GOOGLE_SMTP_STEPS = [
   {
     step: '01',
-    title: 'Open your Google Account',
+    title: 'Open Google Security',
     detail:
-      'Visit myaccount.google.com while signed into the Gmail address you want guests to receive emails from.',
+      'Sign in to your Gmail account at myaccount.google.com/security using the link on the left to manage your sender credentials.',
   },
   {
     step: '02',
     title: 'Enable 2-Step Verification',
     detail:
-      'Select Security in the left navigation, open "How you sign in to Google", and ensure 2-Step Verification is active.',
+      'Under "How you sign in to Google", turn on 2-Step Verification. Google requires this step before issuing App Passwords.',
   },
   {
     step: '03',
     title: 'Generate an App Password',
     detail:
-      'Search "App passwords" at the top of Google Security, enter "EventForm" as the app name, and click Create to copy your 16-character code.',
+      'Search "App passwords" at the top of Google Security, enter "EventForm" as the app name, and copy your 16-character password.',
   },
   {
     step: '04',
-    title: 'Save in Account Settings',
+    title: 'Connect to EventForm',
     detail:
-      'Inside your EventForm dashboard, open Settings → Email SMTP, enter smtp.gmail.com, port 587, your Gmail, and the 16-character App Password.',
+      'In your EventForm dashboard, open Settings → Email SMTP, enter smtp.gmail.com, port 587, your Gmail, and your 16-character App Password.',
   },
 ];
 
@@ -141,8 +140,9 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [activeModal, setActiveModal] = useState<'terms' | 'privacy' | 'support' | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroShowcaseMode, setHeroShowcaseMode] = useState<'composed' | 'desk' | 'laptop' | 'phone'>('composed');
-  const [activeSmtpStep, setActiveSmtpStep] = useState<string>('01');
+  const [activeSmtpStep, setActiveSmtpStep] = useState<string | null>('01');
   const [imgErrors, setImgErrors] = useState<{ desk?: boolean; laptop?: boolean; phone?: boolean }>({});
+  const manualShowcasePauseUntilRef = useRef<number>(0);
 
   const heroRef = useRef<HTMLElement | null>(null);
   const { scrollYProgress } = useScroll();
@@ -163,6 +163,22 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [supportSubject, setSupportSubject] = useState('');
   const [supportDescription, setSupportDescription] = useState('');
   const [supportSubmitting, setSupportSubmitting] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (Date.now() < manualShowcasePauseUntilRef.current) return;
+      setHeroShowcaseMode((prev) => {
+        const idx = SHOWCASE_MODES.indexOf(prev);
+        return SHOWCASE_MODES[(idx + 1) % SHOWCASE_MODES.length];
+      });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleSelectShowcaseMode = (mode: 'composed' | 'desk' | 'laptop' | 'phone') => {
+    manualShowcasePauseUntilRef.current = Date.now() + 12000;
+    setHeroShowcaseMode(mode);
+  };
 
   useEffect(() => {
     const handleHash = () => {
@@ -391,16 +407,6 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    scrollToSection('smtp-guide');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
-                >
-                  FAQ & Google SMTP
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
                     onOpenPortal();
                     setMobileMenuOpen(false);
                   }}
@@ -502,7 +508,25 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <h1 className="text-[clamp(2.3rem,5vw,3.95rem)] font-extrabold tracking-tight leading-[1.04] text-white text-balance">
                   Event Registration,{' '}
                   <span className="relative inline-block italic text-[#A3E635]">
-                    Streamlined.
+                    <span className="inline-block overflow-hidden align-bottom pb-0.5 pr-1">
+                      <motion.span
+                        initial={{ opacity: 0, y: '100%', backgroundPosition: '200% 50%' }}
+                        animate={{
+                          opacity: [0, 1, 1, 1, 0, 0],
+                          y: ['100%', '0%', '0%', '0%', '-105%', '100%'],
+                          backgroundPosition: ['200% 50%', '200% 50%', '0% 50%', '-120% 50%', '-120% 50%', '200% 50%'],
+                        }}
+                        transition={{
+                          duration: 4.6,
+                          times: [0, 0.14, 0.45, 0.82, 0.94, 1],
+                          ease: 'easeInOut',
+                          repeat: Infinity,
+                        }}
+                        className="inline-block bg-gradient-to-r from-[#A3E635] via-[#F7FEE7] to-[#A3E635] bg-[length:220%_100%] bg-clip-text text-transparent will-change-transform"
+                      >
+                        Streamlined.
+                      </motion.span>
+                    </span>
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 260 18"
@@ -515,8 +539,16 @@ export const HomePage: React.FC<HomePageProps> = ({
                         strokeWidth="4"
                         strokeLinecap="round"
                         initial={{ pathLength: 0, opacity: 0 }}
-                        animate={{ pathLength: 1, opacity: 1 }}
-                        transition={{ duration: 0.9, delay: 0.35, ease: EASE_OUT_EXPO }}
+                        animate={{
+                          pathLength: [0, 0, 1, 1, 0, 0],
+                          opacity: [0, 0.4, 1, 1, 0, 0],
+                        }}
+                        transition={{
+                          duration: 4.6,
+                          times: [0, 0.08, 0.28, 0.82, 0.94, 1],
+                          ease: 'easeInOut',
+                          repeat: Infinity,
+                        }}
                       />
                     </svg>
                   </span>
@@ -596,22 +628,20 @@ export const HomePage: React.FC<HomePageProps> = ({
                       {heroShowcaseMode === 'composed' && (
                         <motion.div
                           key="mode-composed"
-                          initial={{ opacity: 0, scale: 0.98 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.98 }}
-                          transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                          initial={{ opacity: 0, x: 26 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -26 }}
+                          transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
                           className="relative w-full h-full flex items-center justify-center p-3 sm:p-4"
                         >
                           {/* Rear Framed Organizer Workspace Picture */}
-                          <motion.div
-                            animate={{ y: [-3, 3, -3] }}
-                            transition={{ duration: 7, repeat: Infinity, ease: 'easeInOut' }}
-                            className="hidden sm:block absolute top-3 left-3 w-[44%] h-[42%] rounded-xl overflow-hidden border border-lime-400/30 shadow-xl z-10"
-                          >
+                          <div className="hidden sm:block absolute top-3 left-3 w-[44%] h-[42%] rounded-xl overflow-hidden border border-lime-400/30 shadow-xl z-10">
                             {!imgErrors.desk ? (
                               <img
                                 src={HEADER_REFERENCE_IMAGE}
                                 alt="Organizer planning event analytics at wooden desk"
+                                loading="lazy"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() => setImgErrors((prev) => ({ ...prev, desk: true }))}
                                 className="w-full h-full object-cover"
@@ -625,12 +655,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                             <div className="absolute bottom-2 left-2.5 right-2.5 text-[10px] font-bold text-white truncate">
                               Event Planning Studio
                             </div>
-                          </motion.div>
+                          </div>
 
                           {/* Real Space-Black MacBook Pro Hardware Photography */}
-                          <motion.div
-                            whileHover={{ scale: 1.02 }}
-                            transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+                          <div
                             onClick={handlePreviewPassDemo}
                             className="relative z-10 w-[92%] sm:w-[78%] sm:ml-10 sm:mt-8 rounded-2xl overflow-hidden border border-white/15 shadow-2xl shadow-black cursor-pointer"
                           >
@@ -638,6 +666,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                               <img
                                 src={realLaptopImg}
                                 alt="Space-black aluminum MacBook Pro running EventForm registration portal"
+                                decoding="async"
+                                fetchPriority="high"
                                 referrerPolicy="no-referrer"
                                 onError={() => setImgErrors((prev) => ({ ...prev, laptop: true }))}
                                 className="w-full h-[210px] sm:h-[245px] object-cover object-center"
@@ -649,13 +679,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                               </div>
                             )}
                             <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent pointer-events-none" />
-                          </motion.div>
+                          </div>
 
                           {/* Overlapping Real Titanium Smartphone Photography */}
-                          <motion.div
-                            animate={{ y: [0, -7, 0] }}
-                            transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
-                            whileHover={{ scale: 1.04 }}
+                          <div
                             onClick={handlePreviewPassDemo}
                             className="absolute right-3 bottom-3 sm:right-4 sm:bottom-4 z-20 w-[132px] sm:w-[162px] rounded-2xl overflow-hidden border border-lime-400/45 bg-[#050706] shadow-2xl shadow-black cursor-pointer"
                           >
@@ -663,6 +690,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                               <img
                                 src={realPhoneImg}
                                 alt="Titanium smartphone displaying verified EventForm QR pass confirmation"
+                                decoding="async"
                                 referrerPolicy="no-referrer"
                                 onError={() => setImgErrors((prev) => ({ ...prev, phone: true }))}
                                 className="w-full h-[175px] sm:h-[215px] object-cover object-center"
@@ -673,17 +701,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                                 <span className="text-[11px] font-semibold">Mobile QR Pass</span>
                               </div>
                             )}
-                          </motion.div>
+                          </div>
                         </motion.div>
                       )}
 
                       {heroShowcaseMode === 'desk' && (
                         <motion.div
                           key="mode-desk"
-                          initial={{ opacity: 0, scale: 1.02 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.98 }}
-                          transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                          initial={{ opacity: 0, x: 26 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -26 }}
+                          transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
                           className="relative w-full h-full"
                         >
                           {!imgErrors.desk ? (
@@ -716,10 +744,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                       {heroShowcaseMode === 'laptop' && (
                         <motion.div
                           key="mode-laptop"
-                          initial={{ opacity: 0, scale: 1.02 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.98 }}
-                          transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                          initial={{ opacity: 0, x: 26 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -26 }}
+                          transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
                           className="relative w-full h-full"
                         >
                           {!imgErrors.laptop ? (
@@ -752,10 +780,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                       {heroShowcaseMode === 'phone' && (
                         <motion.div
                           key="mode-phone"
-                          initial={{ opacity: 0, scale: 1.02 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          exit={{ opacity: 0, scale: 0.98 }}
-                          transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                          initial={{ opacity: 0, x: 26 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -26 }}
+                          transition={{ duration: 0.42, ease: EASE_OUT_EXPO }}
                           className="relative w-full h-full bg-[#050706] flex items-center justify-center"
                         >
                           {!imgErrors.phone ? (
@@ -786,7 +814,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
                   {/* Interactive Showcase Switcher Bar */}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-[#050706] border border-white/10">
+                    <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#050706] border border-white/10">
                       {[
                         { id: 'composed' as const, label: 'All Devices' },
                         { id: 'desk' as const, label: 'Studio Desk' },
@@ -796,7 +824,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                         <button
                           key={tab.id}
                           type="button"
-                          onClick={() => setHeroShowcaseMode(tab.id)}
+                          onClick={() => handleSelectShowcaseMode(tab.id)}
                           className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             heroShowcaseMode === tab.id
                               ? 'bg-[#A3E635] text-[#050706]'
@@ -856,6 +884,181 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </section>
 
+        {/* Workspace Workflow Section (Features) */}
+        <section id="capabilities" className="max-w-6xl mx-auto px-4 sm:px-8 py-14 sm:py-16 space-y-10">
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.2 }}
+            transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+            className="text-center max-w-2xl mx-auto space-y-2.5"
+          >
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#A3E635]">
+              Workflow Overview
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+              YOUR EVENT. EVERY STEP. ONE WORKSPACE.
+            </h2>
+          </motion.div>
+
+          <div className="relative">
+            {/* Subtle Connecting Line Across Stages on Desktop */}
+            <div
+              aria-hidden="true"
+              className="hidden lg:block absolute top-11 left-[12.5%] right-[12.5%] h-px bg-gradient-to-r from-[#A3E635]/15 via-[#A3E635]/45 to-[#A3E635]/15 pointer-events-none"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 relative z-10">
+              {WORKSPACE_STAGES.map((item, idx) => {
+                const Icon = item.icon;
+                return (
+                  <motion.article
+                    key={item.stage}
+                    initial={{ opacity: 0, y: 18 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: 0.15 }}
+                    transition={{
+                      duration: 0.45,
+                      delay: idx * 0.06,
+                      ease: EASE_OUT_EXPO,
+                    }}
+                    className="relative bg-[#0D110E] border border-white/10 hover:border-lime-400/45 rounded-2xl p-6 flex flex-col gap-4 transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="w-11 h-11 rounded-xl bg-[#050706] border border-lime-400/35 text-[#A3E635] flex items-center justify-center shrink-0">
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <span className="font-mono text-xs font-bold text-zinc-500 tabular-nums">
+                        {item.step}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h3 className="text-sm sm:text-base font-black tracking-wider text-[#A3E635] uppercase">
+                        {item.stage}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                        {item.description}
+                      </p>
+                    </div>
+                  </motion.article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Compact Google SMTP Setup Section (Immediately after Features, before Tutorial Guide) */}
+        <section
+          id="smtp-guide"
+          className="border-t border-white/10 bg-[#080B09]/80 py-10 sm:py-14"
+        >
+          <div className="max-w-6xl mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.2 }}
+              transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+              className="lg:col-span-5 space-y-4"
+            >
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#A3E635]">
+                Google SMTP Setup
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                Send official event passes from your own Gmail address.
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                Enable 2-Step Verification, generate a 16-character Google App Password, and save it in EventForm to automate confirmations and reminders directly from your Gmail.
+              </p>
+              <div className="space-y-2 text-xs text-zinc-300">
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#A3E635] shrink-0" />
+                  <span>
+                    Host: <strong className="font-mono text-white">smtp.gmail.com</strong> · Port{' '}
+                    <strong className="font-mono text-white">587</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-[#A3E635] shrink-0" />
+                  <span>Stored privately per user account for automated event emails</span>
+                </div>
+              </div>
+              <div className="pt-1">
+                <a
+                  href="https://myaccount.google.com/security"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] text-xs font-extrabold transition shadow-lg shadow-lime-400/15"
+                >
+                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open Google Security Settings</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              </div>
+            </motion.div>
+
+            {/* 4 Numbered Expandable Steps */}
+            <div className="lg:col-span-7 space-y-2.5">
+              {GOOGLE_SMTP_STEPS.map((item) => {
+                const isExpanded = activeSmtpStep === item.step;
+                return (
+                  <div
+                    key={item.step}
+                    className={`rounded-2xl bg-[#0D110E] border transition-colors overflow-hidden ${
+                      isExpanded
+                        ? 'border-[#A3E635]/60 shadow-lg shadow-lime-400/10'
+                        : 'border-white/10 hover:border-lime-400/30'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveSmtpStep(isExpanded ? null : item.step)}
+                      aria-expanded={isExpanded}
+                      className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-7 h-7 rounded-lg font-mono text-xs font-extrabold flex items-center justify-center shrink-0 tabular-nums ${
+                            isExpanded
+                              ? 'bg-[#A3E635] text-[#050706]'
+                              : 'bg-[#050706] border border-white/15 text-[#A3E635]'
+                          }`}
+                        >
+                          {item.step}
+                        </span>
+                        <span className="text-xs sm:text-sm font-bold text-white truncate">
+                          {item.title}
+                        </span>
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#A3E635] shrink-0 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {isExpanded && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-4 pb-4 pt-0.5 pl-14 text-xs text-zinc-400 leading-relaxed">
+                            {item.detail}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
         {/* Tutorial Guide Showcase Section */}
         <section
           id="walkthrough-video"
@@ -898,146 +1101,14 @@ export const HomePage: React.FC<HomePageProps> = ({
               viewport={{ once: true, amount: 0.12 }}
               transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
             >
-              <WalkthroughVideoPlayer />
-            </motion.div>
-          </div>
-        </section>
-
-        {/* Platform Capabilities Section */}
-        <section id="capabilities" className="max-w-6xl mx-auto px-4 sm:px-8 py-14 sm:py-20 space-y-10">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-            className="max-w-2xl space-y-2"
-          >
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#A3E635]">
-              Platform Architecture
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              Built for teams who demand clarity from registration to door check-in.
-            </h2>
-          </motion.div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {CAPABILITIES.map((cap, idx) => {
-              const Icon = cap.icon;
-              return (
-                <motion.article
-                  key={cap.num}
-                  initial={{ opacity: 0, y: 18 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  whileHover={{ y: -3 }}
-                  viewport={{ once: true, amount: 0.15 }}
-                  transition={{
-                    duration: 0.45,
-                    delay: idx * 0.05,
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  className={`${cap.span} bg-[#0D110E] border border-white/10 rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-5 hover:border-lime-400/40 transition-colors`}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-xs font-bold text-[#A3E635] tabular-nums">
-                        {cap.num}
-                      </span>
-                      <Icon className="w-5 h-5 text-[#A3E635]/80 shrink-0" />
-                    </div>
-                    <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-                      {cap.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                      {cap.summary}
-                    </p>
-                  </div>
-
-                  <p className="pt-4 border-t border-white/10 text-[11px] font-medium text-zinc-400">
-                    {cap.meta}
-                  </p>
-                </motion.article>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Google SMTP Setup Guide / FAQ Section */}
-        <section
-          id="smtp-guide"
-          className="border-t border-white/10 bg-[#080B09]/80 py-14 sm:py-20"
-        >
-          <div className="max-w-6xl mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.2 }}
-              transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-              className="lg:col-span-5 space-y-4"
+            <Suspense
+              fallback={
+                <div className="h-[340px] sm:h-[400px] w-full rounded-3xl bg-[#0D110E] border border-white/10 animate-pulse" />
+              }
             >
-              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#A3E635]">
-                Google SMTP Setup Checklist
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Send official event passes from your own Gmail address.
-              </h2>
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Random keys will not authenticate with Google mail servers. Instead, Google provides a free 16-character App Password inside your Google Security console that takes under two minutes to generate.
-              </p>
-              <div className="pt-2 space-y-2.5 text-xs text-zinc-300">
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-[#A3E635] shrink-0" />
-                  <span>
-                    Host: <strong className="font-mono text-white">smtp.gmail.com</strong> · Port{' '}
-                    <strong className="font-mono text-white">587</strong>
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Check className="w-4 h-4 text-[#A3E635] shrink-0" />
-                  <span>Stored exclusively per user inside an AES-256 encrypted vault</span>
-                </div>
-              </div>
-              <div className="pt-2">
-                <a
-                  href="https://myaccount.google.com/security"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 text-xs font-bold text-[#A3E635] hover:text-lime-300 underline underline-offset-4"
-                >
-                  <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                  <span>Open myaccount.google.com/security</span>
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                </a>
-              </div>
+              <WalkthroughVideoPlayer />
+            </Suspense>
             </motion.div>
-
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {GOOGLE_SMTP_STEPS.map((item, idx) => {
-                const isSelected = activeSmtpStep === item.step;
-                return (
-                  <motion.button
-                    type="button"
-                    key={item.step}
-                    onClick={() => setActiveSmtpStep(item.step)}
-                    initial={{ opacity: 0, y: 16 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    whileHover={{ y: -2 }}
-                    viewport={{ once: true, amount: 0.15 }}
-                    transition={{ duration: 0.45, delay: idx * 0.05, ease: EASE_OUT_EXPO }}
-                    className={`text-left bg-[#0D110E] rounded-2xl p-5 sm:p-6 space-y-2.5 transition-colors cursor-pointer border ${
-                      isSelected
-                        ? 'border-[#A3E635]/60 shadow-lg shadow-lime-400/10'
-                        : 'border-white/10 hover:border-lime-400/30'
-                    }`}
-                  >
-                    <span className="font-mono text-xs font-bold text-[#A3E635] tabular-nums block">
-                      Step {item.step}
-                    </span>
-                    <h3 className="text-sm sm:text-base font-bold text-white">{item.title}</h3>
-                    <p className="text-xs text-zinc-400 leading-relaxed">{item.detail}</p>
-                  </motion.button>
-                );
-              })}
-            </div>
           </div>
         </section>
 
@@ -1100,60 +1171,17 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="max-w-6xl mx-auto px-4 sm:px-8">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10 pb-10 border-b border-white/10">
             {/* Col 1: Brand & Identity */}
-            <div className="lg:col-span-5 space-y-4">
+            <div className="sm:col-span-2 lg:col-span-5 space-y-4">
               <BrandLogo variant="dark" size="md" />
-              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-sm">
-                Register. Participate. Be Part. Dynamic event forms, automated QR verification passes, and encrypted Google SMTP delivery built with strict workspace isolation.
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-md">
+                Register. Participate. Be Part. Dynamic event forms, automated QR verification passes, and private Google SMTP delivery built with strict workspace isolation.
               </p>
             </div>
 
-            {/* Col 2: Platform Features */}
-            <div className="hidden sm:block lg:col-span-2 space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-white">Platform</p>
-              <ul className="space-y-2 text-xs">
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('capabilities')}
-                    className="hover:text-[#A3E635] transition-colors cursor-pointer text-left"
-                  >
-                    Form Builder
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('smtp-guide')}
-                    className="hover:text-[#A3E635] transition-colors cursor-pointer text-left"
-                  >
-                    Google SMTP Setup
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={onOpenPortal}
-                    className="hover:text-[#A3E635] transition-colors cursor-pointer text-left"
-                  >
-                    Attendee Pass Portal
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('walkthrough-video')}
-                    className="hover:text-[#A3E635] transition-colors cursor-pointer text-left"
-                  >
-                    Tutorial Guide
-                  </button>
-                </li>
-              </ul>
-            </div>
-
-            {/* Col 3: Support & Contact */}
-            <div className="lg:col-span-3 space-y-3">
+            {/* Col 2: Support & Help */}
+            <div className="lg:col-span-4 space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-white">Support & Help</p>
-              <ul className="space-y-2 text-xs">
+              <ul className="space-y-2.5 text-xs">
                 <li>
                   <button
                     type="button"
@@ -1167,14 +1195,23 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <span>Submit Support Ticket</span>
                   </button>
                 </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={onOpenPortal}
+                    className="hover:text-[#A3E635] transition-colors cursor-pointer text-left"
+                  >
+                    Attendee Pass Portal
+                  </button>
+                </li>
                 <li className="text-zinc-400 text-[11px] leading-relaxed">
                   Support team reviews all inquiries securely.
                 </li>
               </ul>
             </div>
 
-            {/* Col 4: Legal & Account */}
-            <div className="lg:col-span-2 space-y-3">
+            {/* Col 3: Legal & Account */}
+            <div className="lg:col-span-3 space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-white">Legal & Account</p>
               <ul className="space-y-2 text-xs">
                 <li>
@@ -1324,7 +1361,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                     >
                       <option value="smtp_email">Google SMTP & Email</option>
                       <option value="form_builder">Form Builder & Links</option>
-                      <option value="account_security">PIN Lock & Security</option>
+                      <option value="account_security">Account & Access</option>
                       <option value="checkin_passes">Check-In & QR Passes</option>
                       <option value="bug_other">General Bug / Other</option>
                     </select>
@@ -1467,16 +1504,16 @@ export const HomePage: React.FC<HomePageProps> = ({
                         <span>Workspace Ownership &amp; Tenant Isolation</span>
                       </h4>
                       <p className="text-zinc-400">
-                        Each workspace owner is granted isolated access to their events, guest rosters, and form questions. You are responsible for safeguarding your login credentials and personal Workspace PIN. Unauthorized sharing or extraction of attendee personally identifiable information (PII) is strictly prohibited.
+                        Each workspace owner is granted isolated access to their events, guest rosters, and form questions. You are responsible for safeguarding your workspace access credentials. Unauthorized sharing or extraction of attendee personally identifiable information (PII) is strictly prohibited.
                       </p>
                     </section>
                     <section className="p-4 rounded-xl bg-[#050706] border border-white/10 space-y-1.5">
                       <h4 className="font-bold text-white text-sm flex items-center gap-2">
                         <span className="font-mono text-[#A3E635]">03.</span>
-                        <span>Google SMTP &amp; Email Vault Responsibilities</span>
+                        <span>Google SMTP &amp; Email Responsibilities</span>
                       </h4>
                       <p className="text-zinc-400">
-                        When connecting your Gmail App Password for transactional pass dispatch, you verify that you hold authorization to send messages from that address. Credentials stored in your account settings are encrypted and used solely for dispatching requested passes and reminder notices.
+                        When connecting your Gmail App Password for transactional pass dispatch, you verify that you hold authorization to send messages from that address. Credentials stored in your account settings are protected and used solely for dispatching requested passes and reminder notices.
                       </p>
                     </section>
                     <section className="p-4 rounded-xl bg-[#050706] border border-white/10 space-y-1.5">
@@ -1516,10 +1553,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                     <section className="p-4 rounded-xl bg-[#050706] border border-white/10 space-y-1.5">
                       <h4 className="font-bold text-white text-sm flex items-center gap-2">
                         <span className="font-mono text-[#A3E635]">03.</span>
-                        <span>AES-256 Vault Encryption</span>
+                        <span>Private Credential Storage</span>
                       </h4>
                       <p className="text-zinc-400">
-                        Private outgoing SMTP credentials (such as Google 16-character App Passwords) and workspace screen lock PINs are protected with client-side hashing and encrypted storage.
+                        Private outgoing SMTP credentials (such as Google 16-character App Passwords) and workspace access preferences are stored privately inside your isolated account settings.
                       </p>
                     </section>
                     <section className="p-4 rounded-xl bg-[#050706] border border-white/10 space-y-1.5">

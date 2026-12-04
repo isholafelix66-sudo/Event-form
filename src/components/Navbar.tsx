@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { UserRole, SiteSettings } from '../types';
-import { UNIVERSAL_ADMIN_EMAIL, dbService } from '../services/db';
+import { UserRole, SiteSettings, GlobalNotification } from '../types';
+import { dbService } from '../services/db';
 import {
   Users,
   QrCode,
@@ -14,15 +14,16 @@ import {
   ChevronDown,
   UserCheck,
   Check,
+  CheckCheck,
   Lock,
   HelpCircle,
   LogOut,
-  User as UserIcon,
   Menu,
   X,
   LifeBuoy,
   Bell,
-  Zap,
+  Megaphone,
+  User as UserIcon,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
@@ -32,6 +33,7 @@ interface NavbarProps {
   currentRole: UserRole;
   onRoleChange: (role: UserRole) => void;
   userEmail: string;
+  notificationUid?: string;
   userDisplayName?: string;
   onOpenPublicLink: (slug: string) => void;
   forms: { id: string; slug: string; title: string }[];
@@ -51,6 +53,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentRole,
   onRoleChange,
   userEmail,
+  notificationUid,
   userDisplayName,
   onOpenPublicLink,
   forms,
@@ -64,7 +67,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [updates, setUpdates] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<GlobalNotification[]>([]);
+  const [readIds, setReadIds] = useState<string[]>([]);
   const [publicFormsExpanded, setPublicFormsExpanded] = useState(false);
   const [rolesExpanded, setRolesExpanded] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -108,9 +112,37 @@ export const Navbar: React.FC<NavbarProps> = ({
     return source.slice(0, 2).toUpperCase();
   };
 
+  const effectiveNotificationUid = (notificationUid || userEmail || 'guest').trim();
+
   useEffect(() => {
-    dbService.getPlatformUpdates().then((res) => setUpdates(res)).catch(() => {});
-  }, []);
+    const unsubNotifs = dbService.subscribeGlobalNotifications(
+      (list) => setNotifications(list),
+      false
+    );
+    const unsubReads = dbService.subscribeUserNotificationReads(
+      effectiveNotificationUid,
+      (ids) => setReadIds(Array.from(ids))
+    );
+    return () => {
+      unsubNotifs();
+      unsubReads();
+    };
+  }, [effectiveNotificationUid]);
+
+  const unreadCount = notifications.filter((n) => !readIds.includes(n.id)).length;
+
+  const handleMarkRead = async (id: string) => {
+    if (!effectiveNotificationUid || readIds.includes(id)) return;
+    await dbService.markGlobalNotificationRead(effectiveNotificationUid, id);
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!effectiveNotificationUid || notifications.length === 0) return;
+    await dbService.markAllGlobalNotificationsRead(
+      effectiveNotificationUid,
+      notifications.map((n) => n.id)
+    );
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -188,62 +220,130 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </span>
               )}
 
-              {/* Notifications / Updates Bell */}
+              {/* Notifications / Global Announcements Bell */}
               <div className="relative" ref={notifRef}>
                 <button
                   type="button"
                   onClick={() => setNotificationsOpen((prev) => !prev)}
-                  title="Updates & Announcements"
-                  aria-label="Updates and Announcements"
+                  title="Notifications & Announcements"
+                  aria-label="Notifications and Announcements"
                   className="relative w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 transition flex items-center justify-center cursor-pointer"
                 >
                   <Bell className="w-4 h-4 text-zinc-200" />
-                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-[#A3E635] shadow-[0_0_8px_#A3E635]" />
+                  {unreadCount > 0 && (
+                    <span
+                      data-testid="notification-unread-badge"
+                      className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#A3E635] text-[#050706] text-[10px] font-black flex items-center justify-center shadow-md tabular-nums"
+                    >
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
                 </button>
 
                 <AnimatePresence>
                   {notificationsOpen && (
                     <motion.div
-                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 8 }}
                       transition={{ duration: 0.16 }}
-                      className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-[#0D110E] border border-white/15 rounded-2xl shadow-2xl p-4 z-50 space-y-3"
+                      className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-16 sm:top-auto sm:mt-2 sm:w-96 bg-[#0D110E] border border-lime-400/25 rounded-2xl shadow-2xl p-4 z-50 space-y-3"
                     >
-                      <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2.5 gap-2">
                         <div className="flex items-center gap-2 text-xs font-black text-[#A3E635] uppercase tracking-wider">
-                          <Zap className="w-3.5 h-3.5" />
-                          <span>Platform Updates</span>
+                          <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Notifications</span>
+                          {unreadCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#A3E635] text-[#050706] text-[10px] font-black tabular-nums">
+                              {unreadCount} unread
+                            </span>
+                          )}
                         </div>
-                        <span className="text-[10px] font-mono text-zinc-400">
-                          {updates[0]?.version || 'v2.6.0'}
-                        </span>
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleMarkAllRead}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#A3E635] hover:text-lime-300 transition cursor-pointer shrink-0"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5" />
+                            <span>Mark all read</span>
+                          </button>
+                        )}
                       </div>
 
-                      <div className="space-y-2 max-h-60 overflow-y-auto">
-                        {updates.length === 0 ? (
-                          <div className="text-xs text-zinc-400 py-4 text-center">
-                            All systems operational.
+                      <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                        {notifications.length === 0 ? (
+                          <div className="text-xs text-zinc-400 py-6 text-center">
+                            No notifications published right now.
                           </div>
                         ) : (
-                          updates.slice(0, 3).map((u) => (
-                            <div
-                              key={u.id}
-                              className="p-2.5 rounded-xl bg-black/50 border border-white/10 space-y-1"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-white truncate">
-                                  {u.title}
-                                </span>
-                                <span className="text-[10px] font-mono text-[#A3E635] shrink-0">
-                                  {u.date}
-                                </span>
+                          notifications.map((n) => {
+                            const isRead = readIds.includes(n.id);
+                            const typeLabel =
+                              n.type === 'alert'
+                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                : n.type === 'maintenance'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : n.type === 'feature'
+                                ? 'bg-[#A3E635]/15 text-[#A3E635] border-[#A3E635]/35'
+                                : 'bg-white/10 text-zinc-200 border-white/15';
+
+                            return (
+                              <div
+                                key={n.id}
+                                onClick={() => handleMarkRead(n.id)}
+                                className={`p-3 rounded-xl border space-y-1.5 transition cursor-pointer ${
+                                  isRead
+                                    ? 'bg-black/45 border-white/10 opacity-75 hover:opacity-100'
+                                    : 'bg-[#A3E635]/10 border-[#A3E635]/40'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    {!isRead && (
+                                      <span className="w-2 h-2 rounded-full bg-[#A3E635] shrink-0" />
+                                    )}
+                                    <span className="text-xs font-bold text-white truncate">
+                                      {n.title}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold uppercase tracking-wider shrink-0 ${typeLabel}`}
+                                  >
+                                    {n.type}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-300 leading-relaxed whitespace-pre-line">
+                                  {n.message}
+                                </p>
+                                <div className="flex items-center justify-between pt-1 text-[10px] text-zinc-400">
+                                  <span>
+                                    {new Date(n.updatedAt || n.createdAt).toLocaleDateString('en-US', {
+                                      month: 'short',
+                                      day: 'numeric',
+                                      year: 'numeric',
+                                    })}
+                                  </span>
+                                  {!isRead ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleMarkRead(n.id);
+                                      }}
+                                      className="font-bold text-[#A3E635] hover:underline cursor-pointer"
+                                    >
+                                      Mark read
+                                    </button>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-zinc-500">
+                                      <Check className="w-3 h-3" /> Read
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                              <p className="text-[11px] text-zinc-400 line-clamp-2 leading-relaxed">
-                                {u.description}
-                              </p>
-                            </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
 
@@ -546,22 +646,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                     Lock Universal Admin Session
                   </button>
                 )}
-
-                {!isUniversalAdmin &&
-                  userEmail.trim().toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
-                  onRequestAdminUnlock && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onRequestAdminUnlock();
-                      }}
-                      className="w-full py-2.5 px-4 bg-lime-400/15 hover:bg-lime-400/25 text-[#A3E635] border border-lime-400/30 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Lock className="w-3.5 h-3.5 text-[#A3E635]" />
-                      Open Universal Admin Gateway
-                    </button>
-                  )}
 
                 {!isUniversalAdmin && !isRoleRestricted && hasUserLockPin && onLockWorkspace && (
                   <button

@@ -12,6 +12,7 @@ import { answerFromKnowledgeBaseUniversal } from '../src/services/aiHelpDeskEngi
 import {
   ServerStoreManager,
   ServerUserRecord,
+  ServerGlobalNotification,
   INITIAL_ADMIN_PASSCODE_HASH,
   hashSecretScrypt,
   verifySecretScrypt,
@@ -1356,7 +1357,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       emailVerified: false,
       passwordHash: hashSecretScrypt(password),
       hasPassword: true,
-      credentialLabel: 'Encrypted Password (scrypt)',
+      credentialLabel: 'Encrypted Password',
       loginCount: 1,
       lastLoginProvider: 'email',
       createdAt: now,
@@ -2288,6 +2289,291 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
       return res.status(500).json({ success: false, error: errorMessage });
     }
+  });
+
+  // 7. Global Platform Notifications & Per-User Read Status
+  const VALID_NOTIF_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+  const VALID_NOTIF_TYPES = new Set(['announcement', 'feature', 'maintenance', 'alert']);
+
+  async function collectMergedNotifications(includeDrafts: boolean): Promise<ServerGlobalNotification[]> {
+    const map = new Map<string, ServerGlobalNotification>();
+    for (const n of Object.values(serverStore.platformData.globalNotifications || {})) {
+      if (n && n.id) {
+        map.set(n.id, n);
+      }
+    }
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection('global_notifications').get();
+        snap.docs.forEach((d: any) => {
+          const data = d.data() as ServerGlobalNotification;
+          if (data && (data.id || d.id)) {
+            const id = data.id || d.id;
+            map.set(id, { ...data, id });
+          }
+        });
+      } catch {
+        // Starter Tier fallback: encrypted server store remains authoritative
+      }
+    }
+    return Array.from(map.values())
+      .filter((n) => includeDrafts || n.published === true)
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt || 0).getTime() -
+          new Date(a.updatedAt || a.createdAt || 0).getTime()
+      );
+  }
+
+  app.get('/api/notifications', async (req, res) => {
+    const caller = await verifyCaller(req);
+    const includeDrafts = req.query.includeDrafts === 'true' && Boolean(caller?.isUniversalAdmin);
+    const notifications = await collectMergedNotifications(includeDrafts);
+
+    const readSet = new Set<string>();
+    if (caller) {
+      const storedReads = serverStore.platformData.notificationReads?.[caller.uid] || {};
+      Object.keys(storedReads).forEach((id) => readSet.add(id));
+      if (adminDb) {
+        try {
+          const readSnap = await adminDb
+            .collection('users')
+            .doc(caller.uid)
+            .collection('notification_reads')
+            .get();
+          readSnap.docs.forEach((d: any) => {
+            const data = d.data();
+            readSet.add(data?.notificationId || d.id);
+          });
+        } catch {
+          // Starter Tier fallback handled by serverStore + client Firestore
+        }
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      notifications,
+      readIds: Array.from(readSet),
+    });
+  });
+
+  app.post('/api/notifications/read-all', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required to update read status.' });
+    }
+
+    const notifications = await collectMergedNotifications(caller.isUniversalAdmin);
+    const requestedIds = Array.isArray(req.body?.ids)
+      ? req.body.ids.filter((id: any) => typeof id === 'string' && VALID_NOTIF_ID_RE.test(id))
+      : notifications.map((n) => n.id);
+
+    const now = new Date().toISOString();
+    if (!serverStore.platformData.notificationReads[caller.uid]) {
+      serverStore.platformData.notificationReads[caller.uid] = {};
+    }
+    for (const id of requestedIds) {
+      serverStore.platformData.notificationReads[caller.uid][id] = now;
+      if (adminDb) {
+        adminDb
+          .collection('users')
+          .doc(caller.uid)
+          .collection('notification_reads')
+          .doc(id)
+          .set({ notificationId: id, userId: caller.uid, readAt: now })
+          .catch(() => {});
+      }
+    }
+    serverStore.persistPlatformData();
+
+    return res.status(200).json({
+      success: true,
+      readIds: Object.keys(serverStore.platformData.notificationReads[caller.uid]),
+    });
+  });
+
+  app.post('/api/notifications/:id/read', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required to update read status.' });
+    }
+    const { id } = req.params;
+    if (!VALID_NOTIF_ID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid notification ID.' });
+    }
+    const now = new Date().toISOString();
+    if (!serverStore.platformData.notificationReads[caller.uid]) {
+      serverStore.platformData.notificationReads[caller.uid] = {};
+    }
+    serverStore.platformData.notificationReads[caller.uid][id] = now;
+    serverStore.persistPlatformData();
+
+    if (adminDb) {
+      adminDb
+        .collection('users')
+        .doc(caller.uid)
+        .collection('notification_reads')
+        .doc(id)
+        .set({ notificationId: id, userId: caller.uid, readAt: now })
+        .catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, notificationId: id, readAt: now });
+  });
+
+  app.get('/api/admin/notifications', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const notifications = await collectMergedNotifications(true);
+    return res.status(200).json({ success: true, notifications });
+  });
+
+  app.post('/api/admin/notifications', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+
+    const rawId = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+    const id = rawId && VALID_NOTIF_ID_RE.test(rawId)
+      ? rawId
+      : `notif-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 200) : '';
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : '';
+    const rawType = typeof req.body?.type === 'string' ? req.body.type.trim() : 'announcement';
+    const type = (VALID_NOTIF_TYPES.has(rawType) ? rawType : 'announcement') as ServerGlobalNotification['type'];
+    const published = typeof req.body?.published === 'boolean' ? req.body.published : true;
+
+    if (!title || !message) {
+      return res.status(400).json({ success: false, error: 'Notification title and message are required.' });
+    }
+
+    const existing = serverStore.platformData.globalNotifications[id];
+    const now = new Date().toISOString();
+    const record: ServerGlobalNotification = {
+      id,
+      title,
+      message,
+      type,
+      published,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+      createdBy: existing?.createdBy || caller.email || UNIVERSAL_ADMIN_EMAIL,
+    };
+
+    serverStore.platformData.globalNotifications[id] = record;
+    serverStore.persistPlatformData();
+
+    if (adminDb) {
+      await adminDb.collection('global_notifications').doc(id).set(record).catch(() => {});
+    }
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: existing ? 'NOTIFICATION_UPDATED' : 'NOTIFICATION_CREATED',
+      category: 'security',
+      targetId: id,
+      details: `${existing ? 'Updated' : 'Created'} global notification "${title}" (${published ? 'Published' : 'Draft'}).`,
+    });
+
+    return res.status(200).json({ success: true, notification: record });
+  });
+
+  app.put('/api/admin/notifications/:id', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const { id } = req.params;
+    if (!VALID_NOTIF_ID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid notification ID.' });
+    }
+
+    const existing = serverStore.platformData.globalNotifications[id];
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 200) : existing?.title || '';
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 2000) : existing?.message || '';
+    const rawType = typeof req.body?.type === 'string' ? req.body.type.trim() : (existing?.type || 'announcement');
+    const type = (VALID_NOTIF_TYPES.has(rawType) ? rawType : 'announcement') as ServerGlobalNotification['type'];
+    const published = typeof req.body?.published === 'boolean' ? req.body.published : Boolean(existing?.published);
+
+    if (!title || !message) {
+      return res.status(400).json({ success: false, error: 'Notification title and message are required.' });
+    }
+
+    const now = new Date().toISOString();
+    const record: ServerGlobalNotification = {
+      id,
+      title,
+      message,
+      type,
+      published,
+      createdAt: existing?.createdAt || (typeof req.body?.createdAt === 'string' ? req.body.createdAt.slice(0, 64) : now),
+      updatedAt: now,
+      createdBy: existing?.createdBy || caller.email || UNIVERSAL_ADMIN_EMAIL,
+    };
+
+    serverStore.platformData.globalNotifications[id] = record;
+    serverStore.persistPlatformData();
+
+    if (adminDb) {
+      await adminDb.collection('global_notifications').doc(id).set(record).catch(() => {});
+    }
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'NOTIFICATION_UPDATED',
+      category: 'security',
+      targetId: id,
+      details: `Updated global notification "${title}" (${published ? 'Published' : 'Draft'}).`,
+    });
+
+    return res.status(200).json({ success: true, notification: record });
+  });
+
+  app.delete('/api/admin/notifications/:id', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const { id } = req.params;
+    if (!VALID_NOTIF_ID_RE.test(id)) {
+      return res.status(400).json({ success: false, error: 'Invalid notification ID.' });
+    }
+
+    const existing = serverStore.platformData.globalNotifications[id];
+    delete serverStore.platformData.globalNotifications[id];
+    for (const reads of Object.values(serverStore.platformData.notificationReads || {})) {
+      if (reads && reads[id]) {
+        delete reads[id];
+      }
+    }
+    serverStore.persistPlatformData();
+
+    if (adminDb) {
+      await adminDb.collection('global_notifications').doc(id).delete().catch(() => {});
+    }
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'NOTIFICATION_DELETED',
+      category: 'security',
+      targetId: id,
+      details: `Deleted global notification "${existing?.title || id}".`,
+    });
+
+    return res.status(200).json({ success: true });
   });
 
   return app;

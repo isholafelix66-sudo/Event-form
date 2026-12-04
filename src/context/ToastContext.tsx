@@ -39,17 +39,15 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`pointer-events-auto rounded-2xl p-4 shadow-xl border backdrop-blur-md transition-all duration-300 animate-in slide-in-from-bottom-5 fade-in relative overflow-hidden ${
-              toast.type === 'success'
-                ? 'bg-slate-900/95 text-white border-slate-700/60'
-                : toast.type === 'error'
-                ? 'bg-rose-950/95 text-rose-100 border-rose-800/80'
-                : 'bg-[#0D110E]/95 text-lime-100 border-lime-500/40'
+            className={`pointer-events-auto rounded-2xl p-4 shadow-2xl border backdrop-blur-md transition-all duration-300 animate-in slide-in-from-bottom-5 fade-in relative overflow-hidden ${
+              toast.type === 'error'
+                ? 'bg-[#160B0E]/95 text-rose-100 border-rose-500/45'
+                : 'bg-[#0D110E]/95 text-white border-[#A3E635]/40'
             }`}
           >
             <div className="flex items-start gap-3">
               {toast.type === 'success' && (
-                <div className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">
+                <div className="w-6 h-6 rounded-full bg-[#A3E635]/20 text-[#A3E635] flex items-center justify-center shrink-0 mt-0.5">
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
               )}
@@ -66,11 +64,11 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
               <div className="flex-1 min-w-0 pr-2">
                 {toast.title && (
-                  <div className="text-xs font-bold leading-tight tracking-tight mb-0.5">
+                  <div className="text-xs font-extrabold leading-tight tracking-tight mb-0.5 text-[#A3E635]">
                     {toast.title}
                   </div>
                 )}
-                <div className="text-xs font-medium opacity-90 leading-relaxed">
+                <div className="text-xs font-medium text-zinc-100 leading-relaxed">
                   {toast.message}
                 </div>
               </div>
@@ -78,7 +76,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
               <button
                 type="button"
                 onClick={() => removeToast(toast.id)}
-                className="text-gray-400 hover:text-white transition p-1 rounded-lg cursor-pointer shrink-0"
+                className="text-zinc-400 hover:text-white transition p-1 rounded-lg cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -88,11 +86,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/10">
               <div
                 className={`h-full animate-[toastProgress_3s_linear_forwards] ${
-                  toast.type === 'success'
-                    ? 'bg-emerald-400'
-                    : toast.type === 'error'
-                    ? 'bg-rose-400'
-                    : 'bg-[#A3E635]'
+                  toast.type === 'error' ? 'bg-rose-400' : 'bg-[#A3E635]'
                 }`}
                 style={{
                   animation: 'toastCountdown 3s linear forwards',

@@ -46,6 +46,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
 
   // Selected Dependent Ticket Modal State
   const [viewingTicketResponse, setViewingTicketResponse] = useState<FormResponse | null>(null);
+  const [depToDelete, setDepToDelete] = useState<FormResponse | null>(null);
 
   useEffect(() => {
     const quickCode = sessionStorage.getItem('eventform_quick_code');
@@ -171,10 +172,17 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
     }
   };
 
-  const handleDeleteDependent = async (depId: string) => {
-    if (!window.confirm('Are you sure you want to remove this additional attendee?')) return;
-    await dbService.deleteResponse(depId);
-    setDependents((prev) => prev.filter((d) => d.id !== depId));
+  const handleDeleteDependent = (depId: string) => {
+    const target = dependents.find((d) => d.id === depId) || null;
+    if (target) setDepToDelete(target);
+  };
+
+  const confirmDeleteDependent = async () => {
+    if (!depToDelete) return;
+    const id = depToDelete.id;
+    setDepToDelete(null);
+    await dbService.deleteResponse(id);
+    setDependents((prev) => prev.filter((d) => d.id !== id));
     showToast('Additional attendee removed successfully.', 'info');
   };
 
@@ -597,6 +605,39 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
                 form={eventForm}
                 onClose={() => setViewingTicketResponse(null)}
               />
+            </div>
+          </div>
+        )}
+        {/* Confirm Remove Dependent Modal */}
+        {depToDelete && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
+            <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div className="text-center space-y-1.5">
+                <h3 className="text-lg font-black text-white">Remove Additional Attendee?</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Are you sure you want to remove{' '}
+                  <strong className="text-[#A3E635]">"{depToDelete.fullName}"</strong> ({depToDelete.reference}) from your group?
+                </p>
+              </div>
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDepToDelete(null)}
+                  className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteDependent}
+                  className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Yes, Remove
+                </button>
+              </div>
             </div>
           </div>
         )}

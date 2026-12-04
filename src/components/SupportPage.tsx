@@ -45,7 +45,7 @@ interface SupportPageProps {
 const CATEGORIES = [
   { id: 'smtp_email', label: 'SMTP & Email Delivery' },
   { id: 'form_builder', label: 'Form Builder & Public Links' },
-  { id: 'account_security', label: 'PIN Lock & Account Security' },
+  { id: 'account_security', label: 'Account & Access' },
   { id: 'checkin_passes', label: 'QR Check-In & Attendee Passes' },
   { id: 'bug_other', label: 'General Bug / Other Issue' },
 ];
@@ -292,7 +292,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                           t.status === 'open'
                             ? 'bg-amber-100 text-amber-800'
                             : t.status === 'in_progress'
-                            ? 'bg-sky-100 text-sky-800'
+                            ? 'bg-lime-100 text-lime-900 border border-lime-300'
                             : t.status === 'resolved'
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-gray-100 text-gray-600'
@@ -365,27 +365,29 @@ export const SupportPage: React.FC<SupportPageProps> = ({
       {selectedTicket && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
           <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-lime-200 space-y-5"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-[#0D110E] text-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl border border-lime-400/25 space-y-5"
           >
             <div>
-              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-lime-100 text-lime-800 border border-lime-200 mb-2">
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-[#A3E635]/15 text-[#A3E635] border border-[#A3E635]/35 mb-2">
                 Universal Administrator Resolution
               </span>
-              <h3 className="text-lg font-black text-gray-900">{selectedTicket.subject}</h3>
-              <p className="text-xs text-gray-500 mt-1">From: {selectedTicket.ownerName} ({selectedTicket.ownerEmail})</p>
+              <h3 className="text-lg font-black text-white">{selectedTicket.subject}</h3>
+              <p className="text-xs text-zinc-400 mt-1">
+                From: {selectedTicket.ownerName} ({selectedTicket.ownerEmail})
+              </p>
             </div>
 
             <form onSubmit={handleAdminUpdateTicket} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider mb-1.5">
                   Ticket Status
                 </label>
                 <select
                   value={replyStatus}
                   onChange={(e) => setReplyStatus(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
+                  className="w-full px-3.5 py-2.5 bg-[#050706] border border-white/15 rounded-xl text-xs font-bold text-white focus:outline-none focus:border-[#A3E635]"
                 >
                   <option value="open">Open</option>
                   <option value="in_progress">In Progress</option>
@@ -395,7 +397,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-bold text-zinc-300 uppercase tracking-wider mb-1.5">
                   Admin Response / Resolution Note
                 </label>
                 <textarea
@@ -403,7 +405,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                   onChange={(e) => setAdminReplyText(e.target.value)}
                   rows={4}
                   placeholder="Provide guidance or note bug fix confirmation..."
-                  className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
+                  className="w-full px-3.5 py-2.5 bg-[#050706] border border-white/15 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635]"
                   required
                 />
               </div>
@@ -412,7 +414,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedTicket(null)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                  className="px-4 py-2 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
                 >
                   Cancel
                 </button>

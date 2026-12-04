@@ -559,10 +559,13 @@ export const PublicForm: React.FC<PublicFormProps> = ({
 
           <div className="p-6 sm:p-8">
             <div className="flex flex-wrap items-center gap-2 mb-3">
-              <span className="px-3.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-[#A3E635] text-[#050706] shadow-sm">
+              <span
+                className="px-3.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider shadow-sm"
+                style={{ backgroundColor: primaryColor, color: primaryTextColor }}
+              >
                 Official Event Registration
               </span>
-              {isUniversalWorshipEvent && form.eventDate && (
+              {!isPreview && form.eventDate && (
                 <DaysToEventCounter eventDate={form.eventDate} variant="header" />
               )}
               <span className="text-xs text-gray-400 font-semibold flex items-center gap-1 ml-auto">
@@ -643,7 +646,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               return (
                 <div
                   key={q.id}
-                  className="bg-white rounded-3xl p-6 border-l-6 border-[#A3E635] shadow-sm border border-lime-200/80 my-6"
+                  className="bg-white rounded-3xl p-6 border-l-6 shadow-sm border border-lime-200/80 my-6"
+                  style={{ borderLeftColor: primaryColor }}
                 >
                   <h3 className="text-lg font-black text-gray-900 tracking-tight">{q.title}</h3>
                   {q.description && (
@@ -956,7 +960,8 @@ export const PublicForm: React.FC<PublicFormProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold text-sm rounded-2xl shadow-lg shadow-lime-400/35 transition cursor-pointer disabled:opacity-50 active:scale-95 shrink-0"
+              style={{ backgroundColor: primaryColor, color: primaryTextColor }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 hover:brightness-95 font-extrabold text-sm rounded-2xl shadow-lg shadow-lime-400/35 transition cursor-pointer disabled:opacity-50 active:scale-95 shrink-0"
             >
               {submitting ? (
                 <>

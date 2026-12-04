@@ -155,8 +155,8 @@ const CHAPTERS: WalkthroughChapter[] = [
   {
     id: 'checkin_pin',
     number: '06',
-    title: 'Live Check-In Desk, Exports & Workspace PIN Lock',
-    shortTitle: 'Check-In & PIN',
+    title: 'Live Check-In Desk, Exports & Workspace Isolation',
+    shortTitle: 'Check-In & Exports',
     startSec: 165,
     endSec: 200,
     captions: [
@@ -170,7 +170,7 @@ const CHAPTERS: WalkthroughChapter[] = [
       },
       {
         atSec: 188,
-        text: 'Finally, set a personal Workspace Lock PIN (4–8 chars) & Auto-Lock Timeout in Account Settings to secure your screen.',
+        text: 'Your workspace data stays privately partitioned to your account with live check-in counts and instant export downloads.',
       },
     ],
   },
@@ -621,7 +621,7 @@ export const WalkthroughVideoPlayer: React.FC = () => {
                     </div>
                     <span className="text-[11px] font-mono text-[#A3E635] inline-flex items-center gap-1">
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      {chapterProgress > 0.55 ? 'SMTP Verified' : 'AES-256 Vault'}
+                      {chapterProgress > 0.55 ? 'SMTP Verified' : 'Private Sender'}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-[11px]">
@@ -672,12 +672,12 @@ export const WalkthroughVideoPlayer: React.FC = () => {
                   </div>
                   <div className="p-3 rounded-lg bg-[#050706] border border-white/10 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                      <KeyRound className="w-4 h-4 text-[#A3E635]" />
-                      <span>Workspace Lock PIN</span>
+                      <ShieldCheck className="w-4 h-4 text-[#A3E635]" />
+                      <span>Isolated Event Workspace</span>
                     </div>
-                    <div className="text-[11px] text-zinc-400 font-mono">PIN: •••• (SHA-256)</div>
+                    <div className="text-[11px] text-zinc-400 font-mono">Per-Account Data Partition</div>
                     <div className="text-[11px] text-lime-300 font-semibold inline-flex items-center gap-1">
-                      <Lock className="w-3.5 h-3.5" /> Auto-Lock: 10 min idle
+                      <Check className="w-3.5 h-3.5" /> Real-Time Check-In Ready
                     </div>
                   </div>
                 </motion.div>

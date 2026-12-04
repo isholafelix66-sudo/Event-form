@@ -244,3 +244,22 @@ export interface ChatHistoryItem {
   role: 'user' | 'model';
   parts: Array<{ text: string }>;
 }
+
+export type GlobalNotificationType = 'announcement' | 'feature' | 'maintenance' | 'alert';
+
+export interface GlobalNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: GlobalNotificationType;
+  published: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy?: string;
+}
+
+export interface NotificationReadRecord {
+  notificationId: string;
+  userId: string;
+  readAt: string;
+}

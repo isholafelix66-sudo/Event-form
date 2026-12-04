@@ -82,7 +82,7 @@ const PRESET_BANNERS = [
 ];
 
 const THEME_COLORS = [
-  { name: 'Electric Lime', hex: '#A3E635' },
+  { name: 'Electric Green', hex: '#A3E635' },
   { name: 'Emerald Green', hex: '#059669' },
   { name: 'Forest Lime', hex: '#4d7c0f' },
   { name: 'Sunset Amber', hex: '#d97706' },
@@ -127,7 +127,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
     eventLocation: 'City Convention Centre, Main Hall',
     coverImage: PRESET_BANNERS[0].url,
     themeColor: '#A3E635',
-    accentColor: '#fbbf24',
+    accentColor: '#A3E635',
     confirmationMessage: 'Thank you for registering! Your delegate pass has been generated.',
     ownerId: ownerId || 'admin-1',
     ownerEmail: ownerEmail || '',
@@ -931,8 +931,8 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   {/* Visual preview for Yes/No */}
                   {q.type === 'yes_no' && (
                     <div className="flex gap-2 text-xs">
-                      <span className="px-3 py-1.5 bg-slate-100 text-gray-700 rounded-xl font-semibold">Yes</span>
-                      <span className="px-3 py-1.5 bg-slate-100 text-gray-700 rounded-xl font-semibold">No</span>
+                      <span className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-xl font-semibold">Yes</span>
+                      <span className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded-xl font-semibold">No</span>
                     </div>
                   )}
 
@@ -1155,15 +1155,17 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   <button
                     key={tc.hex}
                     type="button"
-                    onClick={() => updateFormState((prev) => ({ ...prev, themeColor: tc.hex }))}
+                    onClick={() => updateFormState((prev) => ({ ...prev, themeColor: tc.hex, accentColor: tc.hex }))}
                     className={`w-9 h-9 rounded-full flex items-center justify-center transition transform cursor-pointer ${
-                      form.themeColor === tc.hex ? 'ring-3 ring-offset-2 ring-lime-500 scale-110' : 'hover:scale-105'
+                      (form.themeColor || '#A3E635').toUpperCase() === tc.hex.toUpperCase()
+                        ? 'ring-3 ring-offset-2 ring-lime-500 scale-110'
+                        : 'hover:scale-105'
                     }`}
                     style={{ backgroundColor: tc.hex }}
                     title={tc.name}
                   >
-                    {form.themeColor === tc.hex && (
-                      <Check className={`w-4 h-4 ${tc.hex === '#A3E635' ? 'text-[#050706]' : 'text-white'}`} />
+                    {(form.themeColor || '#A3E635').toUpperCase() === tc.hex.toUpperCase() && (
+                      <Check className={`w-4 h-4 ${tc.hex.toUpperCase() === '#A3E635' ? 'text-[#050706]' : 'text-white'}`} />
                     )}
                   </button>
                 ))}
@@ -1171,8 +1173,14 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   <span className="text-xs text-gray-500 font-mono">Hex:</span>
                   <input
                     type="color"
-                    value={form.themeColor}
-                    onChange={(e) => updateFormState((prev) => ({ ...prev, themeColor: e.target.value }))}
+                    value={form.themeColor || '#A3E635'}
+                    onChange={(e) =>
+                      updateFormState((prev) => ({
+                        ...prev,
+                        themeColor: e.target.value,
+                        accentColor: e.target.value,
+                      }))
+                    }
                     className="w-8 h-8 rounded-lg cursor-pointer border border-gray-200 p-0"
                   />
                 </div>

@@ -356,6 +356,29 @@ service cloud.firestore {
         && isOptStr(data, 'createdBy', 160);
     }
 
+    function isValidGlobalNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'type', 'published', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'message', 'type', 'published', 'createdAt', 'updatedAt', 'createdBy'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.type in ['announcement', 'feature', 'maintenance', 'alert']
+        && data.published is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && isOptStr(data, 'updatedAt', 64)
+        && isOptStr(data, 'createdBy', 160);
+    }
+
+    function isValidNotificationRead(data) {
+      return data.keys().hasAll(['notificationId', 'userId', 'readAt'])
+        && data.keys().hasOnly(['notificationId', 'userId', 'readAt'])
+        && isValidId(data.notificationId)
+        && isValidId(data.userId)
+        && data.readAt is string && data.readAt.size() <= 64;
+    }
+
     // =====================================================================
     // COLLECTION MATCH BLOCKS
     // =====================================================================
@@ -398,6 +421,36 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(userId) && isUniversalAdmin();
+
+      match /notification_reads/{notificationId} {
+        allow get: if isValidId(userId)
+          && isValidId(notificationId)
+          && isSignedIn()
+          && (request.auth.uid == userId || isUniversalAdmin());
+        allow list: if isValidId(userId)
+          && isSignedIn()
+          && (request.auth.uid == userId || isUniversalAdmin());
+        allow create: if isValidId(userId)
+          && isValidId(notificationId)
+          && isSignedIn()
+          && request.auth.uid == userId
+          && isNotSuspended()
+          && isValidNotificationRead(incoming())
+          && incoming().notificationId == notificationId
+          && incoming().userId == userId;
+        allow update: if isValidId(userId)
+          && isValidId(notificationId)
+          && isSignedIn()
+          && request.auth.uid == userId
+          && isNotSuspended()
+          && isValidNotificationRead(incoming())
+          && incoming().notificationId == existing().notificationId
+          && incoming().userId == existing().userId;
+        allow delete: if isValidId(userId)
+          && isValidId(notificationId)
+          && isSignedIn()
+          && (request.auth.uid == userId || isUniversalAdmin());
+      }
     }
 
     match /forms/{formId} {
@@ -757,6 +810,21 @@ service cloud.firestore {
         && isValidPlatformUpdate(incoming())
         && incoming().id == updateId;
       allow delete: if isValidId(updateId) && isUniversalAdmin();
+    }
+
+    match /global_notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (existing().published == true || isUniversalAdmin());
+      allow list: if resource.data.published == true || isUniversalAdmin();
+      allow create: if isValidId(notificationId)
+        && isUniversalAdmin()
+        && isValidGlobalNotification(incoming())
+        && incoming().id == notificationId;
+      allow update: if isValidId(notificationId)
+        && isUniversalAdmin()
+        && isValidGlobalNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(notificationId) && isUniversalAdmin();
     }
   }
 }

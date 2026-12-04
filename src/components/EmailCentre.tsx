@@ -637,7 +637,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         const formDateStr = formatEventDateLabel(respForm?.eventDate);
         const formLocationStr = respForm?.eventLocation || 'Venue details to follow';
         const formTitleStr = resp.formTitle || respForm?.title || 'Event';
-        const formColor = respForm?.themeColor || '#65a30d';
+        const formColor = respForm?.themeColor || '#A3E635';
         const emailAccentColor = isLightHex(formColor) ? '#4d7c0f' : formColor;
 
         const personalizedSubject = subject
@@ -852,7 +852,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         setVerificationStatus('verified');
       }
       setSmtpSaved(true);
-      showToast('Email settings saved securely with AES-256 encryption', 'success');
+      showToast('Email settings saved successfully', 'success');
       setTimeout(() => setSmtpSaved(false), 2500);
     } catch (err: any) {
       showToast(err?.message || 'Failed to save SMTP settings', 'error');

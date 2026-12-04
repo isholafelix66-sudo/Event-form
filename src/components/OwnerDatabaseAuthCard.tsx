@@ -211,7 +211,7 @@ export const OwnerDatabaseAuthCard: React.FC<OwnerDatabaseAuthCardProps> = ({
                 statusNote.type === 'success'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   : statusNote.type === 'info'
-                  ? 'bg-sky-50 border-sky-200 text-sky-800'
+                  ? 'bg-lime-50 border-lime-300 text-lime-900'
                   : 'bg-rose-50 border-rose-200 text-rose-800'
               }`}
             >

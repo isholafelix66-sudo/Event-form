@@ -50,6 +50,17 @@ export interface ServerVisitRecord {
   timestamp: string;
 }
 
+export interface ServerGlobalNotification {
+  id: string;
+  title: string;
+  message: string;
+  type: 'announcement' | 'feature' | 'maintenance' | 'alert';
+  published: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
 export interface AdminAuthPersistedState {
   passcodeHash: string | null;
   customPasscodeUpdated?: boolean;
@@ -71,6 +82,8 @@ export interface PlatformStoreData {
   responses: Record<string, any>;
   activities: ServerActivityRecord[];
   visits: ServerVisitRecord[];
+  globalNotifications: Record<string, ServerGlobalNotification>;
+  notificationReads: Record<string, Record<string, string>>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -137,6 +150,8 @@ export class ServerStoreManager {
     responses: {},
     activities: [],
     visits: [],
+    globalNotifications: {},
+    notificationReads: {},
   };
 
   private aesKey: Buffer;
@@ -239,6 +254,14 @@ export class ServerStoreManager {
               responses: parsed.responses && typeof parsed.responses === 'object' ? parsed.responses : {},
               activities: Array.isArray(parsed.activities) ? parsed.activities : [],
               visits: Array.isArray(parsed.visits) ? parsed.visits : [],
+              globalNotifications:
+                parsed.globalNotifications && typeof parsed.globalNotifications === 'object'
+                  ? parsed.globalNotifications
+                  : {},
+              notificationReads:
+                parsed.notificationReads && typeof parsed.notificationReads === 'object'
+                  ? parsed.notificationReads
+                  : {},
             };
           }
           break;
@@ -292,10 +315,10 @@ export class ServerStoreManager {
       hasPassword: Boolean(record.passwordHash || base?.passwordHash || base?.hasPassword || record.hasPassword),
       credentialLabel:
         mergedProvider === 'google+email'
-          ? 'Google OAuth + Encrypted Password (scrypt)'
+          ? 'Google OAuth + Encrypted Password'
           : mergedProvider === 'google'
           ? 'Google OAuth 2.0 Verified'
-          : 'Encrypted Password (scrypt)',
+          : 'Encrypted Password',
       status: base?.status || record.status || 'active',
       role: record.role || base?.role || 'user',
       loginCount: (base?.loginCount || 0) + (record.loginCount ? 1 : 0),
