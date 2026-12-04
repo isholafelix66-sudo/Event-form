@@ -140,7 +140,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [activeModal, setActiveModal] = useState<'terms' | 'privacy' | 'support' | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroShowcaseMode, setHeroShowcaseMode] = useState<'composed' | 'desk' | 'laptop' | 'phone'>('composed');
-  const [activeSmtpStep, setActiveSmtpStep] = useState<string | null>('01');
+  const [activeSmtpStep, setActiveSmtpStep] = useState<string | null>(null);
   const [imgErrors, setImgErrors] = useState<{ desk?: boolean; laptop?: boolean; phone?: boolean }>({});
   const manualShowcasePauseUntilRef = useRef<number>(0);
 
@@ -239,7 +239,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
     if (fromDrawer || mobileMenuOpen) {
       setMobileMenuOpen(false);
-      window.setTimeout(performScroll, 240);
+      window.setTimeout(performScroll, 60);
     } else {
       performScroll();
     }
@@ -401,7 +401,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.2 }}
-              className="md:hidden border-t border-white/10 bg-[#080B09] px-4 py-4 space-y-2.5"
+              className="md:hidden absolute top-full left-0 right-0 z-40 shadow-2xl border-t border-b border-white/10 bg-[#080B09]/98 backdrop-blur-xl px-4 py-4 space-y-2.5 overflow-hidden"
             >
               <div className="space-y-1">
                 <a
@@ -422,7 +422,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   }}
                   className="block w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
                 >
-                  Tutorial Guide
+                  Tutorial
                 </a>
                 <button
                   type="button"
