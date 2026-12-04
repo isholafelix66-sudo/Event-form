@@ -227,10 +227,21 @@ export const HomePage: React.FC<HomePageProps> = ({
     }
   };
 
-  const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const scrollToSection = (id: string, fromDrawer: boolean = false) => {
+    setActiveModal(null);
+    const performScroll = () => {
+      const el = document.getElementById(id);
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 72;
+        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+      }
+    };
+
+    if (fromDrawer || mobileMenuOpen) {
+      setMobileMenuOpen(false);
+      window.setTimeout(performScroll, 240);
+    } else {
+      performScroll();
     }
   };
 
@@ -239,7 +250,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#050706] text-zinc-100 flex flex-col relative overflow-x-hidden font-sans selection:bg-[#A3E635] selection:text-[#050706]">
+    <div className="min-h-screen bg-[#050706] text-zinc-100 flex flex-col relative overflow-x-clip font-sans selection:bg-[#A3E635] selection:text-[#050706]">
       {/* Organic Electric Lime & Obsidian Atmospheric Glows */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_65%_50%_at_75%_14%,_rgba(163,230,53,0.18),_transparent_62%),radial-gradient(ellipse_50%_40%_at_12%_18%,_rgba(132,204,22,0.10),_transparent_55%),radial-gradient(ellipse_60%_45%_at_50%_92%,_rgba(163,230,53,0.12),_transparent_60%)] pointer-events-none" />
       <svg
@@ -298,27 +309,36 @@ export const HomePage: React.FC<HomePageProps> = ({
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-7 text-xs font-semibold text-zinc-300"
           >
-            <button
-              type="button"
-              onClick={() => scrollToSection('capabilities')}
+            <a
+              href="#capabilities"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('capabilities');
+              }}
               className="hover:text-[#A3E635] underline-offset-8 hover:underline decoration-[#A3E635]/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Features
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('walkthrough-video')}
+            </a>
+            <a
+              href="#walkthrough-video"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('walkthrough-video');
+              }}
               className="hover:text-[#A3E635] underline-offset-8 hover:underline decoration-[#A3E635]/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Tutorial
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('smtp-guide')}
+            </a>
+            <a
+              href="#smtp-guide"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('smtp-guide');
+              }}
               className="hover:text-[#A3E635] underline-offset-8 hover:underline decoration-[#A3E635]/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               SMTP Setup
-            </button>
+            </a>
             <button
               type="button"
               onClick={onOpenPortal}
@@ -339,7 +359,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           </nav>
 
           {/* Zone 3: Primary CTA */}
-          <div className="hidden sm:flex items-center shrink-0">
+          <div className="hidden md:flex items-center shrink-0">
             <motion.button
               type="button"
               onClick={onCreateAccount}
@@ -354,7 +374,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {/* Mobile Compact Controls */}
-          <div className="flex sm:hidden items-center gap-2">
+          <div className="flex md:hidden items-center gap-2">
             <button
               type="button"
               onClick={onSignIn}
@@ -381,29 +401,29 @@ export const HomePage: React.FC<HomePageProps> = ({
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.2 }}
-              className="sm:hidden border-t border-white/10 bg-[#080B09] px-4 py-4 space-y-2.5"
+              className="md:hidden border-t border-white/10 bg-[#080B09] px-4 py-4 space-y-2.5"
             >
               <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    scrollToSection('capabilities');
-                    setMobileMenuOpen(false);
+                <a
+                  href="#capabilities"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    scrollToSection('capabilities', true);
                   }}
-                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
+                  className="block w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
                 >
                   Features
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    scrollToSection('walkthrough-video');
-                    setMobileMenuOpen(false);
+                </a>
+                <a
+                  href="#walkthrough-video"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    scrollToSection('walkthrough-video', true);
                   }}
-                  className="w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
+                  className="block w-full text-left py-2.5 px-3 rounded-xl text-sm font-medium text-zinc-300 hover:text-[#A3E635] hover:bg-white/5 transition cursor-pointer"
                 >
                   Tutorial Guide
-                </button>
+                </a>
                 <button
                   type="button"
                   onClick={() => {
@@ -510,19 +530,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <span className="relative inline-block italic text-[#A3E635]">
                     <span className="inline-block overflow-hidden align-bottom pb-0.5 pr-1">
                       <motion.span
-                        initial={{ opacity: 0, y: '100%', backgroundPosition: '200% 50%' }}
-                        animate={{
-                          opacity: [0, 1, 1, 1, 0, 0],
-                          y: ['100%', '0%', '0%', '0%', '-105%', '100%'],
-                          backgroundPosition: ['200% 50%', '200% 50%', '0% 50%', '-120% 50%', '-120% 50%', '200% 50%'],
-                        }}
-                        transition={{
-                          duration: 4.6,
-                          times: [0, 0.14, 0.45, 0.82, 0.94, 1],
-                          ease: 'easeInOut',
-                          repeat: Infinity,
-                        }}
-                        className="inline-block bg-gradient-to-r from-[#A3E635] via-[#F7FEE7] to-[#A3E635] bg-[length:220%_100%] bg-clip-text text-transparent will-change-transform"
+                        initial={{ opacity: 0, y: '105%' }}
+                        animate={{ opacity: 1, y: '0%' }}
+                        transition={{ duration: 0.7, delay: 0.18, ease: EASE_OUT_EXPO }}
+                        className="inline-block"
                       >
                         Streamlined.
                       </motion.span>
@@ -539,16 +550,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                         strokeWidth="4"
                         strokeLinecap="round"
                         initial={{ pathLength: 0, opacity: 0 }}
-                        animate={{
-                          pathLength: [0, 0, 1, 1, 0, 0],
-                          opacity: [0, 0.4, 1, 1, 0, 0],
-                        }}
-                        transition={{
-                          duration: 4.6,
-                          times: [0, 0.08, 0.28, 0.82, 0.94, 1],
-                          ease: 'easeInOut',
-                          repeat: Infinity,
-                        }}
+                        animate={{ pathLength: 1, opacity: 1 }}
+                        transition={{ duration: 0.9, delay: 0.42, ease: EASE_OUT_EXPO }}
                       />
                     </svg>
                   </span>
@@ -885,7 +888,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         </section>
 
         {/* Workspace Workflow Section (Features) */}
-        <section id="capabilities" className="max-w-6xl mx-auto px-4 sm:px-8 py-14 sm:py-16 space-y-10">
+        <section id="capabilities" className="scroll-mt-20 max-w-6xl mx-auto px-4 sm:px-8 py-14 sm:py-16 space-y-10">
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -951,7 +954,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         {/* Compact Google SMTP Setup Section (Immediately after Features, before Tutorial Guide) */}
         <section
           id="smtp-guide"
-          className="border-t border-white/10 bg-[#080B09]/80 py-10 sm:py-14"
+          className="scroll-mt-20 border-t border-white/10 bg-[#080B09]/80 py-10 sm:py-14"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <motion.div
@@ -1062,7 +1065,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         {/* Tutorial Guide Showcase Section */}
         <section
           id="walkthrough-video"
-          className="border-t border-b border-white/10 bg-[#080B09]/90 py-12 sm:py-16"
+          className="scroll-mt-20 border-t border-b border-white/10 bg-[#080B09]/90 py-12 sm:py-16"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-8">
             <motion.div
@@ -1112,17 +1115,17 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         </section>
 
-        {/* Bottom Conversion Band Matching Screenshot Aesthetic */}
-        <section className="max-w-6xl mx-auto px-4 sm:px-8 py-14 sm:py-20 space-y-6">
+        {/* Bottom Conversion CTA Section */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-8 py-12 sm:py-16 lg:py-20">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-            className="bg-[#0D110E] border border-lime-400/20 rounded-[28px] p-7 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-7 relative overflow-hidden shadow-2xl"
+            className="bg-[#0D110E] border border-lime-400/20 rounded-[28px] p-6 sm:p-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 lg:gap-8 relative overflow-hidden shadow-2xl"
           >
             <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_left,_rgba(163,230,53,0.12),_transparent_55%)] pointer-events-none" />
-            <div className="relative z-10 flex items-start sm:items-center gap-4 max-w-xl">
+            <div className="relative z-10 flex flex-col sm:flex-row items-center text-center sm:text-left gap-4 max-w-xl mx-auto lg:mx-0">
               <div className="w-12 h-12 rounded-2xl bg-lime-400/15 border border-lime-400/30 text-[#A3E635] flex items-center justify-center shrink-0">
                 <Users className="w-6 h-6" />
               </div>
@@ -1136,7 +1139,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
 
-            <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+            <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center justify-center lg:justify-end gap-3 shrink-0 w-full lg:w-auto">
               <motion.button
                 type="button"
                 onClick={onCreateAccount}
@@ -1156,13 +1159,6 @@ export const HomePage: React.FC<HomePageProps> = ({
               </button>
             </div>
           </motion.div>
-
-          {/* Powered By Brand Credit */}
-          <p className="text-center text-xs sm:text-sm text-zinc-400 font-medium">
-            Powered by{' '}
-            <span className="italic font-extrabold text-[#A3E635]">ForgeX</span>{' '}
-            <span className="text-white font-semibold">Network</span>
-          </p>
         </section>
       </main>
 
