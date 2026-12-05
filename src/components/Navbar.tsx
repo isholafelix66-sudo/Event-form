@@ -92,11 +92,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   );
 
   const roleLabels: Record<UserRole, { title: string; color: string; path: string }> = {
-    super_admin: { title: 'Universal Admin', color: 'bg-[#A3E635] text-[#050706]', path: '/admin' },
-    admin: { title: 'Workspace Owner', color: 'bg-[#A3E635] text-[#050706]', path: '/' },
-    agent: { title: 'Registration Agent', color: 'bg-lime-200 text-[#050706]', path: '/Agent' },
-    event_officer: { title: 'Event Officer', color: 'bg-[#050706] text-[#A3E635]', path: '/Eventofficer' },
-    checkin_officer: { title: 'Check-In Officer', color: 'bg-amber-400 text-[#050706]', path: '/checkiofficer' },
+    super_admin: { title: 'Universal Admin', color: 'bg-[#C0FD02] text-[#0A140F]', path: '/admin' },
+    admin: { title: 'Workspace Owner', color: 'bg-[#C0FD02] text-[#0A140F]', path: '/' },
+    agent: { title: 'Registration Agent', color: 'bg-[#C0FD02]/20 text-[#C0FD02]', path: '/Agent' },
+    event_officer: { title: 'Event Officer', color: 'bg-[#0A140F] text-[#C0FD02]', path: '/Eventofficer' },
+    checkin_officer: { title: 'Check-In Officer', color: 'bg-[#C0FD02]/20 text-[#C0FD02]', path: '/checkiofficer' },
   };
 
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
@@ -172,7 +172,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      <header className="bg-[#050706]/95 backdrop-blur-xl border-b border-white/10 sticky top-0 z-40 text-white">
+      <header className="bg-[#0A140F]/95 backdrop-blur-xl border-b border-white/10 sticky top-0 z-40 text-[#E8E8E8]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6">
           <div className="flex items-center justify-between h-16 gap-3">
             {/* Consistent Brand Logo */}
@@ -193,17 +193,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="group-hover:scale-105 transition shrink-0"
               />
               <div className="min-w-0">
-                <div className="font-black text-base sm:text-lg tracking-tight text-white flex items-center gap-1.5 leading-none">
+                <div className="font-black text-base sm:text-lg tracking-tight text-[#E8E8E8] flex items-center gap-1.5 leading-none">
                   <span className="truncate">{siteSettings.siteName}</span>
                   {(isUniversalAdmin || isRoleRestricted) && (
-                    <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-lime-400/15 text-[#A3E635] border border-lime-400/35 tracking-wider shrink-0">
+                    <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-[#C0FD02]/15 text-[#C0FD02] border border-[#C0FD02]/35 tracking-wider shrink-0">
                       {isRoleRestricted
                         ? roleLabels[currentRole].title.toUpperCase()
                         : 'MASTER'}
                     </span>
                   )}
                 </div>
-                <div className="hidden sm:block text-[11px] text-zinc-400 font-medium truncate max-w-xs mt-0.5">
+                <div className="hidden sm:block text-[11px] text-[#E8E8E8]/60 font-medium truncate max-w-xs mt-0.5">
                   {isRoleRestricted
                     ? `Portal: ${roleLabels[currentRole].path}`
                     : `Powered by Forgex Network • ${siteSettings.siteTagline}`}
@@ -211,11 +211,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             </button>
 
-            {/* Compact Right Header Actions (Full Navigation lives in Menu Drawer & Mobile Bottom Bar) */}
+            {/* Compact Right Header Actions */}
             <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               {activeNavItem && (
-                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#A3E635]/10 text-[#A3E635] text-xs font-bold border border-[#A3E635]/30">
-                  <activeNavItem.icon className="w-3.5 h-3.5 text-[#A3E635]" />
+                <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#C0FD02]/10 text-[#C0FD02] text-xs font-bold border border-[#C0FD02]/30">
+                  <activeNavItem.icon className="w-3.5 h-3.5 text-[#C0FD02]" />
                   <span>{activeNavItem.label}</span>
                 </span>
               )}
@@ -227,13 +227,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onClick={() => setNotificationsOpen((prev) => !prev)}
                   title="Notifications & Announcements"
                   aria-label="Notifications and Announcements"
-                  className="relative w-10 h-10 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10 transition flex items-center justify-center cursor-pointer"
+                  className="relative w-10 h-10 rounded-xl bg-[#0F1B15] hover:bg-[#16231C] text-[#E8E8E8] border border-white/10 transition flex items-center justify-center cursor-pointer"
                 >
-                  <Bell className="w-4 h-4 text-zinc-200" />
+                  <Bell className="w-4 h-4 text-[#E8E8E8]" />
                   {unreadCount > 0 && (
                     <span
                       data-testid="notification-unread-badge"
-                      className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#A3E635] text-[#050706] text-[10px] font-black flex items-center justify-center shadow-md tabular-nums"
+                      className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C0FD02] text-[#0A140F] text-[10px] font-black flex items-center justify-center shadow-md tabular-nums"
                     >
                       {unreadCount > 9 ? '9+' : unreadCount}
                     </span>
@@ -247,14 +247,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: 8 }}
                       transition={{ duration: 0.16 }}
-                      className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-16 sm:top-auto sm:mt-2 sm:w-96 bg-[#0D110E] border border-lime-400/25 rounded-2xl shadow-2xl p-4 z-50 space-y-3"
+                      className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-16 sm:top-auto sm:mt-2 sm:w-96 bg-[#0F1B15] border border-[#C0FD02]/30 rounded-2xl shadow-2xl p-4 z-50 space-y-3"
                     >
                       <div className="flex items-center justify-between border-b border-white/10 pb-2.5 gap-2">
-                        <div className="flex items-center gap-2 text-xs font-black text-[#A3E635] uppercase tracking-wider">
+                        <div className="flex items-center gap-2 text-xs font-black text-[#C0FD02] uppercase tracking-wider">
                           <Megaphone className="w-3.5 h-3.5 shrink-0" />
                           <span>Notifications</span>
                           {unreadCount > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-[#A3E635] text-[#050706] text-[10px] font-black tabular-nums">
+                            <span className="px-2 py-0.5 rounded-full bg-[#C0FD02] text-[#0A140F] text-[10px] font-black tabular-nums">
                               {unreadCount} unread
                             </span>
                           )}
@@ -263,7 +263,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <button
                             type="button"
                             onClick={handleMarkAllRead}
-                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#A3E635] hover:text-lime-300 transition cursor-pointer shrink-0"
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C0FD02] hover:opacity-80 transition cursor-pointer shrink-0"
                           >
                             <CheckCheck className="w-3.5 h-3.5" />
                             <span>Mark all read</span>
@@ -273,7 +273,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                       <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
                         {notifications.length === 0 ? (
-                          <div className="text-xs text-zinc-400 py-6 text-center">
+                          <div className="text-xs text-[#E8E8E8]/60 py-6 text-center">
                             No notifications published right now.
                           </div>
                         ) : (
@@ -281,12 +281,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                             const isRead = readIds.includes(n.id);
                             const typeLabel =
                               n.type === 'alert'
-                                ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                                : n.type === 'maintenance'
-                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                ? 'bg-red-500/15 text-red-300 border-red-400/35'
                                 : n.type === 'feature'
-                                ? 'bg-[#A3E635]/15 text-[#A3E635] border-[#A3E635]/35'
-                                : 'bg-white/10 text-zinc-200 border-white/15';
+                                ? 'bg-[#C0FD02]/15 text-[#C0FD02] border-[#C0FD02]/40'
+                                : 'bg-white/10 text-[#E8E8E8] border-white/15';
 
                             return (
                               <div
@@ -294,16 +292,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 onClick={() => handleMarkRead(n.id)}
                                 className={`p-3 rounded-xl border space-y-1.5 transition cursor-pointer ${
                                   isRead
-                                    ? 'bg-black/45 border-white/10 opacity-75 hover:opacity-100'
-                                    : 'bg-[#A3E635]/10 border-[#A3E635]/40'
+                                    ? 'bg-[#0A140F]/70 border-white/10 opacity-75 hover:opacity-100'
+                                    : 'bg-[#C0FD02]/10 border-[#C0FD02]/45'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     {!isRead && (
-                                      <span className="w-2 h-2 rounded-full bg-[#A3E635] shrink-0" />
+                                      <span className="w-2 h-2 rounded-full bg-[#C0FD02] shrink-0" />
                                     )}
-                                    <span className="text-xs font-bold text-white truncate">
+                                    <span className="text-xs font-bold text-[#E8E8E8] truncate">
                                       {n.title}
                                     </span>
                                   </div>
@@ -313,10 +311,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                                     {n.type}
                                   </span>
                                 </div>
-                                <p className="text-[11px] text-zinc-300 leading-relaxed whitespace-pre-line">
+                                <p className="text-[11px] text-[#E8E8E8]/80 leading-relaxed whitespace-pre-line">
                                   {n.message}
                                 </p>
-                                <div className="flex items-center justify-between pt-1 text-[10px] text-zinc-400">
+                                <div className="flex items-center justify-between pt-1 text-[10px] text-[#E8E8E8]/55">
                                   <span>
                                     {new Date(n.updatedAt || n.createdAt).toLocaleDateString('en-US', {
                                       month: 'short',
@@ -331,12 +329,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                                         e.stopPropagation();
                                         handleMarkRead(n.id);
                                       }}
-                                      className="font-bold text-[#A3E635] hover:underline cursor-pointer"
+                                      className="font-bold text-[#C0FD02] hover:underline cursor-pointer"
                                     >
                                       Mark read
                                     </button>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 text-zinc-500">
+                                    <span className="inline-flex items-center gap-1 text-[#E8E8E8]/45">
                                       <Check className="w-3 h-3" /> Read
                                     </span>
                                   )}
@@ -350,7 +348,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSelectTab('support')}
-                        className="w-full py-2 px-3 rounded-xl bg-[#A3E635]/15 hover:bg-[#A3E635]/25 text-[#A3E635] border border-[#A3E635]/30 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        className="w-full py-2 px-3 rounded-xl bg-[#C0FD02]/15 hover:bg-[#C0FD02]/25 text-[#C0FD02] border border-[#C0FD02]/35 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                       >
                         <LifeBuoy className="w-3.5 h-3.5" />
                         <span>Open Support & Help Desk</span>
@@ -365,17 +363,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 type="button"
                 onClick={() => setMenuOpen(true)}
                 title={userDisplayName || userEmail}
-                className="hidden sm:flex items-center gap-2 h-10 pl-1.5 pr-3 rounded-full bg-white/5 hover:bg-white/10 border border-white/15 transition cursor-pointer"
+                className="hidden sm:flex items-center gap-2 h-10 pl-1.5 pr-3 rounded-full bg-[#0F1B15] hover:bg-[#16231C] border border-white/15 transition cursor-pointer"
               >
-                <span className="w-7 h-7 rounded-full bg-[#A3E635] text-[#050706] text-[11px] font-black flex items-center justify-center shrink-0">
+                <span className="w-7 h-7 rounded-full bg-[#C0FD02] text-[#0A140F] text-[11px] font-black flex items-center justify-center shrink-0">
                   {getUserInitials()}
                 </span>
-                <span className="hidden lg:inline text-xs font-bold text-zinc-200 max-w-[120px] truncate">
+                <span className="hidden lg:inline text-xs font-bold text-[#E8E8E8] max-w-[120px] truncate">
                   {userDisplayName || userEmail.split('@')[0]}
                 </span>
               </button>
 
-              {/* Menu Toggle Button (Desktop & Mobile) */}
+              {/* Menu Toggle Button */}
               <button
                 type="button"
                 onClick={() => setMenuOpen((prev) => !prev)}
@@ -383,8 +381,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                 className={`inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 h-10 rounded-xl text-xs font-extrabold border transition cursor-pointer whitespace-nowrap shrink-0 ${
                   menuOpen
-                    ? 'bg-[#A3E635] text-[#050706] border-[#A3E635] shadow-sm'
-                    : 'bg-white/5 hover:bg-white/10 text-white border-white/15'
+                    ? 'bg-[#C0FD02] text-[#0A140F] border-[#C0FD02] shadow-sm'
+                    : 'bg-[#0F1B15] hover:bg-[#16231C] text-[#E8E8E8] border-white/15'
                 }`}
               >
                 {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -395,7 +393,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </header>
 
-      {/* Slide-out Navigation Menu Drawer (Hidden on Desktop & Mobile until toggled) */}
+      {/* Slide-out Navigation Menu Drawer */}
       <AnimatePresence>
         {menuOpen && (
           <>
@@ -413,19 +411,19 @@ export const Navbar: React.FC<NavbarProps> = ({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-              className="fixed top-0 right-0 bottom-0 w-full max-w-xs sm:max-w-sm bg-[#0D110E] border-l border-lime-500/25 shadow-2xl z-50 flex flex-col text-white"
+              className="fixed top-0 right-0 bottom-0 w-full max-w-xs sm:max-w-sm bg-[#0F1B15] border-l border-[#C0FD02]/25 shadow-2xl z-50 flex flex-col text-[#E8E8E8]"
             >
               {/* Drawer Header */}
-              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#050706]">
+              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0A140F]">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#A3E635]/15 text-[#A3E635] border border-[#A3E635]/30 flex items-center justify-center shrink-0 font-black text-xs">
+                  <div className="w-9 h-9 rounded-xl bg-[#C0FD02]/15 text-[#C0FD02] border border-[#C0FD02]/35 flex items-center justify-center shrink-0 font-black text-xs">
                     {userDisplayName || userEmail ? getUserInitials() : <UserIcon className="w-4 h-4" />}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-black text-white truncate">
+                    <div className="text-xs font-black text-[#E8E8E8] truncate">
                       {userDisplayName || userEmail || 'Workspace Navigation'}
                     </div>
-                    <div className="text-[11px] text-zinc-400 truncate">
+                    <div className="text-[11px] text-[#E8E8E8]/60 truncate">
                       {isUniversalAdmin ? 'Universal Admin (/admin)' : userEmail}
                     </div>
                   </div>
@@ -435,7 +433,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={() => setMenuOpen(false)}
                   aria-label="Close navigation menu"
-                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 text-zinc-200 flex items-center justify-center transition cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-xl bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] flex items-center justify-center transition cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -445,7 +443,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <div className="flex-1 overflow-y-auto p-4 space-y-5">
                 {/* Main Workspace Links */}
                 <div>
-                  <div className="px-2 mb-2 text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
+                  <div className="px-2 mb-2 text-[10px] font-extrabold uppercase tracking-wider text-[#E8E8E8]/55">
                     Navigation
                   </div>
                   <nav className="space-y-1">
@@ -459,15 +457,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                           onClick={() => handleSelectTab(item.id)}
                           className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                             isActive
-                              ? 'bg-[#A3E635] text-[#050706] font-extrabold shadow-sm'
-                              : 'text-zinc-200 hover:bg-white/5 hover:text-white'
+                              ? 'bg-[#C0FD02] text-[#0A140F] font-extrabold shadow-sm'
+                              : 'text-[#E8E8E8]/85 hover:bg-white/5 hover:text-[#E8E8E8]'
                           }`}
                         >
                           <div className="flex items-center gap-3">
-                            <Icon className={`w-4 h-4 ${isActive ? 'text-[#050706]' : 'text-[#A3E635]'}`} />
+                            <Icon className={`w-4 h-4 ${isActive ? 'text-[#0A140F]' : 'text-[#C0FD02]'}`} />
                             <span>{item.label}</span>
                           </div>
-                          {isActive && <Check className="w-3.5 h-3.5 text-[#050706]" />}
+                          {isActive && <Check className="w-3.5 h-3.5 text-[#0A140F]" />}
                         </button>
                       );
                     })}
@@ -479,14 +477,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     type="button"
                     onClick={() => setPublicFormsExpanded((prev) => !prev)}
-                    className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-zinc-200 hover:text-[#A3E635] transition cursor-pointer"
+                    className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-[#E8E8E8] hover:text-[#C0FD02] transition cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      <ExternalLink className="w-3.5 h-3.5 text-[#A3E635]" />
+                      <ExternalLink className="w-3.5 h-3.5 text-[#C0FD02]" />
                       Live Public Forms ({forms.length})
                     </span>
                     <ChevronDown
-                      className={`w-4 h-4 text-zinc-400 transition-transform ${
+                      className={`w-4 h-4 text-[#E8E8E8]/60 transition-transform ${
                         publicFormsExpanded ? 'rotate-180' : ''
                       }`}
                     />
@@ -495,7 +493,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {publicFormsExpanded && (
                     <div className="mt-2 space-y-1 max-h-48 overflow-y-auto pl-1">
                       {forms.length === 0 ? (
-                        <div className="px-3 py-2 text-xs text-zinc-400">No forms created yet.</div>
+                        <div className="px-3 py-2 text-xs text-[#E8E8E8]/60">No forms created yet.</div>
                       ) : (
                         forms.map((f) => (
                           <button
@@ -505,10 +503,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                               onOpenPublicLink(f.slug);
                               setMenuOpen(false);
                             }}
-                            className="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-white/5 hover:text-[#A3E635] transition flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-white/5 hover:text-[#C0FD02] transition flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <span className="font-semibold text-zinc-200 truncate">{f.title}</span>
-                            <span className="text-[10px] text-zinc-400 font-mono shrink-0">/f/{f.slug}</span>
+                            <span className="font-semibold text-[#E8E8E8] truncate">{f.title}</span>
+                            <span className="text-[10px] text-[#E8E8E8]/55 font-mono shrink-0">/f/{f.slug}</span>
                           </button>
                         ))
                       )}
@@ -522,14 +520,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <button
                       type="button"
                       onClick={() => setRolesExpanded((prev) => !prev)}
-                      className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-zinc-200 hover:text-[#A3E635] transition cursor-pointer"
+                      className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-bold text-[#E8E8E8] hover:text-[#C0FD02] transition cursor-pointer"
                     >
                       <span className="flex items-center gap-2">
-                        <Lock className="w-3.5 h-3.5 text-[#A3E635]" />
+                        <Lock className="w-3.5 h-3.5 text-[#C0FD02]" />
                         Role Portals ({roleLabels[currentRole].title})
                       </span>
                       <ChevronDown
-                        className={`w-4 h-4 text-zinc-400 transition-transform ${
+                        className={`w-4 h-4 text-[#E8E8E8]/60 transition-transform ${
                           rolesExpanded ? 'rotate-180' : ''
                         }`}
                       />
@@ -551,16 +549,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
                             currentRole === 'super_admin' || currentRole === 'admin'
-                              ? 'bg-[#A3E635]/15 text-[#A3E635] font-bold border border-[#A3E635]/35'
-                              : 'text-zinc-300 hover:bg-white/5 font-medium'
+                              ? 'bg-[#C0FD02]/15 text-[#C0FD02] font-bold border border-[#C0FD02]/35'
+                              : 'text-[#E8E8E8]/80 hover:bg-white/5 font-medium'
                           }`}
                         >
                           <div>
                             <div className="font-bold">Universal Admin</div>
-                            <div className="text-[10px] text-zinc-400">Protected • /admin</div>
+                            <div className="text-[10px] text-[#E8E8E8]/55">Protected • /admin</div>
                           </div>
                           {(currentRole === 'super_admin' || currentRole === 'admin') && (
-                            <Check className="w-3.5 h-3.5 text-[#A3E635]" />
+                            <Check className="w-3.5 h-3.5 text-[#C0FD02]" />
                           )}
                         </button>
 
@@ -573,15 +571,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
                             currentRole === 'agent'
-                              ? 'bg-[#A3E635]/15 text-[#A3E635] font-bold border border-[#A3E635]/35'
-                              : 'text-zinc-300 hover:bg-white/5 font-medium'
+                              ? 'bg-[#C0FD02]/15 text-[#C0FD02] font-bold border border-[#C0FD02]/35'
+                              : 'text-[#E8E8E8]/80 hover:bg-white/5 font-medium'
                           }`}
                         >
                           <div>
                             <div className="font-bold">Registration Agent</div>
-                            <div className="text-[10px] text-zinc-400">URL: /Agent • Bulk Entry</div>
+                            <div className="text-[10px] text-[#E8E8E8]/55">URL: /Agent • Bulk Entry</div>
                           </div>
-                          {currentRole === 'agent' && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                          {currentRole === 'agent' && <Check className="w-3.5 h-3.5 text-[#C0FD02]" />}
                         </button>
 
                         <button
@@ -593,15 +591,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
                             currentRole === 'event_officer'
-                              ? 'bg-[#A3E635]/15 text-[#A3E635] font-bold border border-[#A3E635]/35'
-                              : 'text-zinc-300 hover:bg-white/5 font-medium'
+                              ? 'bg-[#C0FD02]/15 text-[#C0FD02] font-bold border border-[#C0FD02]/35'
+                              : 'text-[#E8E8E8]/80 hover:bg-white/5 font-medium'
                           }`}
                         >
                           <div>
                             <div className="font-bold">Event Officer</div>
-                            <div className="text-[10px] text-zinc-400">URL: /Eventofficer • Forms</div>
+                            <div className="text-[10px] text-[#E8E8E8]/55">URL: /Eventofficer • Forms</div>
                           </div>
-                          {currentRole === 'event_officer' && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                          {currentRole === 'event_officer' && <Check className="w-3.5 h-3.5 text-[#C0FD02]" />}
                         </button>
 
                         <button
@@ -613,16 +611,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs transition flex items-center justify-between cursor-pointer ${
                             currentRole === 'checkin_officer'
-                              ? 'bg-[#A3E635]/15 text-[#A3E635] font-bold border border-[#A3E635]/35'
-                              : 'text-zinc-300 hover:bg-white/5 font-medium'
+                              ? 'bg-[#C0FD02]/15 text-[#C0FD02] font-bold border border-[#C0FD02]/35'
+                              : 'text-[#E8E8E8]/80 hover:bg-white/5 font-medium'
                           }`}
                         >
                           <div>
                             <div className="font-bold">Check-In Officer</div>
-                            <div className="text-[10px] text-zinc-400">URL: /checkiofficer • Scanner</div>
+                            <div className="text-[10px] text-[#E8E8E8]/55">URL: /checkiofficer • Scanner</div>
                           </div>
                           {currentRole === 'checkin_officer' && (
-                            <Check className="w-3.5 h-3.5 text-[#A3E635]" />
+                            <Check className="w-3.5 h-3.5 text-[#C0FD02]" />
                           )}
                         </button>
                       </div>
@@ -632,7 +630,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
 
               {/* Drawer Footer Actions */}
-              <div className="p-4 border-t border-white/10 bg-[#050706] space-y-2">
+              <div className="p-4 border-t border-white/10 bg-[#0A140F] space-y-2">
                 {isUniversalAdmin && (currentRole === 'super_admin' || currentRole === 'admin') && onLockAdmin && (
                   <button
                     type="button"
@@ -640,9 +638,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setMenuOpen(false);
                       onLockAdmin();
                     }}
-                    className="w-full py-2.5 px-4 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 bg-[#C0FD02]/15 hover:bg-[#C0FD02]/25 text-[#C0FD02] border border-[#C0FD02]/35 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                    <Lock className="w-3.5 h-3.5 text-[#C0FD02]" />
                     Lock Universal Admin Session
                   </button>
                 )}
@@ -654,9 +652,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setMenuOpen(false);
                       onLockWorkspace();
                     }}
-                    className="w-full py-2.5 px-4 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 bg-[#C0FD02]/15 hover:bg-[#C0FD02]/25 text-[#C0FD02] border border-[#C0FD02]/35 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <Lock className="w-3.5 h-3.5 text-amber-400" />
+                    <Lock className="w-3.5 h-3.5 text-[#C0FD02]" />
                     Lock Workspace
                   </button>
                 )}
@@ -668,15 +666,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setMenuOpen(false);
                       onSignOut();
                     }}
-                    className="w-full py-2.5 px-4 bg-lime-400/10 hover:bg-lime-400/20 text-[#A3E635] border border-lime-400/30 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 px-4 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/15 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <LogOut className="w-3.5 h-3.5 text-[#A3E635]" />
+                    <LogOut className="w-3.5 h-3.5 text-[#C0FD02]" />
                     Sign Out
                   </button>
                 )}
 
-                <div className="text-[10px] text-center text-zinc-500 pt-1">
-                  Powered by <strong className="text-zinc-300">Forgex Network</strong>
+                <div className="text-[10px] text-center text-[#E8E8E8]/50 pt-1">
+                  Powered by <strong className="text-[#E8E8E8]/80">Forgex Network</strong>
                 </div>
               </div>
             </motion.aside>

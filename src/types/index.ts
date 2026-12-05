@@ -37,6 +37,7 @@ export interface EventForm {
   accentColor: string;
   fontFamily?: string;
   confirmationMessage?: string;
+  whatsappLink?: string;
   questions: Question[];
   ownerId: string;
   ownerEmail?: string;

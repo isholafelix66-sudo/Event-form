@@ -238,6 +238,25 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+export async function parseApiJson<T = any>(res: Response): Promise<T> {
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    if (!res.ok) {
+      throw new Error(`Server returned an empty error response (HTTP ${res.status}).`);
+    }
+    return {} as T;
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    const cleanSnippet = trimmed.startsWith('<')
+      ? `Unexpected HTML response from server (HTTP ${res.status}). Please refresh and try again.`
+      : trimmed.slice(0, 220);
+    throw new Error(cleanSnippet);
+  }
+}
+
 class DatabaseService {
   private formsByScope = new Map<string, EventForm[]>();
   private responsesByScope = new Map<string, FormResponse[]>();
@@ -2415,9 +2434,10 @@ class DatabaseService {
       const headers = await getAuthHeaders();
       const res = await fetch(`/api/smtp/config?ownerId=${encodeURIComponent(targetOwnerId)}`, {
         headers,
+        credentials: 'include',
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseApiJson(res);
         if (data?.config) {
           return {
             host: data.config.host || 'smtp.gmail.com',
@@ -2441,24 +2461,33 @@ class DatabaseService {
   async saveSMTPSettings(settings: SMTPSettings, ownerId?: string): Promise<SMTPSettings> {
     const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
     const headers = await getAuthHeaders();
+    const isGmailHost = /gmail\.com|googlemail\.com/i.test(settings.host || '');
+    const normalizedPass =
+      typeof settings.pass === 'string'
+        ? isGmailHost
+          ? settings.pass.trim().replace(/\s+/g, '')
+          : settings.pass.trim()
+        : '';
+
     const res = await fetch('/api/smtp/save', {
       method: 'POST',
       headers,
+      credentials: 'include',
       body: JSON.stringify({
         ownerId: targetOwnerId,
-        host: settings.host,
-        port: settings.port,
-        user: settings.user,
-        pass: settings.pass,
-        fromName: settings.fromName,
-        fromEmail: settings.fromEmail,
+        host: (settings.host || 'smtp.gmail.com').trim(),
+        port: Number(settings.port) || 587,
+        user: (settings.user || '').trim(),
+        pass: normalizedPass,
+        fromName: (settings.fromName || 'Event Notifications').trim(),
+        fromEmail: (settings.fromEmail || settings.user || '').trim(),
         enabled: settings.enabled,
       }),
     });
 
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data?.error || 'Failed to save encrypted SMTP settings.');
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || data?.message || 'Failed to save encrypted SMTP settings.');
     }
 
     // Store non-secret metadata mirror in Firestore smtp_configs/{ownerId} if caller is signed in to Firebase Auth
@@ -2499,24 +2528,33 @@ class DatabaseService {
   ): Promise<{ success: boolean; message?: string; error?: string }> {
     const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
     const headers = await getAuthHeaders();
+    const isGmailHost = /gmail\.com|googlemail\.com/i.test(settings.host || '');
+    const normalizedPass =
+      typeof settings.pass === 'string'
+        ? isGmailHost
+          ? settings.pass.trim().replace(/\s+/g, '')
+          : settings.pass.trim()
+        : '';
+
     const res = await fetch('/api/smtp/test', {
       method: 'POST',
       headers,
+      credentials: 'include',
       body: JSON.stringify({
         ownerId: targetOwnerId,
-        host: settings.host,
-        port: settings.port,
-        user: settings.user,
-        pass: settings.pass,
-        fromName: settings.fromName,
-        fromEmail: settings.fromEmail,
+        host: (settings.host || 'smtp.gmail.com').trim(),
+        port: Number(settings.port) || 587,
+        user: (settings.user || '').trim(),
+        pass: normalizedPass,
+        fromName: (settings.fromName || 'Event Notifications').trim(),
+        fromEmail: (settings.fromEmail || settings.user || '').trim(),
         to: recipientEmail,
         sendTestEmail: true,
       }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data?.error || 'SMTP test failed.');
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || data?.message || 'SMTP test failed.');
     }
     return data;
   }

@@ -1,4 +1,4 @@
-import { EventKnowledgeBase, ContactOption } from '../types';
+import type { EventKnowledgeBase, ContactOption } from '../types/index.js';
 
 export interface AIHelpDeskResult {
   answer: string;

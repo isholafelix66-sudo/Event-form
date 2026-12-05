@@ -163,7 +163,7 @@ async function verifyIdTokenWithFallback(idToken: string): Promise<{
   }
 }
 
-// Encryption key for server-side encrypted vaults + random-fallback session signing key
+// Encryption key for server-side encrypted vaults + deterministic fallback session signing key
 const KEY_MATERIAL =
   process.env.SMTP_ENCRYPTION_KEY ||
   process.env.SESSION_SECRET ||
@@ -172,7 +172,7 @@ const KEY_MATERIAL =
 const AES_KEY = crypto.createHash('sha256').update(KEY_MATERIAL).digest();
 const HMAC_SECRET = process.env.SESSION_SECRET
   ? crypto.createHash('sha256').update(`hmac:${process.env.SESSION_SECRET}`).digest()
-  : crypto.randomBytes(32);
+  : crypto.createHash('sha256').update(`hmac:${KEY_MATERIAL}`).digest();
 
 const serverStore = new ServerStoreManager(AES_KEY);
 
@@ -253,7 +253,80 @@ function persistVaultToDisk(): void {
 
 loadVaultFromDisk();
 
-async function getOwnerSmtpRecord(ownerId: string): Promise<StoredSmtpRecord | null> {
+function normalizeSmtpPassword(host: string, rawPass: string): string {
+  const trimmed = (rawPass || '').trim();
+  if (!trimmed || trimmed === '********') return '';
+  // Google 16-character App Passwords are displayed in 4-character groups with spaces
+  if (/gmail\.com|googlemail\.com/i.test(host)) {
+    return trimmed.replace(/\s+/g, '');
+  }
+  return trimmed;
+}
+
+function getSmtpFirestoreDocUrl(ownerId: string): string {
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/smtp_configs/${encodeURIComponent(ownerId)}`;
+}
+
+async function readSmtpViaCallerToken(ownerId: string, firebaseIdToken: string): Promise<StoredSmtpRecord | null> {
+  if (!firebaseIdToken || !ownerId) return null;
+  try {
+    const resp = await fetch(getSmtpFirestoreDocUrl(ownerId), {
+      headers: { Authorization: `Bearer ${firebaseIdToken}` },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!resp.ok) return null;
+    const docJson = (await resp.json()) as { fields?: Record<string, any> };
+    const f = docJson?.fields;
+    if (!f) return null;
+    return {
+      ownerId,
+      host: f.host?.stringValue || 'smtp.gmail.com',
+      port: Number(f.port?.integerValue ?? f.port?.doubleValue ?? 587),
+      user: (f.user?.stringValue || '').trim(),
+      passEncrypted: f.passEncrypted?.stringValue || '',
+      fromName: f.fromName?.stringValue || 'Event Notifications',
+      fromEmail: (f.fromEmail?.stringValue || f.user?.stringValue || '').trim(),
+      enabled: f.enabled?.booleanValue ?? true,
+      updatedAt: f.updatedAt?.stringValue || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeSmtpViaCallerToken(record: StoredSmtpRecord, firebaseIdToken: string): Promise<boolean> {
+  if (!firebaseIdToken || !record.ownerId) return false;
+  try {
+    const resp = await fetch(getSmtpFirestoreDocUrl(record.ownerId), {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${firebaseIdToken}`,
+      },
+      body: JSON.stringify({
+        fields: {
+          ownerId: { stringValue: record.ownerId },
+          host: { stringValue: record.host },
+          port: { integerValue: String(Math.round(Number(record.port) || 587)) },
+          user: { stringValue: record.user },
+          passEncrypted: { stringValue: record.passEncrypted || '' },
+          fromName: { stringValue: record.fromName },
+          fromEmail: { stringValue: record.fromEmail },
+          enabled: { booleanValue: Boolean(record.enabled) },
+          hasPassword: { booleanValue: Boolean(record.passEncrypted) },
+          updatedAt: { stringValue: record.updatedAt },
+        },
+      }),
+      signal: AbortSignal.timeout(3500),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Promise<StoredSmtpRecord | null> {
   const cleanOwnerId = (ownerId || 'admin-1').trim();
   const cached = memorySmtpVault.get(cleanOwnerId);
 
@@ -267,18 +340,35 @@ async function getOwnerSmtpRecord(ownerId: string): Promise<StoredSmtpRecord | n
           host: data.host || 'smtp.gmail.com',
           port: Number(data.port) || 587,
           user: (data.user || '').trim(),
-          passEncrypted: data.passEncrypted || '',
+          passEncrypted: data.passEncrypted || cached?.passEncrypted || '',
           fromName: data.fromName || 'Event Notifications',
           fromEmail: (data.fromEmail || data.user || '').trim(),
           enabled: data.enabled ?? true,
           updatedAt: data.updatedAt || new Date().toISOString(),
         };
-        memorySmtpVault.set(cleanOwnerId, record);
-        persistVaultToDisk();
-        return record;
+        if (record.passEncrypted || record.user) {
+          memorySmtpVault.set(cleanOwnerId, record);
+          persistVaultToDisk();
+          return record;
+        }
       }
     } catch {
-      // IAM may restrict server Firestore on Starter Tier; fall back to local encrypted vault
+      // IAM may restrict server Firestore on Starter Tier; fall back to caller token / local vault
+    }
+  }
+
+  if (cached && cached.passEncrypted) return cached;
+
+  if (firebaseIdToken) {
+    const restRecord = await readSmtpViaCallerToken(cleanOwnerId, firebaseIdToken);
+    if (restRecord && (restRecord.passEncrypted || restRecord.user)) {
+      const mergedRest: StoredSmtpRecord = {
+        ...restRecord,
+        passEncrypted: restRecord.passEncrypted || cached?.passEncrypted || '',
+      };
+      memorySmtpVault.set(cleanOwnerId, mergedRest);
+      persistVaultToDisk();
+      return mergedRest;
     }
   }
 
@@ -286,12 +376,13 @@ async function getOwnerSmtpRecord(ownerId: string): Promise<StoredSmtpRecord | n
 
   // Platform-level ENV fallback ONLY for the universal platform owner ('admin-1')
   if (cleanOwnerId === 'admin-1' && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
     return {
       ownerId: 'admin-1',
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
+      host,
       port: Number(process.env.SMTP_PORT || 587),
       user: process.env.SMTP_USER.trim(),
-      passEncrypted: encryptSecret(process.env.SMTP_PASS.trim()),
+      passEncrypted: encryptSecret(normalizeSmtpPassword(host, process.env.SMTP_PASS)),
       fromName: (process.env.SMTP_FROM_NAME || 'Event Notifications').trim(),
       fromEmail: (process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER).trim(),
       enabled: true,
@@ -312,25 +403,32 @@ async function saveOwnerSmtpRecord(
     fromName?: string;
     fromEmail?: string;
     enabled?: boolean;
-  }
+  },
+  firebaseIdToken?: string
 ): Promise<StoredSmtpRecord> {
   const cleanOwnerId = ownerId.trim();
-  const existing = await getOwnerSmtpRecord(cleanOwnerId);
-  const incomingPass = typeof input.pass === 'string' ? input.pass.trim() : '';
-  const shouldKeepExistingPass = !incomingPass || incomingPass === '********';
+  const existing = await getOwnerSmtpRecord(cleanOwnerId, firebaseIdToken);
+  const resolvedHost = String(input.host || existing?.host || 'smtp.gmail.com').trim() || 'smtp.gmail.com';
+  const rawIncomingPass = typeof input.pass === 'string' ? input.pass : '';
+  const normalizedIncomingPass = normalizeSmtpPassword(resolvedHost, rawIncomingPass);
+  const shouldKeepExistingPass = !normalizedIncomingPass;
 
   const passEncrypted = shouldKeepExistingPass
     ? existing?.passEncrypted || ''
-    : encryptSecret(incomingPass);
+    : encryptSecret(normalizedIncomingPass);
+
+  const parsedPort = Number(input.port ?? existing?.port ?? 587);
+  const resolvedPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
+  const resolvedUser = String(input.user !== undefined ? input.user : existing?.user || '').trim();
 
   const record: StoredSmtpRecord = {
     ownerId: cleanOwnerId,
-    host: (input.host || existing?.host || 'smtp.gmail.com').trim(),
-    port: Number(input.port || existing?.port || 587),
-    user: (input.user !== undefined ? input.user : existing?.user || '').trim(),
+    host: resolvedHost,
+    port: resolvedPort,
+    user: resolvedUser,
     passEncrypted,
-    fromName: (input.fromName || existing?.fromName || 'Event Notifications').trim(),
-    fromEmail: (input.fromEmail || input.user || existing?.fromEmail || existing?.user || '').trim(),
+    fromName: String(input.fromName || existing?.fromName || 'Event Notifications').trim() || 'Event Notifications',
+    fromEmail: String(input.fromEmail || resolvedUser || existing?.fromEmail || existing?.user || '').trim(),
     enabled: input.enabled ?? existing?.enabled ?? true,
     updatedAt: new Date().toISOString(),
   };
@@ -338,12 +436,18 @@ async function saveOwnerSmtpRecord(
   memorySmtpVault.set(cleanOwnerId, record);
   persistVaultToDisk();
 
+  let savedToFirestore = false;
   if (adminDb) {
     try {
       await adminDb.collection('smtp_configs').doc(cleanOwnerId).set(record, { merge: true });
+      savedToFirestore = true;
     } catch {
-      // Safe fallback: persisted in encrypted server vault
+      // Safe fallback below
     }
+  }
+
+  if (!savedToFirestore && firebaseIdToken) {
+    await writeSmtpViaCallerToken(record, firebaseIdToken);
   }
 
   return record;
@@ -491,12 +595,13 @@ interface VerifiedCaller {
   uid: string;
   email: string;
   isUniversalAdmin: boolean;
+  firebaseIdToken?: string;
 }
 
 async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null> {
   const cookies = parseCookies(req);
-  const adminTokenHeader = (req.headers['x-admin-token'] as string | undefined) || cookies['ef_admin_session'];
-  if (verifyAdminSessionToken(adminTokenHeader)) {
+  const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
+  if (verifyAdminSessionToken(explicitAdminHeader)) {
     return {
       uid: 'admin-1',
       email: UNIVERSAL_ADMIN_EMAIL,
@@ -529,10 +634,21 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
           uid: decoded.uid,
           email: decoded.email || '',
           isUniversalAdmin,
+          firebaseIdToken: token,
         };
       }
+      // Do not fall back to a stale admin cookie if an explicit Bearer header was invalid
       return null;
     }
+  }
+
+  const adminCookie = cookies['ef_admin_session'];
+  if (verifyAdminSessionToken(adminCookie)) {
+    return {
+      uid: 'admin-1',
+      email: UNIVERSAL_ADMIN_EMAIL,
+      isUniversalAdmin: true,
+    };
   }
 
   const userCookie = cookies['ef_user_session'];
@@ -2052,79 +2168,114 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   // 5. Multi-Tenant Encrypted SMTP Endpoints
+  async function withSmtpTimeout<T>(promise: Promise<T>, ms = 8500): Promise<T> {
+    return Promise.race([
+      promise,
+      new Promise<T>((_, reject) =>
+        setTimeout(() => {
+          const err: any = new Error('Network Connection Timeout: Mail server took too long to respond.');
+          err.code = 'ETIMEDOUT';
+          reject(err);
+        }, ms)
+      ),
+    ]);
+  }
+
   app.get('/api/smtp/config', async (req, res) => {
-    const caller = await verifyCaller(req);
-    if (!caller) {
-      return res.status(401).json({ success: false, error: 'Authentication required to view SMTP configuration.' });
-    }
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to view SMTP configuration.' });
+      }
 
-    const requestedOwnerId = String(req.query.ownerId || caller.uid).trim();
-    if (!caller.isUniversalAdmin && requestedOwnerId !== caller.uid) {
-      return res.status(403).json({ success: false, error: 'Cross-account SMTP access is forbidden.' });
-    }
+      const requestedOwnerId = String(req.query.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && requestedOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'Cross-account SMTP access is forbidden.' });
+      }
 
-    const record = await getOwnerSmtpRecord(requestedOwnerId);
-    return res.status(200).json({
-      success: true,
-      ownerId: requestedOwnerId,
-      config: toPublicSmtpConfig(record),
-    });
+      const record = await getOwnerSmtpRecord(requestedOwnerId, caller.firebaseIdToken);
+      return res.status(200).json({
+        success: true,
+        ownerId: requestedOwnerId,
+        config: toPublicSmtpConfig(record),
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Unable to load SMTP configuration.',
+      });
+    }
   });
 
   app.post('/api/smtp/save', async (req, res) => {
-    const caller = await verifyCaller(req);
-    if (!caller) {
-      return res.status(401).json({ success: false, error: 'Authentication required to save SMTP configuration.' });
-    }
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to save SMTP configuration.' });
+      }
 
-    const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
-    if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
-      return res.status(403).json({ success: false, error: 'You cannot modify another account’s SMTP settings.' });
-    }
+      const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'You cannot modify another account’s SMTP settings.' });
+      }
 
-    const saved = await saveOwnerSmtpRecord(targetOwnerId, req.body || {});
-    return res.status(200).json({
-      success: true,
-      message: 'SMTP configuration encrypted and saved securely.',
-      config: toPublicSmtpConfig(saved),
-    });
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const userEmail = String(body.user || '').trim();
+      if (!userEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+        return res.status(400).json({ success: false, error: 'Please enter a valid Gmail or SMTP account email address.' });
+      }
+
+      const saved = await saveOwnerSmtpRecord(targetOwnerId, body, caller.firebaseIdToken);
+      return res.status(200).json({
+        success: true,
+        message: 'SMTP configuration encrypted and saved securely.',
+        config: toPublicSmtpConfig(saved),
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Unable to save SMTP configuration.',
+      });
+    }
   });
 
   // Backward-compatible alias guarded by caller verification
   app.post('/api/save-smtp', async (req, res) => {
-    const caller = await verifyCaller(req);
-    if (!caller) {
-      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required.' });
+      }
+      const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'Forbidden.' });
+      }
+      const saved = await saveOwnerSmtpRecord(targetOwnerId, req.body || {}, caller.firebaseIdToken);
+      return res.status(200).json({ success: true, config: toPublicSmtpConfig(saved) });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, error: error?.message || 'Unable to save SMTP configuration.' });
     }
-    const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
-    if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
-      return res.status(403).json({ success: false, error: 'Forbidden.' });
-    }
-    const saved = await saveOwnerSmtpRecord(targetOwnerId, req.body || {});
-    return res.status(200).json({ success: true, config: toPublicSmtpConfig(saved) });
   });
 
   app.post('/api/smtp/test', async (req, res) => {
-    const caller = await verifyCaller(req);
-    if (!caller) {
-      return res.status(401).json({ success: false, error: 'Authentication required to test SMTP connection.' });
-    }
-
-    const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
-    if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
-      return res.status(403).json({ success: false, error: 'Cross-account SMTP test is forbidden.' });
-    }
-
     try {
-      const existing = await getOwnerSmtpRecord(targetOwnerId);
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to test SMTP connection.' });
+      }
+
+      const targetOwnerId = String(req.body?.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'Cross-account SMTP test is forbidden.' });
+      }
+
+      const existing = await getOwnerSmtpRecord(targetOwnerId, caller.firebaseIdToken);
       const host = String(req.body?.host || existing?.host || 'smtp.gmail.com').trim();
-      const port = Number(req.body?.port || existing?.port || 587);
+      const parsedPort = Number(req.body?.port ?? existing?.port ?? 587);
+      const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
       const user = String(req.body?.user || existing?.user || '').trim();
-      const rawPass = typeof req.body?.pass === 'string' && req.body.pass.trim() && req.body.pass.trim() !== '********'
-        ? req.body.pass.trim()
-        : existing?.passEncrypted
-        ? decryptSecret(existing.passEncrypted)
-        : '';
+      const normalizedIncoming = typeof req.body?.pass === 'string' ? normalizeSmtpPassword(host, req.body.pass) : '';
+      const rawPass = normalizedIncoming || (existing?.passEncrypted ? normalizeSmtpPassword(host, decryptSecret(existing.passEncrypted)) : '');
       const fromEmail = String(req.body?.fromEmail || existing?.fromEmail || user).trim();
       const fromName = String(req.body?.fromName || existing?.fromName || 'Event Notifications').trim();
       const recipient = String(req.body?.to || fromEmail || user || caller.email).trim();
@@ -2132,7 +2283,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       if (!user || !rawPass) {
         return res.status(400).json({
           success: false,
-          error: 'Account Email and Password/App Password are required to test SMTP.',
+          error: 'Account Email and 16-character Gmail App Password are required to test SMTP.',
         });
       }
 
@@ -2142,27 +2293,30 @@ If the question is outside this knowledge base, respond politely and include [FA
         secure: port === 465,
         auth: { user, pass: rawPass },
         tls: { rejectUnauthorized: false },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
+        connectionTimeout: 6500,
+        greetingTimeout: 6500,
+        socketTimeout: 8000,
       });
 
-      await transporter.verify();
+      await withSmtpTimeout(transporter.verify(), 8500);
 
       let messageId: string | undefined;
       if (req.body?.sendTestEmail !== false && recipient) {
-        const info = await transporter.sendMail({
-          from: `"${fromName}" <${fromEmail}>`,
-          to: recipient,
-          subject: req.body?.subject || 'Forgex Network SMTP Connection Verified',
-          html: req.body?.html || `
-            <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #4f46e5; border-radius: 14px; background: #ffffff;">
-              <h3 style="color: #4f46e5; margin-top: 0;">SMTP Connection Successful</h3>
-              <p style="color: #334155; font-size: 14px;">Your isolated account SMTP configuration is active and ready to deliver event passes and announcements.</p>
-              <p style="color: #64748b; font-size: 12px;">Account Owner: ${caller.email || targetOwnerId} • ${new Date().toLocaleString()}</p>
-            </div>
-          `,
-        });
+        const info = await withSmtpTimeout(
+          transporter.sendMail({
+            from: `"${fromName}" <${fromEmail}>`,
+            to: recipient,
+            subject: req.body?.subject || 'Forgex Network SMTP Connection Verified',
+            html: req.body?.html || `
+              <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #4f46e5; border-radius: 14px; background: #ffffff;">
+                <h3 style="color: #4f46e5; margin-top: 0;">SMTP Connection Successful</h3>
+                <p style="color: #334155; font-size: 14px;">Your isolated account SMTP configuration is active and ready to deliver event passes and announcements.</p>
+                <p style="color: #64748b; font-size: 12px;">Account Owner: ${caller.email || targetOwnerId} • ${new Date().toLocaleString()}</p>
+              </div>
+            `,
+          }),
+          8500
+        );
         messageId = info.messageId;
       }
 
@@ -2174,9 +2328,9 @@ If the question is outside this knowledge base, respond politely and include [FA
     } catch (error: any) {
       let errorMessage = error?.message || 'SMTP connection verification failed.';
       if (error?.code === 'EAUTH' || errorMessage.includes('535')) {
-        errorMessage = 'Email Authentication Failed (535): Verify your email and 16-character App Password.';
+        errorMessage = 'Email Authentication Failed (535): Verify your Gmail address and 16-character Google App Password.';
       } else if (error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || error?.code === 'ESOCKET') {
-        errorMessage = 'Network Connection Timeout: Verify SMTP host and port (587 or 465).';
+        errorMessage = 'Network Connection Timeout: Verify SMTP host (smtp.gmail.com) and port (587 or 465).';
       }
       return res.status(500).json({ success: false, error: errorMessage });
     }
@@ -2220,6 +2374,8 @@ If the question is outside this knowledge base, respond politely and include [FA
         } catch {
           // Safe fallback to resolvedOwnerId
         }
+      } else if (formId && serverStore.platformData.forms[String(formId)]?.ownerId) {
+        resolvedOwnerId = String(serverStore.platformData.forms[String(formId)].ownerId);
       }
 
       if (!resolvedOwnerId) {
@@ -2234,24 +2390,25 @@ If the question is outside this knowledge base, respond politely and include [FA
         });
       }
 
-      const ownerRecord = await getOwnerSmtpRecord(resolvedOwnerId);
+      const ownerRecord = await getOwnerSmtpRecord(resolvedOwnerId, caller?.firebaseIdToken);
 
       // Only allow caller-provided inline SMTP credentials when authenticated for their own account
       const allowInlineCredentials = Boolean(
         caller && (caller.isUniversalAdmin || resolvedOwnerId === caller.uid)
       );
 
-      const host = (allowInlineCredentials && bodyHost ? bodyHost : ownerRecord?.host || 'smtp.gmail.com').trim();
-      const port = Number(allowInlineCredentials && bodyPort ? bodyPort : ownerRecord?.port || 587);
-      const user = (allowInlineCredentials && bodyUser ? bodyUser : ownerRecord?.user || '').trim();
+      const host = String(allowInlineCredentials && bodyHost ? bodyHost : ownerRecord?.host || 'smtp.gmail.com').trim();
+      const parsedPort = Number(allowInlineCredentials && bodyPort ? bodyPort : ownerRecord?.port || 587);
+      const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
+      const user = String(allowInlineCredentials && bodyUser ? bodyUser : ownerRecord?.user || '').trim();
       const decryptedStoredPass = ownerRecord?.passEncrypted ? decryptSecret(ownerRecord.passEncrypted) : '';
-      const pass = (
-        allowInlineCredentials && typeof bodyPass === 'string' && bodyPass.trim() && bodyPass.trim() !== '********'
-          ? bodyPass.trim()
-          : decryptedStoredPass
-      ).trim();
-      const fromEmail = (allowInlineCredentials && bodyFromEmail ? bodyFromEmail : ownerRecord?.fromEmail || user).trim();
-      const fromName = (allowInlineCredentials && bodyFromName ? bodyFromName : ownerRecord?.fromName || 'Event Notifications').trim();
+      const inlinePassNormalized =
+        allowInlineCredentials && typeof bodyPass === 'string'
+          ? normalizeSmtpPassword(host, bodyPass)
+          : '';
+      const pass = inlinePassNormalized || normalizeSmtpPassword(host, decryptedStoredPass);
+      const fromEmail = String(allowInlineCredentials && bodyFromEmail ? bodyFromEmail : ownerRecord?.fromEmail || user).trim();
+      const fromName = String(allowInlineCredentials && bodyFromName ? bodyFromName : ownerRecord?.fromName || 'Event Notifications').trim();
 
       if (!user || !pass) {
         return res.status(400).json({
@@ -2266,26 +2423,29 @@ If the question is outside this knowledge base, respond politely and include [FA
         secure: port === 465,
         auth: { user, pass },
         tls: { rejectUnauthorized: false },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
+        connectionTimeout: 6500,
+        greetingTimeout: 6500,
+        socketTimeout: 8000,
       });
 
-      const info = await transporter.sendMail({
-        from: `"${fromName}" <${fromEmail}>`,
-        to: Array.isArray(to) ? to.join(', ') : String(to),
-        subject: subject || 'Event Registration Pass',
-        text: text || 'Thank you for registering.',
-        html: html || `<p>${text || 'Thank you for registering.'}</p>`,
-      });
+      const info = await withSmtpTimeout(
+        transporter.sendMail({
+          from: `"${fromName}" <${fromEmail}>`,
+          to: Array.isArray(to) ? to.join(', ') : String(to),
+          subject: subject || 'Event Registration Pass',
+          text: text || 'Thank you for registering.',
+          html: html || `<p>${text || 'Thank you for registering.'}</p>`,
+        }),
+        8500
+      );
 
       return res.status(200).json({ success: true, messageId: info.messageId });
     } catch (error: any) {
       let errorMessage = error?.message || 'Failed to deliver message.';
       if (error?.code === 'EAUTH' || errorMessage.includes('535')) {
-        errorMessage = 'Email Authentication Failed (535): Invalid account email or App Password.';
+        errorMessage = 'Email Authentication Failed (535): Invalid Gmail address or 16-character App Password.';
       } else if (error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || error?.code === 'ESOCKET') {
-        errorMessage = 'Network Connection Timeout: Verify SMTP host and port (587 or 465).';
+        errorMessage = 'Network Connection Timeout: Verify SMTP host (smtp.gmail.com) and port (587 or 465).';
       }
       return res.status(500).json({ success: false, error: errorMessage });
     }
@@ -2574,6 +2734,23 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
 
     return res.status(200).json({ success: true });
+  });
+
+  // Always return JSON for unmatched /api/* endpoints instead of HTML/text fallback
+  app.use('/api', (_req, res) => {
+    return res.status(404).json({ success: false, error: 'API endpoint not found.' });
+  });
+
+  // Always return JSON for malformed JSON payloads or unhandled /api errors
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+    const message =
+      err?.type === 'entity.parse.failed'
+        ? 'Invalid JSON request payload.'
+        : err?.message || 'Internal API error occurred.';
+    if (!res.headersSent) {
+      return res.status(status).json({ success: false, error: message });
+    }
   });
 
   return app;

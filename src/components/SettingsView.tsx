@@ -111,6 +111,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   });
   const [smtpSaving, setSmtpSaving] = useState(false);
   const [smtpTesting, setSmtpTesting] = useState(false);
+  const [showSmtpPass, setShowSmtpPass] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState<
     'verified' | 'unverified' | 'failed' | 'testing'
   >('unverified');
@@ -325,7 +326,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       const data = await dbService.testSMTPConnection(smtpSettings, recipient, ownerId);
       if (!data.success) {
-        throw new Error(data.message || 'SMTP Connection Test Failed.');
+        throw new Error(data.error || data.message || 'SMTP Connection Test Failed.');
       }
 
       setVerificationStatus('verified');
@@ -880,10 +881,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        <div className="bg-lime-50/80 border border-lime-200/90 rounded-2xl p-4 text-xs text-gray-900 space-y-1">
-          <div className="font-bold flex items-center gap-1.5 text-lime-800">
-            <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
-            Gmail Credentials Guide
+        <div className="bg-lime-50/80 border border-lime-200/90 rounded-2xl p-4 text-xs text-gray-900 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold flex items-center gap-1.5 text-lime-800">
+              <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
+              Gmail Credentials Guide
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setSmtpSettings((prev) => ({
+                  ...prev,
+                  host: 'smtp.gmail.com',
+                  port: 587,
+                  user: prev.user || currentUserEmail || '',
+                  fromEmail: prev.fromEmail || prev.user || currentUserEmail || '',
+                }))
+              }
+              className="px-3 py-1 bg-white hover:bg-lime-100 text-lime-900 border border-lime-300 rounded-xl text-[11px] font-bold transition cursor-pointer"
+            >
+              Apply Gmail Preset (smtp.gmail.com:587)
+            </button>
           </div>
           <p className="text-gray-700 leading-relaxed">
             For <strong>Gmail</strong>: Use Host{' '}
@@ -894,7 +912,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <code className="bg-lime-100/80 px-1.5 py-0.5 rounded font-mono font-bold text-gray-900">
               587
             </code>
-            . Enter a <strong>16-character Google App Password</strong> as your password (generated in Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
+            . Enter a <strong>16-character Google App Password</strong> as your password (spaces are trimmed automatically).
           </p>
         </div>
 
@@ -947,18 +965,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label className="block text-xs font-bold text-gray-700 mb-1.5">
               Account Password (or App Password)
             </label>
-            <input
-              type="password"
-              placeholder={
-                smtpSettings.hasPassword
-                  ? '•••••••••••• (Saved securely — leave blank to keep)'
-                  : '16-character App Password'
-              }
-              value={smtpSettings.pass}
-              onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
-              className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
-              required={!smtpSettings.hasPassword}
-            />
+            <div className="relative">
+              <input
+                type={showSmtpPass ? 'text' : 'password'}
+                placeholder={
+                  smtpSettings.hasPassword
+                    ? '•••••••••••• (Saved securely — leave blank to keep)'
+                    : '16-character App Password'
+                }
+                value={smtpSettings.pass}
+                onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
+                className="w-full pl-4 pr-10 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
+                required={!smtpSettings.hasPassword}
+              />
+              <button
+                type="button"
+                onClick={() => setShowSmtpPass((v) => !v)}
+                aria-label={showSmtpPass ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+              >
+                {showSmtpPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           <div>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { EventForm, FormResponse, EmailLog, SMTPSettings } from '../types';
-import { dbService, DEFAULT_SMTP_SETTINGS, getAuthHeaders } from '../services/db';
+import { dbService, DEFAULT_SMTP_SETTINGS, getAuthHeaders, parseApiJson } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Mail,
@@ -204,6 +204,9 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   // Settings & Preview tab state
   const [activeTab, setActiveTab] = useState<'compose' | 'logs' | 'smtp'>('compose');
   const [smtpSaved, setSmtpSaved] = useState(false);
+  const [smtpSaving, setSmtpSaving] = useState(false);
+  const [showSmtpPass, setShowSmtpPass] = useState(false);
+  const [smtpFeedback, setSmtpFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showPreview, setShowPreview] = useState(true);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [autoSending, setAutoSending] = useState(false);
@@ -351,12 +354,16 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
         try {
           const authHeaders = await getAuthHeaders();
+          const resolvedAutoOwner = isUniversalAdmin
+            ? targetForm.ownerId || ownerId || 'admin-1'
+            : ownerId || targetForm.ownerId || 'admin-1';
           const res = await fetch('/api/send-email', {
             method: 'POST',
             headers: authHeaders,
+            credentials: 'include',
             body: JSON.stringify({
               formId: targetForm.id,
-              ownerId: targetForm.ownerId || ownerId || 'admin-1',
+              ownerId: resolvedAutoOwner,
               host: smtpSettings.host,
               port: smtpSettings.port,
               user: smtpSettings.user,
@@ -369,7 +376,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             }),
           });
 
-          const data = await res.json();
+          const data = await parseApiJson(res);
           if (res.ok && data.success) {
             successCount++;
             sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
@@ -682,10 +689,13 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
         try {
           const authHeaders = await getAuthHeaders();
-          const resolvedOwner = respForm?.ownerId || ownerId;
+          const resolvedOwner = isUniversalAdmin
+            ? respForm?.ownerId || ownerId
+            : ownerId || respForm?.ownerId;
           const res = await fetch('/api/send-email', {
             method: 'POST',
             headers: authHeaders,
+            credentials: 'include',
             body: JSON.stringify({
               formId: respForm?.id || selectedFormId || undefined,
               ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
@@ -701,7 +711,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             }),
           });
 
-          const data = await res.json();
+          const data = await parseApiJson(res);
           if (res.ok && data.success) {
             successCount++;
             sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
@@ -782,10 +792,13 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
       const authHeaders = await getAuthHeaders();
       const targetForm = forms.find((f) => f.id === selectedFormId);
-      const resolvedOwner = targetForm?.ownerId || ownerId;
+      const resolvedOwner = isUniversalAdmin
+        ? targetForm?.ownerId || ownerId
+        : ownerId || targetForm?.ownerId;
       const response = await fetch('/api/send-email', {
         method: 'POST',
         headers: authHeaders,
+        credentials: 'include',
         body: JSON.stringify({
           formId: selectedFormId || undefined,
           ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
@@ -822,21 +835,23 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }),
       });
 
-      const data = await response.json();
+      const data = await parseApiJson(response);
 
       if (!response.ok || !data.success) {
         setVerificationStatus('failed');
-        throw new Error(data.error || 'Failed to deliver test email.');
+        throw new Error(data.error || data.message || 'Failed to deliver test email.');
       }
 
       setVerificationStatus('verified');
       const testMsg = `Test message dispatched successfully to ${recipient}!`;
       setStatusMessage({ type: 'success', text: testMsg });
+      setSmtpFeedback({ type: 'success', text: testMsg });
       showToast(testMsg, 'success');
     } catch (err: any) {
       setVerificationStatus('failed');
       const errorMsg = err?.message || 'Failed to deliver test email. Please check your credentials.';
       setStatusMessage({ type: 'error', text: errorMsg });
+      setSmtpFeedback({ type: 'error', text: errorMsg });
       showToast(errorMsg, 'error');
     } finally {
       setTestEmailSending(false);
@@ -845,17 +860,30 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
   const handleSaveSMTP = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSmtpSaving(true);
+    setSmtpFeedback(null);
     try {
       const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
       setSmtpSettings(saved);
       if (saved.user && (saved.pass || saved.hasPassword)) {
         setVerificationStatus('verified');
+      } else {
+        setVerificationStatus('unverified');
       }
       setSmtpSaved(true);
+      setSmtpFeedback({
+        type: 'success',
+        text: 'Email delivery credentials encrypted and saved for your account!',
+      });
       showToast('Email settings saved successfully', 'success');
       setTimeout(() => setSmtpSaved(false), 2500);
     } catch (err: any) {
-      showToast(err?.message || 'Failed to save SMTP settings', 'error');
+      setVerificationStatus('failed');
+      const errMsg = err?.message || 'Failed to save SMTP settings';
+      setSmtpFeedback({ type: 'error', text: errMsg });
+      showToast(errMsg, 'error');
+    } finally {
+      setSmtpSaving(false);
     }
   };
 
@@ -1697,13 +1725,47 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             </div>
           </div>
 
-          <div className="bg-lime-50/80 border border-lime-200 rounded-2xl p-4 text-xs text-lime-950 space-y-1">
-            <div className="font-bold flex items-center gap-1.5 text-lime-900">
-              <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
-              Gmail & Outgoing Mail Guide
+          {smtpFeedback && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs flex items-center gap-2.5 ${
+                smtpFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
+                  : 'bg-rose-50 border-rose-200 text-rose-900 font-semibold'
+              }`}
+            >
+              {smtpFeedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{smtpFeedback.text}</span>
+            </div>
+          )}
+
+          <div className="bg-lime-50/80 border border-lime-200 rounded-2xl p-4 text-xs text-lime-950 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold flex items-center gap-1.5 text-lime-900">
+                <Sparkles className="w-4 h-4 text-lime-700 shrink-0" />
+                Gmail & Outgoing Mail Guide
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setSmtpSettings((prev) => ({
+                    ...prev,
+                    host: 'smtp.gmail.com',
+                    port: 587,
+                    user: prev.user || ownerEmail || '',
+                    fromEmail: prev.fromEmail || prev.user || ownerEmail || '',
+                  }))
+                }
+                className="px-2.5 py-1 bg-white hover:bg-lime-100 text-lime-900 border border-lime-300 rounded-lg text-[11px] font-bold transition cursor-pointer"
+              >
+                Apply Gmail Preset (smtp.gmail.com:587)
+              </button>
             </div>
             <p className="text-lime-900/90 leading-relaxed">
-              If using <strong>Gmail</strong>: Set Host to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">smtp.gmail.com</code> and Port to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">587</code>. For Account Password, enter a <strong>16-character Google App Password</strong> (created under your Google Account &gt; Security &gt; 2-Step Verification &gt; App Passwords).
+              If using <strong>Gmail</strong>: Set Host to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">smtp.gmail.com</code> and Port to <code className="bg-lime-100/90 px-1.5 py-0.5 rounded font-mono font-bold text-lime-950">587</code>. For Account Password, enter a <strong>16-character Google App Password</strong> (spaces are trimmed automatically).
             </p>
           </div>
 
@@ -1754,18 +1816,28 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               <label className="block text-xs font-semibold text-gray-700 mb-1">
                 Account Password (or App Password)
               </label>
-              <input
-                type="password"
-                placeholder={
-                  smtpSettings.hasPassword
-                    ? '•••••••••••• (Saved securely — leave blank to keep)'
-                    : '16-character App Password'
-                }
-                value={smtpSettings.pass}
-                onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
-                className="w-full px-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
-                required={!smtpSettings.hasPassword}
-              />
+              <div className="relative">
+                <input
+                  type={showSmtpPass ? 'text' : 'password'}
+                  placeholder={
+                    smtpSettings.hasPassword
+                      ? '•••••••••••• (Saved securely — leave blank to keep)'
+                      : '16-character App Password'
+                  }
+                  value={smtpSettings.pass}
+                  onChange={(e) => setSmtpSettings({ ...smtpSettings, pass: e.target.value })}
+                  className="w-full pl-3 pr-9 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
+                  required={!smtpSettings.hasPassword}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSmtpPass((v) => !v)}
+                  aria-label={showSmtpPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                >
+                  {showSmtpPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
 
             <div>
@@ -1801,7 +1873,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             <button
               type="button"
               onClick={handleSendTestEmail}
-              disabled={testEmailSending}
+              disabled={testEmailSending || smtpSaving}
               className="px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
             >
               {testEmailSending ? 'Testing Connection...' : 'Test Connection & Send Test Email'}
@@ -1809,9 +1881,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
             <button
               type="submit"
-              className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-xs"
+              disabled={smtpSaving || testEmailSending}
+              className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-xs disabled:opacity-50"
             >
-              {smtpSaved ? 'Settings Saved!' : 'Save Email Settings'}
+              {smtpSaving ? 'Saving...' : smtpSaved ? 'Settings Saved!' : 'Save Email Settings'}
             </button>
           </div>
         </form>

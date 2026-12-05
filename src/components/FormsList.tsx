@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { EventForm, FormStatus } from '../types';
+import { EventForm, FormStatus, UserRole } from '../types';
 import { dbService } from '../services/db';
 import {
   Plus,
@@ -14,19 +14,15 @@ import {
   Users,
   Layers,
   Sparkles,
-  Archive,
   AlertTriangle,
   EyeOff,
-  Eye,
   Globe,
-  Lock,
   CheckSquare,
   Square,
   Bell,
   ChevronDown
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { UserRole } from '../types';
 import { OwnerDatabaseAuthCard } from './OwnerDatabaseAuthCard';
 
 interface FormsListProps {
@@ -183,14 +179,13 @@ export const FormsList: React.FC<FormsListProps> = ({
   });
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner and Actions */}
+    <div className="space-y-6 text-[#E8E8E8]">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-black text-[#E8E8E8] tracking-tight">
             Event Forms
           </h1>
-          <p className="text-xs sm:text-sm text-zinc-300 mt-1">
+          <p className="text-xs sm:text-sm text-[#E8E8E8]/65 mt-1">
             {canManage
               ? isUniversalAdmin
                 ? 'Create, customize, and share registration forms for events, church services, and conferences.'
@@ -200,7 +195,7 @@ export const FormsList: React.FC<FormsListProps> = ({
         </div>
 
         {canManage && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isUniversalAdmin && (
               <button
                 type="button"
@@ -220,16 +215,15 @@ export const FormsList: React.FC<FormsListProps> = ({
                     showToast('Synced forms directory from Firestore.', 'info');
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-lime-50 hover:bg-lime-100 text-lime-900 border border-lime-200 rounded-2xl text-xs font-bold transition active:scale-95 cursor-pointer"
-                title="Sync Worship Encounter 2026 (event-5917) and attendee registrations from Firestore"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-[#16231C] hover:bg-white/10 text-[#C0FD02] border border-[#C0FD02]/35 rounded-2xl text-xs font-bold transition active:scale-95 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-lime-700" />
+                <Sparkles className="w-3.5 h-3.5" />
                 <span>Sync event-5917 Data</span>
               </button>
             )}
             <button
               onClick={onCreateNew}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-2xl text-xs font-extrabold shadow-sm transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#C0FD02] hover:brightness-95 text-[#0A140F] rounded-2xl text-xs font-extrabold shadow-sm transition active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               Create New Form
@@ -239,31 +233,28 @@ export const FormsList: React.FC<FormsListProps> = ({
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-3 sm:p-4 rounded-3xl border border-gray-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-gray-900">
-        {/* Search */}
+      <div className="bg-[#0F1B15] p-3 sm:p-4 rounded-3xl border border-white/10 shadow-xl flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#C0FD02]" />
           <input
             type="text"
             placeholder="Search by event title, location, or slug..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 text-xs text-gray-900 bg-gray-50 rounded-2xl border border-gray-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
+            className="w-full pl-10 pr-4 py-2 text-xs text-[#E8E8E8] bg-[#16231C] rounded-2xl border border-white/10 focus:border-[#C0FD02] focus:outline-none placeholder-[#E8E8E8]/40 font-medium"
           />
         </div>
 
-        {/* Status Filter Pills & Bulk Select All */}
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
           {canManage && filteredForms.length > 0 && (
             <button
               onClick={() => handleToggleSelectAll(filteredForms.map((f) => f.id))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-              title="Select / Deselect all forms"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/10 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
             >
               {filteredForms.length > 0 && selectedFormIds.length === filteredForms.length ? (
-                <CheckSquare className="w-3.5 h-3.5 text-lime-700" />
+                <CheckSquare className="w-3.5 h-3.5 text-[#C0FD02]" />
               ) : (
-                <Square className="w-3.5 h-3.5 text-gray-400" />
+                <Square className="w-3.5 h-3.5 text-[#E8E8E8]/45" />
               )}
               <span>{filteredForms.length > 0 && selectedFormIds.length === filteredForms.length ? 'Deselect All' : 'Select All'}</span>
             </button>
@@ -276,8 +267,8 @@ export const FormsList: React.FC<FormsListProps> = ({
                 onClick={() => setStatusFilter(status)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize transition cursor-pointer ${
                   statusFilter === status
-                    ? 'bg-[#A3E635] text-[#050706] font-extrabold border border-lime-500/40 shadow-2xs'
-                    : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                    ? 'bg-[#C0FD02] text-[#0A140F] font-extrabold'
+                    : 'bg-[#16231C] hover:bg-white/10 text-[#E8E8E8]/75 border border-white/10'
                 }`}
               >
                 {status === 'draft' ? 'Unpublished' : status}
@@ -293,43 +284,40 @@ export const FormsList: React.FC<FormsListProps> = ({
 
       {/* Batch Selection Action Bar */}
       {selectedFormIds.length > 0 && (
-        <div className="bg-[#0D110E] text-white rounded-2xl p-3 px-4 flex flex-wrap items-center justify-between gap-3 shadow-lg border border-lime-500/40 animate-in fade-in slide-in-from-top-2">
+        <div className="bg-[#0F1B15] text-[#E8E8E8] rounded-2xl p-3 px-4 flex flex-wrap items-center justify-between gap-3 shadow-xl border border-[#C0FD02]/40">
           <div className="flex items-center gap-2.5">
-            <span className="w-6 h-6 rounded-full bg-[#A3E635] text-[#050706] flex items-center justify-center font-black text-xs tabular-nums">
+            <span className="w-6 h-6 rounded-full bg-[#C0FD02] text-[#0A140F] flex items-center justify-center font-black text-xs tabular-nums">
               {selectedFormIds.length}
             </span>
-            <span className="text-xs font-bold text-lime-100">
+            <span className="text-xs font-bold">
               {selectedFormIds.length} form{selectedFormIds.length > 1 ? 's' : ''} selected
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => handleBatchPublish(false)}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Unpublish all selected forms to stop public registrations"
+              className="px-3 py-1.5 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/15 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
             >
-              <EyeOff className="w-3.5 h-3.5" />
+              <EyeOff className="w-3.5 h-3.5 text-[#C0FD02]" />
               <span>Unpublish Selected</span>
             </button>
             <button
               onClick={() => handleBatchPublish(true)}
-              className="px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] text-xs font-extrabold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Publish all selected forms to open public registrations"
+              className="px-3 py-1.5 bg-[#C0FD02] hover:brightness-95 text-[#0A140F] text-xs font-extrabold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
             >
               <Globe className="w-3.5 h-3.5" />
               <span>Publish Selected</span>
             </button>
             <button
               onClick={() => setShowBatchDeleteModal(true)}
-              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-              title="Delete all selected forms"
+              className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete Selected</span>
             </button>
             <button
               onClick={() => setSelectedFormIds([])}
-              className="text-lime-300 hover:text-white text-xs font-semibold px-2 py-1 cursor-pointer"
+              className="text-[#C0FD02] hover:underline text-xs font-semibold px-2 py-1 cursor-pointer"
             >
               Clear
             </button>
@@ -339,22 +327,22 @@ export const FormsList: React.FC<FormsListProps> = ({
 
       {/* Forms Grid */}
       {loading ? (
-        <div className="py-16 text-center text-gray-400 text-xs font-medium">
+        <div className="py-16 text-center text-[#E8E8E8]/55 text-xs font-medium">
           Loading event forms...
         </div>
       ) : filteredForms.length === 0 ? (
-        <div className="bg-white rounded-3xl p-12 text-center border border-gray-200 shadow-xs">
-          <Layers className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-gray-800">No forms found</h3>
-          <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
+        <div className="bg-[#0F1B15] rounded-3xl p-12 text-center border border-white/10 shadow-xl">
+          <Layers className="w-12 h-12 text-[#C0FD02]/40 mx-auto mb-3" />
+          <h3 className="text-base font-bold text-[#E8E8E8]">No forms found</h3>
+          <p className="text-xs text-[#E8E8E8]/60 mt-1 max-w-sm mx-auto">
             {search
               ? 'Try adjusting your search criteria.'
-              : 'The events directory is currently empty. Click below when you wish to create an event form.'}
+              : 'The events directory is currently empty. Click below to create an event form.'}
           </p>
           {canManage && (
             <button
               onClick={onCreateNew}
-              className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] text-[#050706] border border-lime-500/40 rounded-2xl text-xs font-extrabold hover:bg-[#96D926] transition cursor-pointer"
+              className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 bg-[#C0FD02] text-[#0A140F] rounded-2xl text-xs font-extrabold hover:brightness-95 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Create Event Form
@@ -368,21 +356,19 @@ export const FormsList: React.FC<FormsListProps> = ({
             return (
               <div
                 key={form.id}
-                className={`bg-white rounded-3xl border transition overflow-hidden flex flex-col justify-between group ${
-                  isSelected ? 'border-lime-500 shadow-md ring-2 ring-lime-400/30' : 'border-gray-200/90 shadow-xs hover:shadow-md hover:border-lime-300'
+                className={`bg-[#0F1B15] rounded-3xl border transition overflow-hidden flex flex-col justify-between group ${
+                  isSelected ? 'border-[#C0FD02] ring-2 ring-[#C0FD02]/30' : 'border-white/10 hover:border-[#C0FD02]/45 shadow-xl'
                 }`}
               >
                 <div>
-                  {/* Image & Status Tag */}
-                  <div className="h-40 relative overflow-hidden bg-gray-100">
-                    {/* Checkbox for Selection */}
+                  <div className="h-40 relative overflow-hidden bg-[#16231C]">
                     {canManage && (
                       <div className="absolute top-3 left-3 z-20">
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => handleToggleSelectForm(form.id)}
-                          className="w-4 h-4 rounded text-lime-600 focus:ring-lime-500 bg-white/95 border-gray-300 cursor-pointer shadow-md"
+                          className="w-4 h-4 rounded accent-[#C0FD02] cursor-pointer"
                           title="Select form"
                         />
                       </div>
@@ -395,73 +381,63 @@ export const FormsList: React.FC<FormsListProps> = ({
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                       />
                     ) : (
-                      <div
-                        className="w-full h-full flex items-center justify-center"
-                        style={{ backgroundColor: form.themeColor || '#A3E635' }}
-                      >
-                        <Sparkles className={`w-8 h-8 ${form.themeColor ? 'text-white/80' : 'text-[#050706]/70'}`} />
+                      <div className="w-full h-full flex items-center justify-center bg-[#16231C]">
+                        <Sparkles className="w-8 h-8 text-[#C0FD02]" />
                       </div>
                     )}
 
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0F1B15] via-[#0F1B15]/60 to-transparent" />
 
-                    {/* Top Badges & Status Selector */}
                     <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
                       {canManage ? (
                         <select
                           value={form.status}
                           onChange={(e) => handleChangeStatus(form, e.target.value as FormStatus)}
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shadow-2xs border-0 cursor-pointer transition ${
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border-0 cursor-pointer transition ${
                             form.status === 'published'
-                              ? 'bg-[#A3E635] hover:bg-[#96D926] text-[#050706]'
-                              : form.status === 'draft'
-                              ? 'bg-amber-500 hover:bg-amber-600 text-white'
-                              : 'bg-gray-700 hover:bg-gray-800 text-white'
+                              ? 'bg-[#C0FD02] text-[#0A140F]'
+                              : 'bg-[#0A140F]/90 text-[#E8E8E8] border border-white/20'
                           }`}
                           title="Change form status"
                         >
-                          <option value="published" className="text-gray-900 bg-white">Published</option>
-                          <option value="draft" className="text-gray-900 bg-white">Unpublished (Draft)</option>
-                          <option value="closed" className="text-gray-900 bg-white">Closed</option>
-                          <option value="archived" className="text-gray-900 bg-white">Archived</option>
+                          <option value="published" className="text-[#E8E8E8] bg-[#0F1B15]">Published</option>
+                          <option value="draft" className="text-[#E8E8E8] bg-[#0F1B15]">Unpublished (Draft)</option>
+                          <option value="closed" className="text-[#E8E8E8] bg-[#0F1B15]">Closed</option>
+                          <option value="archived" className="text-[#E8E8E8] bg-[#0F1B15]">Archived</option>
                         </select>
                       ) : (
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shadow-2xs ${
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
                             form.status === 'published'
-                              ? 'bg-[#A3E635] text-[#050706]'
-                              : form.status === 'draft'
-                              ? 'bg-amber-500 text-white'
-                              : 'bg-gray-700 text-white'
+                              ? 'bg-[#C0FD02] text-[#0A140F]'
+                              : 'bg-[#0A140F]/90 text-[#E8E8E8] border border-white/20'
                           }`}
                         >
                           {form.status === 'draft' ? 'Unpublished' : form.status}
                         </span>
                       )}
 
-                      <span className="text-[10px] font-mono font-bold bg-black/60 backdrop-blur-md text-white px-2 py-0.5 rounded-lg border border-white/10">
+                      <span className="text-[10px] font-mono font-bold bg-[#0A140F]/85 text-[#E8E8E8] px-2 py-0.5 rounded-lg border border-white/15">
                         /f/{form.slug}
                       </span>
                     </div>
 
-                    {/* Title overlay in banner bottom */}
-                    <div className="absolute bottom-3 left-3 right-3 text-white">
+                    <div className="absolute bottom-3 left-3 right-3 text-[#E8E8E8]">
                       <h3 className="font-black text-base line-clamp-1 leading-snug">
                         {form.title}
                       </h3>
                     </div>
                   </div>
 
-                  {/* Form Details */}
                   <div className="p-5 space-y-3">
-                    <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-[#E8E8E8]/65 line-clamp-2 leading-relaxed">
                       {form.description}
                     </p>
 
-                    <div className="space-y-1.5 text-xs text-gray-600 font-medium pt-2 border-t border-gray-100">
+                    <div className="space-y-1.5 text-xs text-[#E8E8E8]/80 font-medium pt-2 border-t border-white/10">
                       {form.eventDate && (
                         <div className="flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-lime-700 shrink-0" />
+                          <Calendar className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
                           <span className="truncate">
                             {new Date(form.eventDate).toLocaleDateString('en-US', {
                               month: 'short',
@@ -473,7 +449,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                       )}
                       {form.eventLocation && (
                         <div className="flex items-center gap-2">
-                          <MapPin className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          <MapPin className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
                           <span className="truncate">{form.eventLocation}</span>
                         </div>
                       )}
@@ -482,14 +458,13 @@ export const FormsList: React.FC<FormsListProps> = ({
                 </div>
 
                 {/* Card Footer Actions */}
-                <div className="px-4 py-3.5 bg-gray-50/90 border-t border-gray-100 flex flex-col gap-2.5">
-                  {/* Primary Actions Row: wraps cleanly on mobile so Edit Form & key buttons stay visible and clickable */}
+                <div className="px-4 py-3.5 bg-[#0A140F]/60 border-t border-white/10 flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     {canManage && (
                       <button
                         type="button"
                         onClick={() => onEditForm(form.id)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[36px] bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold transition cursor-pointer shadow-2xs shrink-0"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[36px] bg-[#C0FD02] hover:brightness-95 text-[#0A140F] rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0"
                       >
                         <Edit3 className="w-3.5 h-3.5 shrink-0" />
                         <span>Edit Form</span>
@@ -499,10 +474,9 @@ export const FormsList: React.FC<FormsListProps> = ({
                     <button
                       type="button"
                       onClick={() => onViewResponses(form.id)}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[36px] bg-white hover:bg-lime-50 text-gray-800 hover:text-lime-900 border border-gray-200 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
-                      title="View Responses"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-[36px] bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/15 rounded-xl text-xs font-bold transition cursor-pointer shrink-0"
                     >
-                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <Users className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
                       <span>Responses</span>
                     </button>
 
@@ -510,32 +484,22 @@ export const FormsList: React.FC<FormsListProps> = ({
                       <button
                         type="button"
                         onClick={() => handleTogglePublish(form)}
-                        className={`inline-flex items-center justify-center gap-1 px-3 py-2 min-h-[36px] text-xs font-bold rounded-xl transition cursor-pointer shrink-0 ${
-                          form.status === 'published'
-                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'
-                            : 'bg-lime-50 hover:bg-[#A3E635]/40 text-lime-900 border border-lime-300'
-                        }`}
-                        title={
-                          form.status === 'published'
-                            ? 'Unpublish form to stop public registrations'
-                            : 'Publish form to open registrations'
-                        }
+                        className="inline-flex items-center justify-center gap-1 px-3 py-2 min-h-[36px] text-xs font-bold rounded-xl transition cursor-pointer shrink-0 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-[#C0FD02]/30"
                       >
                         {form.status === 'published' ? (
                           <>
-                            <EyeOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <EyeOff className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
                             <span>Unpublish</span>
                           </>
                         ) : (
                           <>
-                            <Globe className="w-3.5 h-3.5 text-lime-700 shrink-0" />
+                            <Globe className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
                             <span>Publish</span>
                           </>
                         )}
                       </button>
                     )}
 
-                    {/* Quick Send Reminder Dropdown (2 Days, 1 Day, D-Day) - Universal Admin Only */}
                     {isUniversalAdmin && canManage && onSendReminder && (
                       <div className="relative">
                         <button
@@ -543,17 +507,16 @@ export const FormsList: React.FC<FormsListProps> = ({
                           onClick={() =>
                             setReminderMenuFormId(reminderMenuFormId === form.id ? null : form.id)
                           }
-                          className="inline-flex items-center gap-1 px-3 py-2 min-h-[36px] text-xs font-bold rounded-xl transition cursor-pointer bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 shrink-0"
-                          title="Send Countdown Reminder Email (2 Days, 1 Day, D-Day)"
+                          className="inline-flex items-center gap-1 px-3 py-2 min-h-[36px] text-xs font-bold rounded-xl transition cursor-pointer bg-[#16231C] hover:bg-white/10 text-[#C0FD02] border border-[#C0FD02]/35 shrink-0"
                         >
-                          <Bell className="w-3.5 h-3.5 text-lime-700 shrink-0" />
+                          <Bell className="w-3.5 h-3.5 shrink-0" />
                           <span>Remind</span>
-                          <ChevronDown className="w-3.5 h-3.5 text-lime-700 shrink-0" />
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                         </button>
 
                         {reminderMenuFormId === form.id && (
-                          <div className="absolute left-0 sm:right-0 sm:left-auto bottom-full mb-2 w-56 bg-[#0D110E] text-white rounded-2xl shadow-2xl border border-lime-400/25 p-2 z-30 space-y-1">
-                            <div className="px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#A3E635]">
+                          <div className="absolute left-0 sm:right-0 sm:left-auto bottom-full mb-2 w-56 bg-[#0F1B15] text-[#E8E8E8] rounded-2xl shadow-2xl border border-[#C0FD02]/35 p-2 z-30 space-y-1">
+                            <div className="px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#C0FD02]">
                               Dispatch Countdown Reminder
                             </div>
                             <button
@@ -562,12 +525,12 @@ export const FormsList: React.FC<FormsListProps> = ({
                                 setReminderMenuFormId(null);
                                 onSendReminder(form.id, 'reminder_2days');
                               }}
-                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 text-zinc-100 flex items-center gap-2 cursor-pointer transition"
+                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 flex items-center gap-2 cursor-pointer transition"
                             >
-                              <span className="text-amber-400 font-bold">48h</span>
+                              <span className="text-[#C0FD02] font-bold">48h</span>
                               <div>
                                 <div className="font-bold">2 Days to Go</div>
-                                <div className="text-[10px] text-zinc-400">48h arrival & pass check</div>
+                                <div className="text-[10px] text-[#E8E8E8]/55">48h arrival &amp; pass check</div>
                               </div>
                             </button>
                             <button
@@ -576,12 +539,12 @@ export const FormsList: React.FC<FormsListProps> = ({
                                 setReminderMenuFormId(null);
                                 onSendReminder(form.id, 'reminder_1day');
                               }}
-                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 text-zinc-100 flex items-center gap-2 cursor-pointer transition"
+                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-white/10 flex items-center gap-2 cursor-pointer transition"
                             >
-                              <span className="text-orange-400 font-bold">24h</span>
+                              <span className="text-[#C0FD02] font-bold">24h</span>
                               <div>
                                 <div className="font-bold">1 Day to Go</div>
-                                <div className="text-[10px] text-zinc-400">Tomorrow / doors open</div>
+                                <div className="text-[10px] text-[#E8E8E8]/55">Tomorrow / doors open</div>
                               </div>
                             </button>
                             <button
@@ -590,12 +553,12 @@ export const FormsList: React.FC<FormsListProps> = ({
                                 setReminderMenuFormId(null);
                                 onSendReminder(form.id, 'reminder_dday');
                               }}
-                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#A3E635]/15 text-zinc-100 flex items-center gap-2 cursor-pointer transition"
+                              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold hover:bg-[#C0FD02]/15 flex items-center gap-2 cursor-pointer transition"
                             >
-                              <span className="text-[#A3E635] font-bold">NOW</span>
+                              <span className="text-[#C0FD02] font-bold">NOW</span>
                               <div>
-                                <div className="font-bold text-[#A3E635]">D-Day (Today!)</div>
-                                <div className="text-[10px] text-zinc-400">Live entry alert & pass</div>
+                                <div className="font-bold text-[#C0FD02]">D-Day (Today!)</div>
+                                <div className="text-[10px] text-[#E8E8E8]/55">Live entry alert &amp; pass</div>
                               </div>
                             </button>
                           </div>
@@ -604,19 +567,17 @@ export const FormsList: React.FC<FormsListProps> = ({
                     )}
                   </div>
 
-                  {/* Secondary Utility Row: cleanly spaced touch targets */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-200/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleCopyLink(form.slug)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white border border-gray-200 rounded-lg hover:bg-gray-100 transition cursor-pointer"
-                        title="Copy Public Registration Link"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-[#E8E8E8] bg-[#16231C] border border-white/15 rounded-lg hover:bg-white/10 transition cursor-pointer"
                       >
                         {copiedSlug === form.slug ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-lime-700 shrink-0" />
-                            <span className="text-lime-800 font-bold">Copied</span>
+                            <Check className="w-3.5 h-3.5 text-[#C0FD02] shrink-0" />
+                            <span className="text-[#C0FD02] font-bold">Copied</span>
                           </>
                         ) : (
                           <>
@@ -629,8 +590,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenPublicLink(form.slug)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-lime-800 hover:text-[#050706] bg-lime-50 border border-lime-200 rounded-lg hover:bg-[#A3E635]/30 transition cursor-pointer"
-                        title="Open Live Public Form"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-[#C0FD02] bg-[#16231C] border border-[#C0FD02]/35 rounded-lg hover:bg-[#C0FD02]/15 transition cursor-pointer"
                       >
                         <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                         <span>Live</span>
@@ -640,8 +600,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDuplicate(form.id)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-gray-700 hover:text-gray-900 bg-white border border-gray-200 rounded-lg hover:bg-gray-100 transition cursor-pointer"
-                          title="Duplicate Form"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-[#E8E8E8] bg-[#16231C] border border-white/15 rounded-lg hover:bg-white/10 transition cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5 shrink-0" />
                           <span>Duplicate</span>
@@ -656,8 +615,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                           setFormToDelete(form);
                           setDeleteResponsesToo(true);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-rose-600 hover:text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 rounded-lg transition cursor-pointer shrink-0"
-                        title="Delete Form"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-red-400 hover:text-red-300 bg-[#16231C] hover:bg-red-500/15 border border-red-500/30 rounded-lg transition cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                         <span>Delete</span>
@@ -673,30 +631,29 @@ export const FormsList: React.FC<FormsListProps> = ({
 
       {/* Confirmation Modal for Deleting Single Form */}
       {formToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
-          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A140F]/85 backdrop-blur-md">
+          <div className="bg-[#0F1B15] text-[#E8E8E8] rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#C0FD02]/35 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
             <div className="text-center space-y-1.5">
-              <h3 className="text-lg font-black text-white">Delete Event Form?</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Are you sure you want to delete <strong className="text-[#A3E635]">"{formToDelete.title}"</strong>? This will permanently remove the form from the database.
+              <h3 className="text-lg font-black text-[#E8E8E8]">Delete Event Form?</h3>
+              <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
+                Are you sure you want to delete <strong className="text-[#C0FD02]">&ldquo;{formToDelete.title}&rdquo;</strong>? This will permanently remove the form from the database.
               </p>
             </div>
 
-            {/* Toggle delete responses */}
-            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#050706] border border-white/10 text-xs text-zinc-200 font-medium cursor-pointer">
+            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#16231C] border border-white/10 text-xs text-[#E8E8E8] font-medium cursor-pointer">
               <input
                 type="checkbox"
                 checked={deleteResponsesToo}
                 onChange={(e) => setDeleteResponsesToo(e.target.checked)}
-                className="mt-0.5 rounded accent-[#A3E635]"
+                className="mt-0.5 rounded accent-[#C0FD02]"
               />
               <div>
-                <span className="font-bold text-white">Also delete all attendee responses</span>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
+                <span className="font-bold text-[#E8E8E8]">Also delete all attendee responses</span>
+                <p className="text-[11px] text-[#E8E8E8]/60 mt-0.5">
                   Purge all registration submissions associated with this event form.
                 </p>
               </div>
@@ -706,14 +663,14 @@ export const FormsList: React.FC<FormsListProps> = ({
               <button
                 type="button"
                 onClick={() => setFormToDelete(null)}
-                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 bg-[#16231C] hover:bg-white/10 border border-white/15 text-[#E8E8E8] rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={confirmDeleteForm}
-                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-sm"
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Yes, Delete Form
               </button>
@@ -724,29 +681,29 @@ export const FormsList: React.FC<FormsListProps> = ({
 
       {/* Confirmation Modal for Batch Deleting Multiple Forms */}
       {showBatchDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
-          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A140F]/85 backdrop-blur-md">
+          <div className="bg-[#0F1B15] text-[#E8E8E8] rounded-3xl max-w-md w-full p-6 shadow-2xl border border-[#C0FD02]/35 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
               <AlertTriangle className="w-6 h-6" />
             </div>
 
             <div className="text-center space-y-1.5">
-              <h3 className="text-lg font-black text-white">Delete {selectedFormIds.length} Event Forms?</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Are you sure you want to delete <strong className="text-[#A3E635]">{selectedFormIds.length} selected event forms</strong>? This will permanently remove them from the database.
+              <h3 className="text-lg font-black text-[#E8E8E8]">Delete {selectedFormIds.length} Event Forms?</h3>
+              <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
+                Are you sure you want to delete <strong className="text-[#C0FD02]">{selectedFormIds.length} selected event forms</strong>? This will permanently remove them from the database.
               </p>
             </div>
 
-            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#050706] border border-white/10 text-xs text-zinc-200 font-medium cursor-pointer">
+            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#16231C] border border-white/10 text-xs text-[#E8E8E8] font-medium cursor-pointer">
               <input
                 type="checkbox"
                 checked={deleteResponsesToo}
                 onChange={(e) => setDeleteResponsesToo(e.target.checked)}
-                className="mt-0.5 rounded accent-[#A3E635]"
+                className="mt-0.5 rounded accent-[#C0FD02]"
               />
               <div>
-                <span className="font-bold text-white">Also delete all attendee responses</span>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
+                <span className="font-bold text-[#E8E8E8]">Also delete all attendee responses</span>
+                <p className="text-[11px] text-[#E8E8E8]/60 mt-0.5">
                   Purge all registration submissions associated with the selected event forms.
                 </p>
               </div>
@@ -756,14 +713,14 @@ export const FormsList: React.FC<FormsListProps> = ({
               <button
                 type="button"
                 onClick={() => setShowBatchDeleteModal(false)}
-                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="flex-1 py-2.5 bg-[#16231C] hover:bg-white/10 border border-white/15 text-[#E8E8E8] rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={confirmBatchDelete}
-                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition cursor-pointer shadow-sm"
+                className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Yes, Delete {selectedFormIds.length} Forms
               </button>

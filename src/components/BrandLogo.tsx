@@ -31,11 +31,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   const boxClasses =
     variant === 'dark'
-      ? 'bg-lime-400/15 border border-lime-400/40 text-[#A3E635]'
-      : 'bg-[#A3E635] border border-lime-500/40 text-[#050706] shadow-xs';
+      ? 'bg-[#C0FD02]/15 border border-[#C0FD02]/45 text-[#C0FD02]'
+      : 'bg-[#C0FD02] border border-[#C0FD02] text-[#0A140F] shadow-xs';
 
   const textClasses =
-    variant === 'dark' ? 'text-white' : 'text-gray-900';
+    variant === 'dark' ? 'text-[#E8E8E8]' : 'text-[#0A140F]';
 
   return (
     <span className={`inline-flex items-center gap-2.5 shrink-0 ${className}`}>

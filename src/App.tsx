@@ -74,9 +74,9 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 }
 
 const RouteFallback: React.FC = () => (
-  <div className="min-h-[60vh] bg-[#050706] text-white flex flex-col items-center justify-center p-6">
-    <div className="w-9 h-9 border-[3px] border-[#A3E635] border-t-transparent rounded-full animate-spin mb-3" />
-    <p className="text-xs font-bold text-zinc-300 tracking-wide">Loading EventForm...</p>
+  <div className="min-h-[60vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
+    <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-3" />
+    <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading EventForm...</p>
   </div>
 );
 
@@ -898,9 +898,9 @@ function AppContent() {
   // =========================================================================
   if (isUniversalAdminRoute && !adminSessionChecked) {
     return (
-      <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-6">
-        <div className="w-10 h-10 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-xs font-bold text-zinc-300">Verifying security session...</p>
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
+        <div className="w-10 h-10 border-4 border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-xs font-bold text-[#E8E8E8]/80">Verifying security session...</p>
       </div>
     );
   }
@@ -908,7 +908,7 @@ function AppContent() {
   if (isUniversalAdminRoute && !isAdminUnlocked) {
     return (
       <Suspense fallback={<RouteFallback />}>
-        <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-4">
+        <div className="min-h-screen bg-[#0A140F] flex flex-col items-center justify-center p-4">
           <AdminAppLockModal
             isOpen={true}
             onSuccess={handleAdminUnlockSuccess}
@@ -926,10 +926,10 @@ function AppContent() {
     const shouldHoldForSessionCheck = !authReady && (readSessionHint() || unauthView !== 'home');
     if (shouldHoldForSessionCheck) {
       return (
-        <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-6">
-          <div className="w-12 h-12 border-4 border-[#A3E635] border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-bold text-zinc-200">Loading EventForm Workspace...</p>
-          <p className="text-xs text-zinc-400 mt-1">Powered by Forgex Network</p>
+        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
+          <div className="w-12 h-12 border-4 border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-4" />
+          <p className="text-sm font-bold text-[#E8E8E8]">Loading EventForm Workspace...</p>
+          <p className="text-xs text-[#E8E8E8]/60 mt-1">Powered by Forgex Network</p>
         </div>
       );
     }
@@ -937,7 +937,7 @@ function AppContent() {
     if (!authUser) {
       return (
         <MotionConfig reducedMotion="user">
-          <div className="min-h-screen bg-[#050706]">
+          <div className="min-h-screen bg-[#0A140F]">
             <Suspense fallback={<RouteFallback />}>
               <AnimatePresence mode="wait">
                 {unauthView === 'home' ? (
@@ -1007,28 +1007,28 @@ function AppContent() {
 
     if (userProfile?.status === 'suspended') {
       return (
-        <div className="min-h-screen bg-[#050706] text-white flex flex-col items-center justify-center p-4 sm:p-6">
-          <div className="max-w-md w-full bg-[#0D110E] border border-rose-500/40 rounded-3xl p-8 text-center shadow-2xl space-y-5">
-            <div className="w-16 h-16 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-4 sm:p-6">
+          <div className="max-w-md w-full bg-[#0F1B15] border border-red-400/45 rounded-3xl p-8 text-center shadow-2xl space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-400/35 text-red-400 flex items-center justify-center mx-auto">
               <ShieldAlert className="w-8 h-8" />
             </div>
             <div className="space-y-2">
-              <span className="inline-block px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-black uppercase tracking-wider">
+              <span className="inline-block px-3 py-1 rounded-full bg-red-500/20 text-red-300 text-[10px] font-black uppercase tracking-wider">
                 Account Suspended
               </span>
-              <h1 className="text-2xl font-black text-white">Workspace Access Restricted</h1>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Your account (<strong className="text-zinc-200">{authUser.email}</strong>) has been suspended by a Universal Administrator on Forgex Network. You cannot access your event dashboard while suspended.
+              <h1 className="text-2xl font-black text-[#E8E8E8]">Workspace Access Restricted</h1>
+              <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
+                Your account (<strong className="text-[#E8E8E8]">{authUser.email}</strong>) has been suspended by a Universal Administrator on Forgex Network. You cannot access your event dashboard while suspended.
               </p>
             </div>
             <button
               onClick={handleSignOut}
-              className="w-full py-3 bg-[#A3E635] hover:bg-lime-400 text-[#050706] rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-lime-500/20"
+              className="w-full py-3 bg-[#C0FD02] hover:bg-[#C0FD02]/90 text-[#0A140F] rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-[#C0FD02]/20"
             >
               <LogOut className="w-4 h-4" />
               <span>Sign Out & Return to Login</span>
             </button>
-            <p className="text-[11px] text-zinc-500">Powered by Forgex Network</p>
+            <p className="text-[11px] text-[#E8E8E8]/55">Powered by Forgex Network</p>
           </div>
         </div>
       );
@@ -1041,7 +1041,7 @@ function AppContent() {
   const isRoleRestricted = currentRole !== 'super_admin' && currentRole !== 'admin';
 
   return (
-    <div className="min-h-screen bg-[#050706] text-white flex flex-col font-sans selection:bg-[#A3E635] selection:text-[#050706]">
+    <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col font-sans selection:bg-[#C0FD02] selection:text-[#0A140F]">
       <Suspense fallback={null}>
         {showAdminLockModal && (
           <AdminAppLockModal
@@ -1304,20 +1304,20 @@ function AppContent() {
         </ErrorBoundary>
       </main>
 
-      <footer className="hidden md:block bg-[#0D110E] border-t border-lime-500/20 py-4 px-6 text-center text-xs text-zinc-400">
+      <footer className="hidden md:block bg-[#0F1B15] border-t border-[#C0FD02]/20 py-4 px-6 text-center text-xs text-[#E8E8E8]/65">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <div>
-            <strong className="text-white">{effectiveSiteSettings.siteName}</strong> • Powered by{' '}
-            <strong className="text-[#A3E635]">Forgex Network</strong>
+            <strong className="text-[#E8E8E8]">{effectiveSiteSettings.siteName}</strong> • Powered by{' '}
+            <strong className="text-[#C0FD02]">Forgex Network</strong>
           </div>
-          <div className="flex items-center gap-3 text-zinc-400">
+          <div className="flex items-center gap-3 text-[#E8E8E8]/65">
             <span>
-              Account: <strong className="text-zinc-200">{workspaceOwnerEmail}</strong>
+              Account: <strong className="text-[#E8E8E8]">{workspaceOwnerEmail}</strong>
             </span>
             <span>•</span>
             <span>
               Mode:{' '}
-              <strong className="text-[#A3E635] capitalize">
+              <strong className="text-[#C0FD02] capitalize">
                 {isUniversalAdmin ? 'Universal Admin' : currentRole.replace('_', ' ')}
               </strong>
             </span>

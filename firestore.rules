@@ -229,7 +229,18 @@ service cloud.firestore {
         && data.host is string && data.host.size() <= 255
         && (data.port is int || data.port is float)
         && isOptStr(data, 'user', 254)
-        && isOptStr(data, 'passEncrypted', 1024)
+        && (
+          !('passEncrypted' in data)
+          || data.passEncrypted == null
+          || (
+            data.passEncrypted is string
+            && data.passEncrypted.size() <= 1024
+            && (
+              data.passEncrypted == ''
+              || data.passEncrypted.matches('^[0-9a-fA-F]{24}:[0-9a-fA-F]{32}:[0-9a-fA-F]+$')
+            )
+          )
+        )
         && isOptStr(data, 'fromName', 200)
         && isOptStr(data, 'fromEmail', 254)
         && data.enabled is bool
@@ -650,7 +661,7 @@ service cloud.firestore {
         && isSignedIn()
         && isValidSmtpConfig(incoming())
         && incoming().ownerId == ownerId
-        && (isUniversalAdmin() || (request.auth.uid == ownerId && isNotSuspended() && !('passEncrypted' in incoming())));
+        && (isUniversalAdmin() || (request.auth.uid == ownerId && isNotSuspended()));
       allow update: if isValidId(ownerId)
         && isSignedIn()
         && isValidSmtpConfig(incoming())
@@ -661,7 +672,7 @@ service cloud.firestore {
             request.auth.uid == ownerId
             && isNotSuspended()
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'host', 'port', 'user', 'fromName', 'fromEmail', 'enabled', 'hasPassword', 'updatedAt'
+              'host', 'port', 'user', 'passEncrypted', 'fromName', 'fromEmail', 'enabled', 'hasPassword', 'updatedAt'
             ])
           )
         );

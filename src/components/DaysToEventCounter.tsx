@@ -45,7 +45,7 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
 
       const days = Math.floor(diff / (1000 * 60 * 60 * 24));
       const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60)) / (1000 * 60));
+      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
       setTimeLeft({ days, hours, minutes, seconds, isPast: false });
@@ -62,10 +62,9 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
   const pad = (num: number) => String(num).padStart(2, '0');
   const mode = variant || (compact ? 'compact' : 'default');
 
-  // Formatted string: e.g. "04:02:30"
-  const totalHours = timeLeft.days * 24 + timeLeft.hours;
-  const formattedCountdown = `${pad(totalHours)}:${pad(timeLeft.minutes)}:${pad(timeLeft.seconds)}`;
-  const compactCountdown = `${pad(totalHours)}:${pad(timeLeft.minutes)}:${pad(timeLeft.seconds)}`;
+  const dayLabel = timeLeft.days === 1 ? 'Day' : 'Days';
+  const formattedCountdown = `${timeLeft.days} ${dayLabel} to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
+  const compactCountdown = `${timeLeft.days}d to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
 
   if (mode === 'header') {
     return (

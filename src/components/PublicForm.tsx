@@ -599,11 +599,11 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                 )}
                 {form.eventLocation && (
                   <div className="flex items-center gap-3 pt-2 sm:pt-0 sm:border-l sm:border-white/15 sm:pl-4">
-                    <div className="w-11 h-11 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-xl bg-[#A3E635]/20 text-[#A3E635] border border-[#A3E635]/40 flex items-center justify-center shrink-0">
                       <MapPin className="w-5 h-5" />
                     </div>
                     <div>
-                      <div className="text-[10px] font-black uppercase tracking-wider text-rose-400">Venue / Location</div>
+                      <div className="text-[10px] font-black uppercase tracking-wider text-[#A3E635]">Venue / Location</div>
                       <div className="text-xs sm:text-sm font-bold text-zinc-200 mt-0.5">{form.eventLocation}</div>
                     </div>
                   </div>
@@ -620,7 +620,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
 
             {/* Required field indicator & Progress */}
             <div className="mt-5 pt-4 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="text-rose-600 font-bold">* Indicates required question</span>
+              <span className="text-lime-600 font-bold">* Indicates required question</span>
               {totalQuestions > 0 && (
                 <div className="flex items-center gap-2 text-gray-500 font-medium">
                   <span>{answeredCount} of {totalQuestions} answered</span>
@@ -671,7 +671,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <label className="block text-sm sm:text-base font-extrabold text-gray-900 leading-snug">
                       {q.title}
-                      {q.required && <span className="text-rose-600 ml-1 font-black">*</span>}
+                      {q.required && <span className="text-lime-600 ml-1 font-black">*</span>}
                     </label>
                   </div>
                   {q.description && (

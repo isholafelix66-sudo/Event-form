@@ -62,7 +62,7 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0A0D0B]/95 backdrop-blur-xl border-t border-white/10 pb-[env(safe-area-inset-bottom)] select-none shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0A140F]/95 backdrop-blur-xl border-t border-white/10 pb-[env(safe-area-inset-bottom)] select-none shadow-[0_-8px_30px_rgba(0,0,0,0.65)]"
     >
       <div
         className="grid items-stretch max-w-lg mx-auto"
@@ -80,16 +80,16 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex flex-col items-center justify-center gap-1 py-2.5 px-1 text-[11px] transition-colors cursor-pointer focus:outline-none active:scale-95 ${
                 isActive
-                  ? 'text-[#A3E635] font-bold bg-gradient-to-b from-[#A3E635]/15 via-[#A3E635]/5 to-transparent'
-                  : 'text-zinc-400 hover:text-zinc-200 font-medium'
+                  ? 'text-[#C0FD02] font-bold bg-gradient-to-b from-[#C0FD02]/15 via-[#C0FD02]/5 to-transparent'
+                  : 'text-[#E8E8E8]/60 hover:text-[#E8E8E8] font-medium'
               }`}
             >
               {isActive && (
-                <span className="absolute top-0 left-2 right-2 h-[3px] rounded-b-full bg-[#A3E635] shadow-[0_0_10px_rgba(163,230,53,0.75)]" />
+                <span className="absolute top-0 left-2 right-2 h-[3px] rounded-b-full bg-[#C0FD02] shadow-[0_0_10px_rgba(192,253,2,0.65)]" />
               )}
               <Icon
                 className={`w-5 h-5 shrink-0 transition-transform ${
-                  isActive ? 'text-[#A3E635] scale-105 stroke-[2.2]' : 'text-zinc-400 stroke-[1.8]'
+                  isActive ? 'text-[#C0FD02] scale-105 stroke-[2.2]' : 'text-[#E8E8E8]/60 stroke-[1.8]'
                 }`}
               />
               <span className="truncate max-w-full tracking-tight leading-none">
