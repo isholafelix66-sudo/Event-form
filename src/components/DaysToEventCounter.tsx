@@ -14,6 +14,20 @@ interface TimeLeft {
   minutes: number;
   seconds: number;
   isPast: boolean;
+  isValid: boolean;
+}
+
+function parseEventTimestamp(rawDate: string): number {
+  const trimmed = (rawDate || '').trim();
+  if (!trimmed) return NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return new Date(`${trimmed}T23:59:59`).getTime();
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(trimmed)
+    ? trimmed.replace(/\s+/, 'T')
+    : trimmed;
+  const parsed = new Date(normalized).getTime();
+  return Number.isFinite(parsed) ? parsed : new Date(trimmed).getTime();
 }
 
 export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
@@ -22,24 +36,39 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
   variant,
   className = '',
 }) => {
-  const [timeLeft, setTimeLeft] = useState<TimeLeft>({
-    days: 0,
-    hours: 0,
-    minutes: 0,
-    seconds: 0,
-    isPast: false,
+  const [timeLeft, setTimeLeft] = useState<TimeLeft>(() => {
+    const target = parseEventTimestamp(eventDate);
+    if (!Number.isFinite(target)) {
+      return { days: 0, hours: 0, minutes: 0, seconds: 0, isPast: false, isValid: false };
+    }
+    const diff = target - Date.now();
+    if (diff <= 0) {
+      return { days: 0, hours: 0, minutes: 0, seconds: 0, isPast: true, isValid: true };
+    }
+    return {
+      days: Math.floor(diff / (1000 * 60 * 60 * 24)),
+      hours: Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
+      minutes: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
+      seconds: Math.floor((diff % (1000 * 60)) / 1000),
+      isPast: false,
+      isValid: true,
+    };
   });
 
   useEffect(() => {
     if (!eventDate) return;
 
     const calculateTimeLeft = () => {
-      const now = new Date().getTime();
-      const target = new Date(eventDate).getTime();
-      const diff = target - now;
+      const now = Date.now();
+      const target = parseEventTimestamp(eventDate);
+      if (!Number.isFinite(target)) {
+        setTimeLeft({ days: 0, hours: 0, minutes: 0, seconds: 0, isPast: false, isValid: false });
+        return;
+      }
 
-      if (isNaN(target) || diff <= 0) {
-        setTimeLeft({ days: 0, hours: 0, minutes: 0, seconds: 0, isPast: true });
+      const diff = target - now;
+      if (diff <= 0) {
+        setTimeLeft({ days: 0, hours: 0, minutes: 0, seconds: 0, isPast: true, isValid: true });
         return;
       }
 
@@ -48,23 +77,27 @@ export const DaysToEventCounter: React.FC<DaysToEventCounterProps> = ({
       const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
-      setTimeLeft({ days, hours, minutes, seconds, isPast: false });
+      setTimeLeft({ days, hours, minutes, seconds, isPast: false, isValid: true });
     };
 
     calculateTimeLeft();
-    const interval = setInterval(calculateTimeLeft, 1000); // Live tick every second
+    const interval = setInterval(calculateTimeLeft, 1000);
 
     return () => clearInterval(interval);
   }, [eventDate]);
 
-  if (!eventDate || timeLeft.isPast) return null;
+  if (!eventDate || !timeLeft.isValid) return null;
 
   const pad = (num: number) => String(num).padStart(2, '0');
   const mode = variant || (compact ? 'compact' : 'default');
 
   const dayLabel = timeLeft.days === 1 ? 'Day' : 'Days';
-  const formattedCountdown = `${timeLeft.days} ${dayLabel} to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
-  const compactCountdown = `${timeLeft.days}d to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
+  const formattedCountdown = timeLeft.isPast
+    ? `0 Days to go : 00m : 00s • Started`
+    : `${timeLeft.days} ${dayLabel} to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
+  const compactCountdown = timeLeft.isPast
+    ? `0d to go : 00m : 00s`
+    : `${timeLeft.days}d to go : ${pad(timeLeft.minutes)}m : ${pad(timeLeft.seconds)}s`;
 
   if (mode === 'header') {
     return (

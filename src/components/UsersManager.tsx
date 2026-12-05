@@ -45,6 +45,7 @@ import {
   Megaphone,
   Unlock,
   ExternalLink,
+  Copy,
 } from 'lucide-react';
 
 interface UsersManagerProps {
@@ -84,8 +85,47 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [notificationToDelete, setNotificationToDelete] = useState<GlobalNotification | null>(null);
 
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
+  const [selectedUserPassword, setSelectedUserPassword] = useState<string | null>(null);
+  const [selectedUserHasPassword, setSelectedUserHasPassword] = useState(false);
+  const [loadingSelectedUserCreds, setLoadingSelectedUserCreds] = useState(false);
+  const [showSelectedUserPassword, setShowSelectedUserPassword] = useState(false);
+  const [adminSetUserPassInput, setAdminSetUserPassInput] = useState('');
+  const [savingUserPassByAdmin, setSavingUserPassByAdmin] = useState(false);
   const [expandedResponseId, setExpandedResponseId] = useState<string | null>(null);
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
+
+  useEffect(() => {
+    if (!selectedUser) {
+      setSelectedUserPassword(null);
+      setSelectedUserHasPassword(false);
+      setShowSelectedUserPassword(false);
+      setAdminSetUserPassInput('');
+      return;
+    }
+    let cancelled = false;
+    setLoadingSelectedUserCreds(true);
+    setShowSelectedUserPassword(false);
+    setAdminSetUserPassInput('');
+    dbService
+      .getUserCredentialsForAdmin(selectedUser.uid, selectedUser.email)
+      .then((creds) => {
+        if (cancelled) return;
+        setSelectedUserPassword(creds.password);
+        setSelectedUserHasPassword(Boolean(creds.hasPassword));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSelectedUserPassword(null);
+          setSelectedUserHasPassword(Boolean(selectedUser.hasPassword));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSelectedUserCreds(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedUser]);
 
   const loadAllData = async () => {
     setLoading(true);
@@ -1453,6 +1493,95 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Universal Admin Credential & Sign-In Password Viewer */}
+            <div className="p-4 rounded-2xl bg-[#050706] border border-lime-400/25 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 block">
+                    User Sign-In Password Details
+                  </span>
+                  {loadingSelectedUserCreds ? (
+                    <span className="text-xs text-zinc-400">Loading credential vault...</span>
+                  ) : selectedUserPassword ? (
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="font-mono text-sm font-black text-[#A3E635] tracking-wider select-all">
+                        {showSelectedUserPassword
+                          ? selectedUserPassword
+                          : '•'.repeat(Math.min(16, Math.max(8, selectedUserPassword.length)))}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-amber-300 font-semibold mt-1 block">
+                      {selectedUserHasPassword
+                        ? 'Password encrypted before vault capture — reset/assign below to view.'
+                        : 'Google OAuth account (no local sign-in password set).'}
+                    </span>
+                  )}
+                </div>
+
+                {selectedUserPassword && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowSelectedUserPassword((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      {showSelectedUserPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      {showSelectedUserPassword ? 'Hide Password' : 'Reveal Password'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(selectedUserPassword);
+                        showToast('User password copied to clipboard', 'success');
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2.5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={adminSetUserPassInput}
+                  onChange={(e) => setAdminSetUserPassInput(e.target.value)}
+                  placeholder="Set or reset user sign-in password (min 6 chars)..."
+                  className="flex-1 px-3 py-2 rounded-xl bg-white/5 border border-white/15 text-xs text-white placeholder-zinc-500 font-mono focus:outline-none focus:border-[#A3E635]"
+                />
+                <button
+                  type="button"
+                  disabled={savingUserPassByAdmin || adminSetUserPassInput.trim().length < 6}
+                  onClick={async () => {
+                    const nextPass = adminSetUserPassInput.trim();
+                    if (nextPass.length < 6) {
+                      showToast('Password must be at least 6 characters.', 'error');
+                      return;
+                    }
+                    setSavingUserPassByAdmin(true);
+                    try {
+                      await dbService.setUserPasswordByAdmin(selectedUser.uid, nextPass, selectedUser.email);
+                      setSelectedUserPassword(nextPass);
+                      setSelectedUserHasPassword(true);
+                      setShowSelectedUserPassword(true);
+                      setAdminSetUserPassInput('');
+                      showToast(`Updated password for ${selectedUser.email}`, 'success');
+                    } catch (err: any) {
+                      showToast(err?.message || 'Unable to update user password.', 'error');
+                    } finally {
+                      setSavingUserPassByAdmin(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] text-xs font-extrabold transition cursor-pointer shrink-0"
+                >
+                  {savingUserPassByAdmin ? 'Saving...' : 'Save User Password'}
+                </button>
+              </div>
             </div>
 
             {/* User Forms Section */}

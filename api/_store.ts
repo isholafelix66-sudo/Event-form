@@ -13,6 +13,7 @@ export interface ServerUserRecord {
   authProvider: 'google' | 'email' | 'google+email';
   emailVerified: boolean;
   passwordHash?: string; // scrypt$<salt>$<hash> - server only, never exposed
+  passwordEncrypted?: string; // AES-256-GCM encrypted credential - server only, never exposed
   hasPassword: boolean;
   credentialLabel: string;
   lockEnabled?: boolean;
@@ -63,6 +64,7 @@ export interface ServerGlobalNotification {
 
 export interface AdminAuthPersistedState {
   passcodeHash: string | null;
+  passcodeEncrypted?: string;
   customPasscodeUpdated?: boolean;
   failedAttempts: number;
   lockoutUntil: number | null;
@@ -193,6 +195,7 @@ export class ServerStoreManager {
           if (parsed && typeof parsed === 'object') {
             this.adminAuthState = {
               passcodeHash: parsed.passcodeHash || null,
+              passcodeEncrypted: typeof parsed.passcodeEncrypted === 'string' ? parsed.passcodeEncrypted : undefined,
               customPasscodeUpdated: Boolean(parsed.customPasscodeUpdated),
               failedAttempts: Number(parsed.failedAttempts) || 0,
               lockoutUntil: parsed.lockoutUntil ? Number(parsed.lockoutUntil) : null,
@@ -312,6 +315,7 @@ export class ServerStoreManager {
       authProvider: mergedProvider,
       emailVerified: Boolean(base?.emailVerified || record.emailVerified),
       passwordHash: record.passwordHash || base?.passwordHash,
+      passwordEncrypted: record.passwordEncrypted !== undefined ? record.passwordEncrypted : base?.passwordEncrypted,
       hasPassword: Boolean(record.passwordHash || base?.passwordHash || base?.hasPassword || record.hasPassword),
       credentialLabel:
         mergedProvider === 'google+email'
@@ -337,10 +341,10 @@ export class ServerStoreManager {
   }
 
   public sanitizeUser(u: ServerUserRecord, smtpMeta?: { smtpConfigured: boolean; smtpEmail?: string }) {
-    const { passwordHash: _ph, ...safe } = u;
+    const { passwordHash: _ph, passwordEncrypted: _pe, ...safe } = u;
     return {
       ...safe,
-      hasPassword: Boolean(_ph || u.hasPassword),
+      hasPassword: Boolean(_ph || _pe || u.hasPassword),
       smtpConfigured: smtpMeta ? smtpMeta.smtpConfigured : false,
       smtpEmail: smtpMeta?.smtpEmail || '',
     };

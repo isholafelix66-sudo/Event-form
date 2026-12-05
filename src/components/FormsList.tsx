@@ -390,27 +390,47 @@ export const FormsList: React.FC<FormsListProps> = ({
 
                     <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
                       {canManage ? (
-                        <select
-                          value={form.status}
-                          onChange={(e) => handleChangeStatus(form, e.target.value as FormStatus)}
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border-0 cursor-pointer transition ${
+                        <div
+                          className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border cursor-pointer transition shadow-sm ${
                             form.status === 'published'
-                              ? 'bg-[#C0FD02] text-[#0A140F]'
-                              : 'bg-[#0A140F]/90 text-[#E8E8E8] border border-white/20'
+                              ? 'bg-[#C0FD02] text-black border-[#C0FD02]'
+                              : form.status === 'draft'
+                              ? 'bg-amber-300 text-black border-amber-400'
+                              : form.status === 'closed'
+                              ? 'bg-rose-300 text-black border-rose-400'
+                              : 'bg-zinc-200 text-black border-zinc-300'
                           }`}
+                          style={{ color: '#000000' }}
                           title="Change form status"
                         >
-                          <option value="published" className="text-[#E8E8E8] bg-[#0F1B15]">Published</option>
-                          <option value="draft" className="text-[#E8E8E8] bg-[#0F1B15]">Unpublished (Draft)</option>
-                          <option value="closed" className="text-[#E8E8E8] bg-[#0F1B15]">Closed</option>
-                          <option value="archived" className="text-[#E8E8E8] bg-[#0F1B15]">Archived</option>
-                        </select>
+                          <span style={{ color: '#000000' }} className="text-black font-black leading-none">
+                            {form.status === 'draft' ? 'Unpublished' : form.status}
+                          </span>
+                          <ChevronDown className="w-3 h-3 text-black shrink-0" style={{ color: '#000000' }} />
+                          <select
+                            aria-label="Change form status"
+                            value={form.status}
+                            onChange={(e) => handleChangeStatus(form, e.target.value as FormStatus)}
+                            style={{ color: '#000000' }}
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          >
+                            <option value="published" className="text-black bg-white font-bold">Published</option>
+                            <option value="draft" className="text-black bg-white font-bold">Unpublished (Draft)</option>
+                            <option value="closed" className="text-black bg-white font-bold">Closed</option>
+                            <option value="archived" className="text-black bg-white font-bold">Archived</option>
+                          </select>
+                        </div>
                       ) : (
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          style={{ color: '#000000' }}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${
                             form.status === 'published'
-                              ? 'bg-[#C0FD02] text-[#0A140F]'
-                              : 'bg-[#0A140F]/90 text-[#E8E8E8] border border-white/20'
+                              ? 'bg-[#C0FD02] text-black border-[#C0FD02]'
+                              : form.status === 'draft'
+                              ? 'bg-amber-300 text-black border-amber-400'
+                              : form.status === 'closed'
+                              ? 'bg-rose-300 text-black border-rose-400'
+                              : 'bg-zinc-200 text-black border-zinc-300'
                           }`}
                         >
                           {form.status === 'draft' ? 'Unpublished' : form.status}

@@ -565,7 +565,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               >
                 Official Event Registration
               </span>
-              {!isPreview && form.eventDate && (
+              {form.eventDate && (
                 <DaysToEventCounter eventDate={form.eventDate} variant="header" />
               )}
               <span className="text-xs text-gray-400 font-semibold flex items-center gap-1 ml-auto">

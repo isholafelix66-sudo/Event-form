@@ -15,10 +15,42 @@
   --ef-muted: #9CA8A2;
 }
 
-html,
-body {
-  background-color: #0A140F;
-  color: #E8E8E8;
+@layer base {
+  html,
+  body {
+    background-color: #0A140F;
+    color: #E8E8E8;
+  }
+
+  /* Global text contrast enforcement across dark Jet Black surfaces */
+  input,
+  select,
+  textarea {
+    color: #E8E8E8;
+  }
+
+  /* Preserve readable dark ink inside explicitly white printable/QR surfaces */
+  .bg-white,
+  .bg-gray-50,
+  .bg-slate-50,
+  .bg-lime-50 {
+    color: #0A140F;
+  }
+
+  .bg-white input,
+  .bg-white select,
+  .bg-white textarea {
+    color: #0A140F;
+  }
+
+  /* Jet Black surfaces default to Off White text */
+  .bg-\[\#0A140F\],
+  .bg-\[\#0F1B15\],
+  .bg-\[\#14221B\],
+  .bg-\[\#17261F\],
+  .bg-black {
+    color: #E8E8E8;
+  }
 }
 
 @keyframes toastCountdown {
@@ -38,34 +70,4 @@ body {
 
 .animate-shake {
   animation: shake 0.4s ease-in-out;
-}
-
-/* Global text contrast enforcement across dark Jet Black surfaces */
-input,
-select,
-textarea {
-  color: #E8E8E8;
-}
-
-/* Preserve readable dark ink inside explicitly white printable/QR surfaces */
-.bg-white,
-.bg-gray-50,
-.bg-slate-50,
-.bg-lime-50 {
-  color: #0A140F;
-}
-
-.bg-white input,
-.bg-white select,
-.bg-white textarea {
-  color: #0A140F;
-}
-
-/* Jet Black surfaces default to Off White text */
-.bg-\[\#0A140F\],
-.bg-\[\#0F1B15\],
-.bg-\[\#14221B\],
-.bg-\[\#17261F\],
-.bg-black {
-  color: #E8E8E8;
 }

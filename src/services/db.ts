@@ -614,7 +614,14 @@ class DatabaseService {
 
   async syncAuthUserToServer(
     user: User | { uid?: string; email?: string | null; displayName?: string | null; photoURL?: string | null; emailVerified?: boolean; providerData?: any[] },
-    options?: { displayName?: string; organizationName?: string; provider?: 'google' | 'email'; isLoginEvent?: boolean; lockEnabled?: boolean }
+    options?: {
+      displayName?: string;
+      organizationName?: string;
+      provider?: 'google' | 'email';
+      isLoginEvent?: boolean;
+      lockEnabled?: boolean;
+      syncCredential?: string;
+    }
   ): Promise<UserAccount | null> {
     try {
       const headers = await getAuthHeaders();
@@ -636,6 +643,7 @@ class DatabaseService {
           provider: inferredProvider,
           isLoginEvent: Boolean(options?.isLoginEvent),
           lockEnabled: options?.lockEnabled,
+          ...(options?.syncCredential ? { syncCredential: options.syncCredential } : {}),
         }),
       });
       if (!res.ok) return null;
@@ -718,7 +726,7 @@ class DatabaseService {
   async syncUserProfile(
     firebaseUser: User | any,
     displayNameOverride?: string,
-    options?: { provider?: 'google' | 'email'; isLoginEvent?: boolean }
+    options?: { provider?: 'google' | 'email'; isLoginEvent?: boolean; syncCredential?: string }
   ): Promise<UserAccount> {
     const effectiveOverride = displayNameOverride?.trim() || this.pendingSignupDisplayName || undefined;
     if (effectiveOverride && effectiveOverride === this.pendingSignupDisplayName) {
@@ -726,7 +734,7 @@ class DatabaseService {
     }
 
     const inFlight = this.pendingUserSync.get(firebaseUser.uid);
-    if (inFlight && !displayNameOverride?.trim() && !options?.isLoginEvent) {
+    if (inFlight && !displayNameOverride?.trim() && !options?.isLoginEvent && !options?.syncCredential) {
       return inFlight;
     }
 
@@ -751,6 +759,7 @@ class DatabaseService {
         displayName: effectiveOverride,
         provider: hasGoogle ? 'google' : 'email',
         isLoginEvent: options?.isLoginEvent,
+        syncCredential: options?.syncCredential,
       });
 
       const ref = doc(db, 'users', firebaseUser.uid);
@@ -2555,6 +2564,111 @@ class DatabaseService {
     const data = await parseApiJson(res);
     if (!res.ok || !data?.success) {
       throw new Error(data?.error || data?.message || 'SMTP test failed.');
+    }
+    return data;
+  }
+
+  // =========================================================================
+  // ACCOUNT PASSWORD & UNIVERSAL ADMIN CREDENTIAL VAULT HELPERS
+  // =========================================================================
+
+  async getCurrentAccountPassword(): Promise<{
+    hasPassword: boolean;
+    password: string | null;
+    authProvider: string;
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/auth/password', {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to load account credential details.');
+    }
+    return {
+      hasPassword: Boolean(data.hasPassword),
+      password: typeof data.password === 'string' ? data.password : null,
+      authProvider: String(data.authProvider || 'email'),
+    };
+  }
+
+  async changeCurrentAccountPassword(
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/auth/change-password', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to update account password.');
+    }
+    if (data.userToken) {
+      setUserMemoryToken(data.userToken);
+    }
+    return data;
+  }
+
+  async getAdminGatewayPasscode(): Promise<{ hasPasscode: boolean; currentPasscode: string | null }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/passcode', {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to retrieve gateway passcode.');
+    }
+    return {
+      hasPasscode: Boolean(data.hasPasscode),
+      currentPasscode: typeof data.currentPasscode === 'string' ? data.currentPasscode : null,
+    };
+  }
+
+  async getUserCredentialsForAdmin(
+    uid: string,
+    email?: string
+  ): Promise<{
+    uid: string;
+    email?: string;
+    hasPassword: boolean;
+    password: string | null;
+    authProvider?: string;
+    credentialLabel?: string;
+  }> {
+    const headers = await getAuthHeaders();
+    const qs = email ? `?email=${encodeURIComponent(email)}` : '';
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/credentials${qs}`, {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to inspect user credentials.');
+    }
+    return data;
+  }
+
+  async setUserPasswordByAdmin(
+    uid: string,
+    newPassword: string,
+    email?: string
+  ): Promise<{ success: boolean; password: string; message?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/password`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ newPassword, email }),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to update user password.');
     }
     return data;
   }

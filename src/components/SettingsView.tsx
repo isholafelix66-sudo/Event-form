@@ -10,11 +10,19 @@ import {
 import { saveCustomAdminAppLockHash } from '../lib/adminLock';
 import { UserRole, SiteSettings, SMTPSettings, UserAccount } from '../types';
 import {
+  EmailAuthProvider,
+  linkWithCredential,
+  reauthenticateWithCredential,
+  updatePassword,
+} from 'firebase/auth';
+import { auth } from '../lib/firebase';
+import {
   ShieldCheck,
   Database,
   Download,
   Sparkles,
   Check,
+  Copy,
   Globe,
   Mail,
   ToggleLeft,
@@ -99,11 +107,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmPurgeResponses, setConfirmPurgeResponses] = useState(false);
   const [confirmClearEmailLogs, setConfirmClearEmailLogs] = useState(false);
 
-  // Universal Admin Gateway Passcode Update State
+  // Universal Admin Gateway Passcode View & Update State
+  const [adminCurrentPasscode, setAdminCurrentPasscode] = useState<string | null>(null);
+  const [showCurrentAdminPasscode, setShowCurrentAdminPasscode] = useState(false);
   const [adminNewPasscode, setAdminNewPasscode] = useState('');
   const [adminConfirmPasscode, setAdminConfirmPasscode] = useState('');
   const [showAdminPasscodeFields, setShowAdminPasscodeFields] = useState(false);
   const [savingAdminPasscode, setSavingAdminPasscode] = useState(false);
+
+  // Account Admin Sign-In Password View & Change State
+  const [accountHasPassword, setAccountHasPassword] = useState(false);
+  const [currentAccountPassword, setCurrentAccountPassword] = useState<string | null>(null);
+  const [showCurrentAccountPassword, setShowCurrentAccountPassword] = useState(false);
+  const [loadingAccountPassword, setLoadingAccountPassword] = useState(false);
+  const [inputCurrentPass, setInputCurrentPass] = useState('');
+  const [inputNewPass, setInputNewPass] = useState('');
+  const [inputConfirmPass, setInputConfirmPass] = useState('');
+  const [showChangePassFields, setShowChangePassFields] = useState(false);
+  const [savingAccountPassword, setSavingAccountPassword] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Dedicated SMTP Configuration module state
   const [smtpSettings, setSmtpSettings] = useState<SMTPSettings>({
@@ -141,6 +163,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
     });
   }, [ownerId]);
+
+  useEffect(() => {
+    if (isUniversalAdmin) {
+      dbService
+        .getAdminGatewayPasscode()
+        .then((res) => {
+          setAdminCurrentPasscode(res.currentPasscode);
+        })
+        .catch(() => {});
+    } else if (ownerId || userProfile?.uid) {
+      setLoadingAccountPassword(true);
+      dbService
+        .getCurrentAccountPassword()
+        .then((res) => {
+          setAccountHasPassword(res.hasPassword);
+          setCurrentAccountPassword(res.password);
+        })
+        .catch(() => {})
+        .finally(() => setLoadingAccountPassword(false));
+    }
+  }, [isUniversalAdmin, ownerId, userProfile?.uid]);
 
   const activeUid = userProfile?.uid || ownerId || '';
   const hasActivePin = Boolean(userProfile?.lockEnabled && userProfile?.lockPinHash);
@@ -278,6 +321,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       showToast('Could not disable PIN lock.', 'error');
     } finally {
       setPinSaving(false);
+    }
+  };
+
+  const handleChangeAccountPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordStatus(null);
+    const effectiveCurrent = inputCurrentPass || currentAccountPassword || '';
+    if (accountHasPassword && !effectiveCurrent) {
+      setPasswordStatus({ type: 'error', text: 'Please enter your current account password.' });
+      return;
+    }
+    if (!inputNewPass || inputNewPass.length < 6) {
+      setPasswordStatus({ type: 'error', text: 'New password must be at least 6 characters long.' });
+      return;
+    }
+    if (inputNewPass !== inputConfirmPass) {
+      setPasswordStatus({ type: 'error', text: 'New password and confirmation do not match.' });
+      return;
+    }
+
+    setSavingAccountPassword(true);
+    try {
+      // Update Firebase Auth password if signed in with Firebase Auth
+      const fbUser = auth.currentUser;
+      if (fbUser && fbUser.email) {
+        const hasFbPassProvider = fbUser.providerData?.some((p) => p.providerId === 'password');
+        if (hasFbPassProvider && effectiveCurrent) {
+          const cred = EmailAuthProvider.credential(fbUser.email, effectiveCurrent);
+          await reauthenticateWithCredential(fbUser, cred);
+          await updatePassword(fbUser, inputNewPass);
+        } else if (!hasFbPassProvider) {
+          try {
+            const cred = EmailAuthProvider.credential(fbUser.email, inputNewPass);
+            await linkWithCredential(fbUser, cred);
+          } catch {
+            // Optional if provider already linked or restricted
+          }
+        }
+      }
+
+      await dbService.changeCurrentAccountPassword(effectiveCurrent, inputNewPass);
+      setAccountHasPassword(true);
+      setCurrentAccountPassword(inputNewPass);
+      setInputCurrentPass('');
+      setInputNewPass('');
+      setInputConfirmPass('');
+      setPasswordStatus({
+        type: 'success',
+        text: 'Your account sign-in password has been updated securely.',
+      });
+      showToast('Account password updated!', 'success');
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      let msg = err?.message || 'Unable to change account password.';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        msg = 'Current password verification failed. Check your current password.';
+      } else if (code === 'auth/requires-recent-login') {
+        msg = 'Please sign out and sign in again to change your Firebase password.';
+      }
+      setPasswordStatus({ type: 'error', text: msg });
+      showToast(msg, 'error');
+    } finally {
+      setSavingAccountPassword(false);
     }
   };
 
@@ -638,6 +744,157 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
       </form>
+
+      {/* SECTION 1.5: ACCOUNT PASSWORD VIEW & CHANGE (FOR SIGNED-IN WORKSPACE ADMINS) */}
+      {!isUniversalAdmin && activeUid && (
+        <form
+          onSubmit={handleChangeAccountPassword}
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200/90 shadow-xs space-y-5 text-gray-900"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+            <div>
+              <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                <Lock className="w-5 h-5 text-lime-700" />
+                Account Password & Sign-In Credentials
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                View your encrypted account password or update your workspace sign-in password at any time.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowChangePassFields((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer self-start shrink-0"
+            >
+              {showChangePassFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showChangePassFields ? 'Hide Inputs' : 'Show Inputs'}
+            </button>
+          </div>
+
+          {/* Current Password Reveal Box */}
+          <div className="p-4 rounded-2xl bg-[#F8FAF6] border border-lime-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                Current Sign-In Password
+              </span>
+              {loadingAccountPassword ? (
+                <span className="text-xs text-gray-500 font-medium">Loading encrypted credential...</span>
+              ) : currentAccountPassword ? (
+                <span className="font-mono text-sm font-black text-gray-900 tracking-wider select-all">
+                  {showCurrentAccountPassword
+                    ? currentAccountPassword
+                    : '•'.repeat(Math.min(14, Math.max(8, currentAccountPassword.length)))}
+                </span>
+              ) : (
+                <span className="text-xs text-amber-700 font-semibold">
+                  {accountHasPassword
+                    ? 'Password encrypted prior to vault capture — enter your current password below to update and view it.'
+                    : 'Signed in via Google OAuth — set a local sign-in password below if desired.'}
+                </span>
+              )}
+            </div>
+
+            {currentAccountPassword && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentAccountPassword((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-lime-100 text-gray-800 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {showCurrentAccountPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showCurrentAccountPassword ? 'Hide' : 'Show Current Password'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(currentAccountPassword);
+                    showToast('Current password copied to clipboard', 'success');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy
+                </button>
+              </div>
+            )}
+          </div>
+
+          {passwordStatus && (
+            <div
+              className={`p-3.5 rounded-2xl border text-xs flex items-center gap-2 font-semibold ${
+                passwordStatus.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              {passwordStatus.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{passwordStatus.text}</span>
+            </div>
+          )}
+
+          <div className={`grid grid-cols-1 ${accountHasPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
+            {accountHasPassword && (
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Current Password
+                </label>
+                <input
+                  type={showChangePassFields ? 'text' : 'password'}
+                  value={inputCurrentPass}
+                  onChange={(e) => setInputCurrentPass(e.target.value)}
+                  placeholder="Enter current password"
+                  className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
+                  required={!currentAccountPassword}
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                New Password (min 6 chars)
+              </label>
+              <input
+                type={showChangePassFields ? 'text' : 'password'}
+                value={inputNewPass}
+                onChange={(e) => setInputNewPass(e.target.value)}
+                placeholder="Enter new password"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Confirm New Password
+              </label>
+              <input
+                type={showChangePassFields ? 'text' : 'password'}
+                value={inputConfirmPass}
+                onChange={(e) => setInputConfirmPass(e.target.value)}
+                placeholder="Re-enter new password"
+                className="w-full px-4 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-mono"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingAccountPassword || !inputNewPass.trim()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              {savingAccountPassword ? 'Updating...' : 'Update Account Password'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* SECTION 2: WORKSPACE SCREEN LOCK PIN & AUTO-LOCK TIMEOUT (FOR EVERY USER ACCOUNT) */}
       {activeUid && (
@@ -1219,6 +1476,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setAdminMemoryToken(data.adminToken);
               }
               await saveCustomAdminAppLockHash(trimmed);
+              setAdminCurrentPasscode(trimmed);
               setAdminNewPasscode('');
               setAdminConfirmPasscode('');
               showToast('Universal Admin App Lock passcode updated.', 'success');
@@ -1237,7 +1495,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Universal Admin Gateway Passcode
               </h3>
               <p className="text-xs text-gray-500 mt-0.5">
-                Create or update the server-hashed passcode required to unlock the Universal Admin portal.
+                View or update the server-encrypted passcode required to unlock the Universal Admin portal.
               </p>
             </div>
             <button
@@ -1246,8 +1504,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer self-start"
             >
               {showAdminPasscodeFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-              {showAdminPasscodeFields ? 'Hide Passcode' : 'Show Passcode'}
+              {showAdminPasscodeFields ? 'Hide Inputs' : 'Show Inputs'}
             </button>
+          </div>
+
+          {/* Current Universal Admin Passcode Viewer */}
+          <div className="p-4 rounded-2xl bg-[#F8FAF6] border border-lime-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                Current Gateway Passcode
+              </span>
+              {adminCurrentPasscode ? (
+                <span className="font-mono text-sm font-black text-gray-900 tracking-wider select-all">
+                  {showCurrentAdminPasscode
+                    ? adminCurrentPasscode
+                    : '•'.repeat(Math.min(16, Math.max(8, adminCurrentPasscode.length)))}
+                </span>
+              ) : (
+                <span className="text-xs text-gray-500">
+                  Save a new passcode below or unlock once to sync your current passcode into the encrypted viewer.
+                </span>
+              )}
+            </div>
+
+            {adminCurrentPasscode && (
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentAdminPasscode((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-lime-100 text-gray-800 border border-gray-200 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  {showCurrentAdminPasscode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showCurrentAdminPasscode ? 'Hide' : 'Show Current Passcode'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(adminCurrentPasscode);
+                    showToast('Current gateway passcode copied', 'success');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

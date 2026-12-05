@@ -506,13 +506,17 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 {form.title || 'Untitled Form'}
               </h2>
               <span
-                className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-full shrink-0 ${
+                className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-full shrink-0 border ${
                   form.status === 'published'
-                    ? 'bg-[#C0FD02] text-[#0A140F]'
-                    : 'bg-[#16231C] text-[#E8E8E8]/80 border border-white/15'
+                    ? 'bg-[#C0FD02] text-black border-[#C0FD02]'
+                    : form.status === 'draft'
+                    ? 'bg-amber-300 text-black border-amber-400'
+                    : form.status === 'closed'
+                    ? 'bg-rose-300 text-black border-rose-400'
+                    : 'bg-zinc-200 text-black border-zinc-300'
                 }`}
               >
-                {form.status}
+                {form.status === 'draft' ? 'Unpublished' : form.status}
               </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-[#E8E8E8]/60 mt-0.5">
@@ -1042,12 +1046,13 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 <select
                   value={form.status}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, status: e.target.value as FormStatus }))}
-                  className="w-full px-3 py-2 text-xs border border-white/10 rounded-xl focus:border-[#C0FD02] focus:outline-none bg-[#16231C] text-[#E8E8E8]"
+                  style={{ color: '#000000', WebkitTextFillColor: '#000000' }}
+                  className="w-full px-3 py-2 text-xs font-bold border border-lime-400/50 rounded-xl focus:border-[#C0FD02] focus:outline-none bg-white text-black"
                 >
-                  <option value="draft">Draft (Private)</option>
-                  <option value="published">Published (Open for Registration)</option>
-                  <option value="closed">Closed (Submissions Disabled)</option>
-                  <option value="archived">Archived</option>
+                  <option value="draft" className="text-black bg-white font-semibold">Draft (Private)</option>
+                  <option value="published" className="text-black bg-white font-semibold">Published (Open for Registration)</option>
+                  <option value="closed" className="text-black bg-white font-semibold">Closed (Submissions Disabled)</option>
+                  <option value="archived" className="text-black bg-white font-semibold">Archived</option>
                 </select>
               </div>
 

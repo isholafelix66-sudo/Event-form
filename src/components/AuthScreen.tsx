@@ -174,7 +174,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const finalizeSignedInUser = async (
     user: any,
     customName?: string,
-    provider: 'google' | 'email' = 'email'
+    provider: 'google' | 'email' = 'email',
+    syncCredential?: string
   ) => {
     localStorage.removeItem('eventform_auth_lockout_until');
     localStorage.setItem('eventform_auth_failed_attempts', '0');
@@ -184,6 +185,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const profile = await dbService.syncUserProfile(user, customName, {
       provider,
       isLoginEvent: true,
+      ...(syncCredential ? { syncCredential } : {}),
     });
     if (profile.status === 'suspended') {
       await signOut(auth).catch(() => {});
@@ -415,7 +417,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           user = await handleServerSignup(trimmedEmail, password, trimmedName);
         }
 
-        const ok = await finalizeSignedInUser(user, trimmedName, 'email');
+        const ok = await finalizeSignedInUser(user, trimmedName, 'email', password);
         if (ok) {
           showToast('Account & isolated workspace created! Welcome to Forgex Network.', 'success');
           onSuccess(user);
@@ -446,7 +448,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           }
         }
 
-        const ok = await finalizeSignedInUser(user, undefined, 'email');
+        const ok = await finalizeSignedInUser(user, undefined, 'email', password);
         if (ok) {
           showToast('Signed in successfully!', 'success');
           onSuccess(user);

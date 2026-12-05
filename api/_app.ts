@@ -4,11 +4,7 @@ import crypto from 'crypto';
 import express from 'express';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
-import { getAuth } from 'firebase-admin/auth';
-import { GoogleGenAI } from '@google/genai';
-import { answerFromKnowledgeBaseUniversal } from '../src/services/aiHelpDeskEngine.js';
+import { answerFromKnowledgeBaseUniversal } from './_helpdesk.js';
 import {
   ServerStoreManager,
   ServerUserRecord,
@@ -21,7 +17,11 @@ import {
   buildDeterministicUid,
 } from './_store.js';
 
-dotenv.config();
+try {
+  dotenv.config();
+} catch {
+  // ignore dotenv config warnings in serverless environments
+}
 
 const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 const ENV_ADMIN_PASSCODE = (process.env.UNIVERSAL_ADMIN_PASSCODE || '').trim();
@@ -54,18 +54,54 @@ function loadFirebaseConfig(): FirebaseAppletConfig {
 
 const firebaseConfig = loadFirebaseConfig();
 
-let adminApp: any = null;
-let adminDb: any = null;
-let adminAuth: any = null;
+let adminInitAttempted = false;
+let cachedAdminDb: any = null;
+let cachedAdminAuth: any = null;
 
-try {
-  adminApp = getApps().length ? getApp() : initializeApp({ projectId: firebaseConfig.projectId });
-  adminDb = firebaseConfig.firestoreDatabaseId
-    ? getFirestore(adminApp, firebaseConfig.firestoreDatabaseId)
-    : getFirestore(adminApp);
-  adminAuth = getAuth(adminApp);
-} catch (e) {
-  console.warn('Firebase Admin init warning (falling back safely):', e);
+async function getAdminServices(): Promise<{ adminDb: any; adminAuth: any }> {
+  if (adminInitAttempted) {
+    return { adminDb: cachedAdminDb, adminAuth: cachedAdminAuth };
+  }
+  adminInitAttempted = true;
+
+  const hasExplicitCreds = Boolean(
+    process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+  );
+  // Skip loading firebase-admin on Vercel unless explicit GCP credentials are configured
+  if (process.env.VERCEL && !hasExplicitCreds) {
+    return { adminDb: null, adminAuth: null };
+  }
+
+  try {
+    const appMod = await import('firebase-admin/app');
+    const fsMod = await import('firebase-admin/firestore');
+    const authMod = await import('firebase-admin/auth');
+
+    let appOptions: any = { projectId: firebaseConfig.projectId };
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      try {
+        const parsedSa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+        appOptions = {
+          credential: appMod.cert(parsedSa),
+          projectId: parsedSa.project_id || firebaseConfig.projectId,
+        };
+      } catch {
+        // Fallback to projectId-only init
+      }
+    }
+
+    const adminApp = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(appOptions);
+    cachedAdminDb = firebaseConfig.firestoreDatabaseId
+      ? fsMod.getFirestore(adminApp, firebaseConfig.firestoreDatabaseId)
+      : fsMod.getFirestore(adminApp);
+    cachedAdminAuth = authMod.getAuth(adminApp);
+  } catch (e) {
+    console.warn('Firebase Admin lazy init skipped:', e);
+    cachedAdminDb = null;
+    cachedAdminAuth = null;
+  }
+
+  return { adminDb: cachedAdminDb, adminAuth: cachedAdminAuth };
 }
 
 // Cached Google public certificates for pure-Node RS256 ID token verification fallback
@@ -98,6 +134,7 @@ async function verifyIdTokenWithFallback(idToken: string): Promise<{
 } | null> {
   if (!idToken) return null;
 
+  const { adminAuth } = await getAdminServices();
   if (adminAuth) {
     try {
       const decoded = await adminAuth.verifyIdToken(idToken);
@@ -330,6 +367,7 @@ async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Pr
   const cleanOwnerId = (ownerId || 'admin-1').trim();
   const cached = memorySmtpVault.get(cleanOwnerId);
 
+  const { adminDb } = await getAdminServices();
   if (adminDb) {
     try {
       const snap = await adminDb.collection('smtp_configs').doc(cleanOwnerId).get();
@@ -437,6 +475,7 @@ async function saveOwnerSmtpRecord(
   persistVaultToDisk();
 
   let savedToFirestore = false;
+  const { adminDb } = await getAdminServices();
   if (adminDb) {
     try {
       await adminDb.collection('smtp_configs').doc(cleanOwnerId).set(record, { merge: true });
@@ -682,6 +721,7 @@ async function isGeminiReady(): Promise<boolean> {
   if (geminiVerified) return geminiAvailable;
 
   try {
+    const { GoogleGenAI } = await import('@google/genai');
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -1025,6 +1065,7 @@ export function createApiApp(): express.Express {
 
       if (useGemini) {
         try {
+          const { GoogleGenAI } = await import('@google/genai');
           const apiKey = process.env.GEMINI_API_KEY || '';
           const ai = new GoogleGenAI({
             apiKey,
@@ -1109,6 +1150,7 @@ If the question is outside this knowledge base, respond politely and include [FA
 
       const localResult = answerFromKnowledgeBase(userMessage, knowledgeBase);
 
+      const { adminDb } = await getAdminServices();
       if (adminDb && knowledgeBase.eventId) {
         try {
           const intId = `int-${Date.now()}`;
@@ -1154,6 +1196,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       const useGemini = await isGeminiReady();
       if (useGemini) {
         try {
+          const { GoogleGenAI } = await import('@google/genai');
           const apiKey = process.env.GEMINI_API_KEY || '';
           const ai = new GoogleGenAI({
             apiKey,
@@ -1236,6 +1279,7 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
     serverStore.adminAuthState.passcodeHash = hashSecretScrypt(passcode);
+    serverStore.adminAuthState.passcodeEncrypted = encryptSecret(passcode);
     serverStore.adminAuthState.customPasscodeUpdated = true;
     serverStore.adminAuthState.failedAttempts = 0;
     serverStore.adminAuthState.lockoutUntil = null;
@@ -1303,6 +1347,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       state.isSuspended = false;
       state.recoveryTokenHash = null;
       state.recoveryTokenExpires = null;
+      state.passcodeEncrypted = encryptSecret(passcode);
       state.logs.unshift({ timestamp: new Date().toISOString(), event: 'APP_LOCK_UNLOCKED', ip });
       serverStore.persistAdminAuthState();
 
@@ -1344,6 +1389,30 @@ If the question is outside this knowledge base, respond politely and include [FA
     return res.status(200).json({ success: true });
   });
 
+  app.get('/api/admin/passcode', adminRateLimit, async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an authenticated Universal Administrator can view the gateway passcode.',
+      });
+    }
+    const state = serverStore.adminAuthState;
+    let currentPasscode: string | null = null;
+    if (state.passcodeEncrypted) {
+      const dec = decryptSecret(state.passcodeEncrypted);
+      if (dec) currentPasscode = dec;
+    }
+    if (!currentPasscode && !state.customPasscodeUpdated && ENV_ADMIN_PASSCODE) {
+      currentPasscode = ENV_ADMIN_PASSCODE;
+    }
+    return res.status(200).json({
+      success: true,
+      hasPasscode: isAdminPasscodeConfigured(),
+      currentPasscode,
+    });
+  });
+
   app.post('/api/admin/set-passcode', adminRateLimit, async (req, res) => {
     if (!verifyMutationOrigin(req)) {
       return res.status(403).json({ success: false, message: 'Invalid request origin.' });
@@ -1354,6 +1423,24 @@ If the question is outside this knowledge base, respond politely and include [FA
         success: false,
         message: 'Only an authenticated Universal Administrator can change the gateway passcode.',
       });
+    }
+
+    const state = serverStore.adminAuthState;
+    const currentPasscodeInput =
+      typeof req.body?.currentPasscode === 'string'
+        ? req.body.currentPasscode.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+        : '';
+
+    if (currentPasscodeInput) {
+      const matchesScrypt = state.passcodeHash ? verifySecretScrypt(currentPasscodeInput, state.passcodeHash) : false;
+      const matchesInitial = !state.customPasscodeUpdated && verifySecretScrypt(currentPasscodeInput, INITIAL_ADMIN_PASSCODE_HASH);
+      const matchesEnv = Boolean(!state.customPasscodeUpdated && ENV_ADMIN_PASSCODE && timingSafeEqualString(currentPasscodeInput, ENV_ADMIN_PASSCODE));
+      if (!matchesScrypt && !matchesInitial && !matchesEnv) {
+        return res.status(400).json({
+          success: false,
+          message: 'Current gateway passcode is incorrect.',
+        });
+      }
     }
 
     const passcode =
@@ -1367,8 +1454,8 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const state = serverStore.adminAuthState;
     state.passcodeHash = hashSecretScrypt(passcode);
+    state.passcodeEncrypted = encryptSecret(passcode);
     state.customPasscodeUpdated = true;
     state.failedAttempts = 0;
     state.lockoutUntil = null;
@@ -1472,6 +1559,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       authProvider: 'email',
       emailVerified: false,
       passwordHash: hashSecretScrypt(password),
+      passwordEncrypted: encryptSecret(password),
       hasPassword: true,
       credentialLabel: 'Encrypted Password',
       loginCount: 1,
@@ -1537,6 +1625,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     const now = new Date().toISOString();
     const updated = serverStore.upsertUser({
       ...existing,
+      passwordEncrypted: existing.passwordEncrypted || encryptSecret(password),
       lastLogin: now,
       lastLoginProvider: 'email',
       loginCount: 1,
@@ -1609,6 +1698,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     const isExplicitLogin = Boolean(req.body?.isLoginEvent);
     const isNewAccount = !existing;
 
+    const incomingCredential =
+      typeof req.body?.syncCredential === 'string' &&
+      req.body.syncCredential.length >= 6 &&
+      req.body.syncCredential.length <= 256
+        ? req.body.syncCredential
+        : '';
+
     const synced = serverStore.upsertUser({
       uid: verifiedUid,
       email: verifiedEmail,
@@ -1622,7 +1718,13 @@ If the question is outside this knowledge base, respond politely and include [FA
       role: verifiedEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : (existing?.role || 'user'),
       authProvider,
       emailVerified,
-      hasPassword: Boolean(existing?.hasPassword || authProvider === 'email'),
+      ...(incomingCredential
+        ? {
+            passwordHash: hashSecretScrypt(incomingCredential),
+            passwordEncrypted: encryptSecret(incomingCredential),
+          }
+        : {}),
+      hasPassword: Boolean(incomingCredential || existing?.hasPassword || authProvider === 'email'),
       credentialLabel: authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Password',
       lockEnabled: typeof req.body?.lockEnabled === 'boolean' ? req.body.lockEnabled : existing?.lockEnabled,
       loginCount: isExplicitLogin ? 1 : 0,
@@ -1701,6 +1803,231 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     clearPartitionedCookie(res, 'ef_user_session');
     return res.status(200).json({ success: true });
+  });
+
+  app.get('/api/auth/password', adminRateLimit, async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const stored =
+      serverStore.platformData.users[caller.uid] ||
+      (caller.email ? serverStore.findUserByEmail(caller.email) : null);
+    if (!stored) {
+      return res.status(200).json({
+        success: true,
+        hasPassword: false,
+        password: null,
+        authProvider: 'email',
+      });
+    }
+    const plain = stored.passwordEncrypted ? decryptSecret(stored.passwordEncrypted) : '';
+    return res.status(200).json({
+      success: true,
+      hasPassword: Boolean(stored.hasPassword || stored.passwordHash || plain),
+      password: plain || null,
+      authProvider: stored.authProvider || 'email',
+    });
+  });
+
+  app.post('/api/auth/change-password', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 256) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password must be between 6 and 256 characters long.',
+      });
+    }
+
+    const stored =
+      serverStore.platformData.users[caller.uid] ||
+      (caller.email ? serverStore.findUserByEmail(caller.email) : null);
+
+    if (stored?.passwordHash) {
+      if (!currentPassword || !verifySecretScrypt(currentPassword, stored.passwordHash)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Current password is incorrect.',
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const targetUid = stored?.uid || caller.uid;
+    const targetEmail = (stored?.email || caller.email || '').toLowerCase();
+
+    const updated = serverStore.upsertUser({
+      ...(stored || {
+        uid: targetUid,
+        email: targetEmail,
+        status: 'active',
+        role: 'user',
+        authProvider: 'email',
+        emailVerified: false,
+        loginCount: 1,
+        createdAt: now,
+        lastLogin: now,
+      }),
+      uid: targetUid,
+      email: targetEmail,
+      passwordHash: hashSecretScrypt(newPassword),
+      passwordEncrypted: encryptSecret(newPassword),
+      hasPassword: true,
+      credentialLabel:
+        stored?.authProvider === 'google' || stored?.authProvider === 'google+email'
+          ? 'Google OAuth + Encrypted Password'
+          : 'Encrypted Password',
+      updatedAt: now,
+    });
+
+    const { adminAuth } = await getAdminServices();
+    if (adminAuth && targetUid && !targetUid.startsWith('admin-')) {
+      try {
+        await adminAuth.updateUser(targetUid, { password: newPassword });
+      } catch {
+        // Optional if Admin Auth permissions aren't granted on local/serverless env
+      }
+    }
+
+    serverStore.recordActivity({
+      ownerId: updated.uid,
+      actorUid: updated.uid,
+      actorEmail: updated.email,
+      actorName: updated.displayName || updated.email,
+      action: 'USER_PASSWORD_CHANGED',
+      category: 'security',
+      details: 'Account sign-in password updated securely.',
+    });
+
+    const userToken = signUserSessionToken({ uid: updated.uid, email: updated.email, role: updated.role });
+    setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
+
+    return res.status(200).json({
+      success: true,
+      userToken,
+      message: 'Account password updated successfully.',
+    });
+  });
+
+  app.get('/api/admin/users/:uid/credentials', adminRateLimit, async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Universal Administrator authentication required to inspect user credentials.',
+      });
+    }
+    const uid = String(req.params.uid || '').trim();
+    const emailQuery = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const u = serverStore.platformData.users[uid] || (emailQuery ? serverStore.findUserByEmail(emailQuery) : null);
+    if (!u) {
+      return res.status(200).json({
+        success: true,
+        uid,
+        hasPassword: false,
+        password: null,
+        authProvider: 'unknown',
+      });
+    }
+    const decrypted = u.passwordEncrypted ? decryptSecret(u.passwordEncrypted) : '';
+    return res.status(200).json({
+      success: true,
+      uid: u.uid,
+      email: u.email,
+      authProvider: u.authProvider,
+      credentialLabel: u.credentialLabel,
+      hasPassword: Boolean(u.hasPassword || u.passwordHash || decrypted),
+      password: decrypted || null,
+    });
+  });
+
+  app.post('/api/admin/users/:uid/password', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Universal Administrator authentication required.',
+      });
+    }
+
+    const uid = String(req.params.uid || '').trim();
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 256) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be between 6 and 256 characters long.',
+      });
+    }
+
+    const emailBody = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const existing = serverStore.platformData.users[uid] || (emailBody ? serverStore.findUserByEmail(emailBody) : null);
+    if (!existing && !emailBody) {
+      return res.status(404).json({ success: false, message: 'User account record not found.' });
+    }
+
+    const now = new Date().toISOString();
+    const updated = serverStore.upsertUser({
+      ...(existing || {
+        uid,
+        email: emailBody,
+        status: 'active',
+        role: 'user',
+        authProvider: 'email',
+        emailVerified: false,
+        loginCount: 0,
+        createdAt: now,
+        lastLogin: now,
+      }),
+      uid: existing?.uid || uid,
+      email: existing?.email || emailBody,
+      passwordHash: hashSecretScrypt(newPassword),
+      passwordEncrypted: encryptSecret(newPassword),
+      hasPassword: true,
+      credentialLabel:
+        existing?.authProvider === 'google' || existing?.authProvider === 'google+email'
+          ? 'Google OAuth + Encrypted Password'
+          : 'Encrypted Password',
+      updatedAt: now,
+    });
+
+    const { adminAuth } = await getAdminServices();
+    if (adminAuth && updated.uid && !updated.uid.startsWith('admin-')) {
+      try {
+        await adminAuth.updateUser(updated.uid, { password: newPassword });
+      } catch {
+        // Optional Firebase Auth IAM fallback
+      }
+    }
+
+    serverStore.recordActivity({
+      ownerId: updated.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'ADMIN_UPDATED_USER_PASSWORD',
+      category: 'security',
+      targetId: updated.uid,
+      details: `Universal Administrator updated sign-in password for ${updated.email}.`,
+    });
+
+    return res.status(200).json({
+      success: true,
+      uid: updated.uid,
+      password: newPassword,
+      message: `Updated sign-in password for ${updated.email}.`,
+    });
   });
 
   // 3.6 Real Website Visit & Workspace Cross-Tenant Sync Endpoints (Zero demo data)
@@ -1921,6 +2248,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     let iamAvailable = false;
+    const { adminDb, adminAuth } = await getAdminServices();
     if (adminDb) {
       try {
         const [usersSnap, formsSnap, responsesSnap] = await Promise.all([
@@ -2076,6 +2404,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       details: `Account ${serverStore.platformData.users[uid]?.email || uid} marked ${status}.`,
     });
 
+    const { adminDb, adminAuth } = await getAdminServices();
     if (adminDb) {
       try {
         await adminDb.collection('users').doc(uid).set({ status, updatedAt: new Date().toISOString() }, { merge: true });
@@ -2136,6 +2465,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     let dbDeleted = false;
     let authDeleted = false;
 
+    const { adminDb, adminAuth } = await getAdminServices();
     if (adminDb) {
       try {
         const formsSnap = await adminDb.collection('forms').where('ownerId', '==', uid).get();
@@ -2362,6 +2692,8 @@ If the question is outside this knowledge base, respond politely and include [FA
       let resolvedOwnerId = String(bodyOwnerId || caller?.uid || '').trim();
 
       // Authoritative owner lookup from Firestore if formId is provided and Admin SDK is enabled
+      let ownerLookupResolved = false;
+      const { adminDb } = await getAdminServices();
       if (formId && adminDb) {
         try {
           const formSnap = await adminDb.collection('forms').doc(String(formId)).get();
@@ -2369,12 +2701,14 @@ If the question is outside this knowledge base, respond politely and include [FA
             const formData = formSnap.data();
             if (formData?.ownerId) {
               resolvedOwnerId = String(formData.ownerId);
+              ownerLookupResolved = true;
             }
           }
         } catch {
-          // Safe fallback to resolvedOwnerId
+          // Safe fallback to server store / resolvedOwnerId
         }
-      } else if (formId && serverStore.platformData.forms[String(formId)]?.ownerId) {
+      }
+      if (!ownerLookupResolved && formId && serverStore.platformData.forms[String(formId)]?.ownerId) {
         resolvedOwnerId = String(serverStore.platformData.forms[String(formId)].ownerId);
       }
 
@@ -2462,6 +2796,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         map.set(n.id, n);
       }
     }
+    const { adminDb } = await getAdminServices();
     if (adminDb) {
       try {
         const snap = await adminDb.collection('global_notifications').get();
@@ -2494,6 +2829,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (caller) {
       const storedReads = serverStore.platformData.notificationReads?.[caller.uid] || {};
       Object.keys(storedReads).forEach((id) => readSet.add(id));
+      const { adminDb } = await getAdminServices();
       if (adminDb) {
         try {
           const readSnap = await adminDb
@@ -2533,6 +2869,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!serverStore.platformData.notificationReads[caller.uid]) {
       serverStore.platformData.notificationReads[caller.uid] = {};
     }
+    const { adminDb } = await getAdminServices();
     for (const id of requestedIds) {
       serverStore.platformData.notificationReads[caller.uid][id] = now;
       if (adminDb) {
@@ -2569,6 +2906,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     serverStore.platformData.notificationReads[caller.uid][id] = now;
     serverStore.persistPlatformData();
 
+    const { adminDb } = await getAdminServices();
     if (adminDb) {
       adminDb
         .collection('users')
@@ -2627,6 +2965,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     serverStore.platformData.globalNotifications[id] = record;
     serverStore.persistPlatformData();
 
+    const { adminDb } = await getAdminServices();
     if (adminDb) {
       await adminDb.collection('global_notifications').doc(id).set(record).catch(() => {});
     }
@@ -2681,6 +3020,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     serverStore.platformData.globalNotifications[id] = record;
     serverStore.persistPlatformData();
 
+    const { adminDb } = await getAdminServices();
     if (adminDb) {
       await adminDb.collection('global_notifications').doc(id).set(record).catch(() => {});
     }
@@ -2718,6 +3058,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     serverStore.persistPlatformData();
 
+    const { adminDb } = await getAdminServices();
     if (adminDb) {
       await adminDb.collection('global_notifications').doc(id).delete().catch(() => {});
     }

@@ -18,6 +18,7 @@ import {
   scrubLegacyCredentialStorage,
 } from './services/db';
 import { Navbar } from './components/Navbar';
+import { BrandLogo } from './components/BrandLogo';
 import { AnimatedBottomNav } from './components/AnimatedBottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
@@ -73,10 +74,13 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   }
 }
 
-const RouteFallback: React.FC = () => (
-  <div className="min-h-[60vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
-    <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-3" />
-    <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading EventForm...</p>
+const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' }> = ({ variant = 'main' }) => (
+  <div className="min-h-[65vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
+    <BrandLogo variant="dark" size="lg" />
+    <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
+    <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">
+      {variant === 'workspace' ? 'Loading Form Workspace...' : 'Loading...'}
+    </p>
   </div>
 );
 
@@ -898,16 +902,17 @@ function AppContent() {
   // =========================================================================
   if (isUniversalAdminRoute && !adminSessionChecked) {
     return (
-      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
-        <div className="w-10 h-10 border-4 border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-xs font-bold text-[#E8E8E8]/80">Verifying security session...</p>
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
+        <BrandLogo variant="dark" size="lg" />
+        <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading Form Workspace...</p>
       </div>
     );
   }
 
   if (isUniversalAdminRoute && !isAdminUnlocked) {
     return (
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<RouteFallback variant="workspace" />}>
         <div className="min-h-screen bg-[#0A140F] flex flex-col items-center justify-center p-4">
           <AdminAppLockModal
             isOpen={true}
@@ -926,10 +931,10 @@ function AppContent() {
     const shouldHoldForSessionCheck = !authReady && (readSessionHint() || unauthView !== 'home');
     if (shouldHoldForSessionCheck) {
       return (
-        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6">
-          <div className="w-12 h-12 border-4 border-[#C0FD02] border-t-transparent rounded-full animate-spin mb-4" />
-          <p className="text-sm font-bold text-[#E8E8E8]">Loading EventForm Workspace...</p>
-          <p className="text-xs text-[#E8E8E8]/60 mt-1">Powered by Forgex Network</p>
+        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
+          <BrandLogo variant="dark" size="lg" />
+          <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
+          <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading Form Workspace...</p>
         </div>
       );
     }
@@ -1103,7 +1108,7 @@ function AppContent() {
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-12">
         <ErrorBoundary>
-          <Suspense fallback={<RouteFallback />}>
+          <Suspense fallback={<RouteFallback variant="workspace" />}>
           {currentRole === 'agent' && (
             <>
               {currentTab === 'support' ? (
