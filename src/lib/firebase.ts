@@ -6,8 +6,7 @@ import {
   Firestore,
   doc,
   getDocFromServer,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -30,21 +29,13 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
-        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    try {
-      return initializeFirestore(
-        app,
-        { experimentalAutoDetectLongPolling: true },
-        firebaseConfig.firestoreDatabaseId
-      );
-    } catch {
-      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
-    }
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 }
 
@@ -139,10 +130,18 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+    if (msg.includes('the client is offline') || msg.includes('backend didn\'t respond')) {
+      console.warn('Firestore connection check notice: operating with resilient fallback cache.', msg);
+      return false;
+    }
+    return true;
   }
 }

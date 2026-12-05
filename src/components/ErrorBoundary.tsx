@@ -30,6 +30,17 @@ function parseFriendlyFirestoreMessage(err: Error | null): string | null {
   return null;
 }
 
+function isDynamicChunkError(err: Error | null): boolean {
+  const msg = (err?.message || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('loading chunk')
+  );
+}
+
 export class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
@@ -49,6 +60,13 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleReset = () => {
+    if (isDynamicChunkError(this.state.error)) {
+      if (window.location.hash) {
+        window.location.hash = '';
+      }
+      window.location.reload();
+      return;
+    }
     this.setState({
       hasError: false,
       error: null,
@@ -78,6 +96,7 @@ export class ErrorBoundary extends Component<Props, State> {
       }
 
       const friendlyFirestore = parseFriendlyFirestoreMessage(this.state.error);
+      const isChunkError = isDynamicChunkError(this.state.error);
 
       return (
         <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex items-center justify-center p-4 sm:p-6 font-sans">
@@ -92,7 +111,9 @@ export class ErrorBoundary extends Component<Props, State> {
               </h1>
               <p className="text-xs sm:text-sm text-[#E8E8E8]/70 leading-relaxed max-w-md mx-auto">
                 {friendlyFirestore ||
-                  'An unexpected interface issue occurred. Your event configurations and attendee records remain safe and saved.'}
+                  (isChunkError
+                    ? 'A newer version of this screen was loaded or your connection dropped briefly. Reload the page to fetch the latest view.'
+                    : 'An unexpected interface issue occurred. Your event configurations and attendee records remain safe and saved.')}
               </p>
             </div>
 

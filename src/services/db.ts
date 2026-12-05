@@ -891,7 +891,7 @@ class DatabaseService {
   }
 
   subscribeUserProfile(uid: string, callback: (profile: UserAccount | null) => void): () => void {
-    if (!uid) return () => {};
+    if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return () => {};
     try {
       return onSnapshot(
         doc(db, 'users', uid),
@@ -1378,6 +1378,9 @@ class DatabaseService {
           }
         : initial
     );
+    if (ownerId && !auth.currentUser) {
+      return () => {};
+    }
     const docId = ownerId ? `site_${ownerId}` : 'site';
     try {
       return onSnapshot(
@@ -1449,16 +1452,18 @@ class DatabaseService {
     let fullQuerySucceeded = false;
 
     if (ownerId) {
-      try {
-        const q = query(collection(db, 'forms'), where('ownerId', '==', ownerId));
-        const snap = await getDocs(q);
-        snap.docs.forEach((d) => {
-          const f = d.data() as EventForm;
-          if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
-        });
-        fullQuerySucceeded = true;
-      } catch (err) {
-        console.warn('Scoped owner forms query notice:', err);
+      if (auth.currentUser) {
+        try {
+          const q = query(collection(db, 'forms'), where('ownerId', '==', ownerId));
+          const snap = await getDocs(q);
+          snap.docs.forEach((d) => {
+            const f = d.data() as EventForm;
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+          });
+          fullQuerySucceeded = true;
+        } catch (err) {
+          console.warn('Scoped owner forms query notice:', err);
+        }
       }
     } else {
       if (auth.currentUser) {
@@ -1791,22 +1796,26 @@ class DatabaseService {
       }
     }
 
-    // 1. Top-level responses collection
-    try {
-      const q = ownerId
-        ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
-        : formId && formId !== 'all'
-        ? query(collection(db, 'responses'), where('formId', '==', formId))
-        : collection(db, 'responses');
-      const snap = await getDocs(q);
-      snap.docs.forEach((d) => addResponse(d.data() as FormResponse));
-      topLevelSucceeded = true;
-    } catch (err) {
-      if (isPermissionDeniedError(err)) {
-        hadPermissionError = true;
-      } else {
-        console.warn('Top-level responses query notice:', err);
+    // 1. Top-level responses collection (only query when Firebase Auth is signed in)
+    if (auth.currentUser) {
+      try {
+        const q = ownerId
+          ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
+          : formId && formId !== 'all'
+          ? query(collection(db, 'responses'), where('formId', '==', formId))
+          : collection(db, 'responses');
+        const snap = await getDocs(q);
+        snap.docs.forEach((d) => addResponse(d.data() as FormResponse));
+        topLevelSucceeded = true;
+      } catch (err) {
+        if (isPermissionDeniedError(err)) {
+          hadPermissionError = true;
+        } else {
+          console.warn('Top-level responses query notice:', err);
+        }
       }
+    } else if (!ownerId) {
+      hadPermissionError = true;
     }
 
     // 2. Subcollection forms/{formId}/responses (when authorized or top-level succeeded)
@@ -2723,6 +2732,10 @@ class DatabaseService {
         })
         .catch(() => {});
 
+      if (ownerId && !auth.currentUser) {
+        return;
+      }
+
       try {
         const useUnfiltered = !ownerId && Boolean(auth.currentUser);
         const primaryQ = ownerId
@@ -2825,6 +2838,10 @@ class DatabaseService {
         })
         .catch(() => {});
 
+      if (!auth.currentUser) {
+        return;
+      }
+
       try {
         const q = ownerId
           ? query(collection(db, 'responses'), where('ownerId', '==', ownerId))
@@ -2894,25 +2911,52 @@ class DatabaseService {
 
   subscribeEmailLogs(callback: (logs: EmailLog[]) => void, ownerId?: string): () => void {
     callback(this.getScopedEmailLogs(ownerId));
-    try {
-      const q = ownerId
-        ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
-        : collection(db, 'email_logs');
-      return onSnapshot(
-        q,
-        (snap) => {
-          const list = snap.docs.map((d) => d.data() as EmailLog);
-          list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-          this.setScopedEmailLogs(list, ownerId);
-          callback(list);
-        },
-        () => {
-          callback(this.getScopedEmailLogs(ownerId));
+    let isDisposed = false;
+    let activeUnsub: (() => void) | null = null;
+
+    const cleanupSnapshot = () => {
+      if (activeUnsub) {
+        try {
+          activeUnsub();
+        } catch {
+          // ignore
         }
-      );
-    } catch {
-      return () => {};
-    }
+        activeUnsub = null;
+      }
+    };
+
+    const attach = () => {
+      cleanupSnapshot();
+      if (isDisposed || !auth.currentUser) return;
+      try {
+        const q = ownerId
+          ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
+          : collection(db, 'email_logs');
+        activeUnsub = onSnapshot(
+          q,
+          (snap) => {
+            const list = snap.docs.map((d) => d.data() as EmailLog);
+            list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+            this.setScopedEmailLogs(list, ownerId);
+            if (!isDisposed) callback(list);
+          },
+          () => {
+            if (!isDisposed) callback(this.getScopedEmailLogs(ownerId));
+          }
+        );
+      } catch {
+        // ignore listener setup errors
+      }
+    };
+
+    attach();
+    this.authRefreshListeners.add(attach);
+
+    return () => {
+      isDisposed = true;
+      this.authRefreshListeners.delete(attach);
+      cleanupSnapshot();
+    };
   }
 
   // =========================================================================

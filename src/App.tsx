@@ -24,25 +24,78 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ShieldAlert, LogOut } from 'lucide-react';
 
-const HomePage = lazy(() => import('./components/HomePage').then((m) => ({ default: m.HomePage })));
-const AuthScreen = lazy(() => import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen })));
-const DashboardOverview = lazy(() => import('./components/DashboardOverview').then((m) => ({ default: m.DashboardOverview })));
-const FormsList = lazy(() => import('./components/FormsList').then((m) => ({ default: m.FormsList })));
-const FormBuilder = lazy(() => import('./components/FormBuilder').then((m) => ({ default: m.FormBuilder })));
-const ResponsesManager = lazy(() => import('./components/ResponsesManager').then((m) => ({ default: m.ResponsesManager })));
-const BulkRegistration = lazy(() => import('./components/BulkRegistration').then((m) => ({ default: m.BulkRegistration })));
-const CheckInScanner = lazy(() => import('./components/CheckInScanner').then((m) => ({ default: m.CheckInScanner })));
-const EmailCentre = lazy(() => import('./components/EmailCentre').then((m) => ({ default: m.EmailCentre })));
-const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
-const UsersManager = lazy(() => import('./components/UsersManager').then((m) => ({ default: m.UsersManager })));
-const PublicForm = lazy(() => import('./components/PublicForm').then((m) => ({ default: m.PublicForm })));
-const RegistrationPortal = lazy(() => import('./components/RegistrationPortal').then((m) => ({ default: m.RegistrationPortal })));
-const PublicHelpDesk = lazy(() => import('./components/PublicHelpDesk').then((m) => ({ default: m.PublicHelpDesk })));
-const HelpDeskAdmin = lazy(() => import('./components/HelpDeskAdmin').then((m) => ({ default: m.HelpDeskAdmin })));
-const NotFoundPage = lazy(() => import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
-const SupportPage = lazy(() => import('./components/SupportPage').then((m) => ({ default: m.SupportPage })));
-const UserWorkspaceLockModal = lazy(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })));
-const AdminAppLockModal = lazy(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })));
+function isDynamicImportError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('loading chunk')
+  );
+}
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  moduleKey: string
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const reloadKey = `ef_chunk_reload_${moduleKey}`;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const mod = await importer();
+        try {
+          sessionStorage.removeItem(reloadKey);
+        } catch {
+          // ignore storage errors
+        }
+        return mod;
+      } catch (err) {
+        lastError = err;
+        if (!isDynamicImportError(err) || attempt === 2) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+      }
+    }
+
+    if (typeof window !== 'undefined' && isDynamicImportError(lastError)) {
+      try {
+        const lastReload = Number(sessionStorage.getItem(reloadKey) || '0');
+        if (!lastReload || Date.now() - lastReload > 15_000) {
+          sessionStorage.setItem(reloadKey, String(Date.now()));
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+
+    throw lastError;
+  });
+}
+
+const HomePage = lazyWithRetry(() => import('./components/HomePage').then((m) => ({ default: m.HomePage })), 'HomePage');
+const AuthScreen = lazyWithRetry(() => import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen })), 'AuthScreen');
+const DashboardOverview = lazyWithRetry(() => import('./components/DashboardOverview').then((m) => ({ default: m.DashboardOverview })), 'DashboardOverview');
+const FormsList = lazyWithRetry(() => import('./components/FormsList').then((m) => ({ default: m.FormsList })), 'FormsList');
+const FormBuilder = lazyWithRetry(() => import('./components/FormBuilder').then((m) => ({ default: m.FormBuilder })), 'FormBuilder');
+const ResponsesManager = lazyWithRetry(() => import('./components/ResponsesManager').then((m) => ({ default: m.ResponsesManager })), 'ResponsesManager');
+const BulkRegistration = lazyWithRetry(() => import('./components/BulkRegistration').then((m) => ({ default: m.BulkRegistration })), 'BulkRegistration');
+const CheckInScanner = lazyWithRetry(() => import('./components/CheckInScanner').then((m) => ({ default: m.CheckInScanner })), 'CheckInScanner');
+const EmailCentre = lazyWithRetry(() => import('./components/EmailCentre').then((m) => ({ default: m.EmailCentre })), 'EmailCentre');
+const SettingsView = lazyWithRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })), 'SettingsView');
+const UsersManager = lazyWithRetry(() => import('./components/UsersManager').then((m) => ({ default: m.UsersManager })), 'UsersManager');
+const PublicForm = lazyWithRetry(() => import('./components/PublicForm').then((m) => ({ default: m.PublicForm })), 'PublicForm');
+const RegistrationPortal = lazyWithRetry(() => import('./components/RegistrationPortal').then((m) => ({ default: m.RegistrationPortal })), 'RegistrationPortal');
+const PublicHelpDesk = lazyWithRetry(() => import('./components/PublicHelpDesk').then((m) => ({ default: m.PublicHelpDesk })), 'PublicHelpDesk');
+const HelpDeskAdmin = lazyWithRetry(() => import('./components/HelpDeskAdmin').then((m) => ({ default: m.HelpDeskAdmin })), 'HelpDeskAdmin');
+const NotFoundPage = lazyWithRetry(() => import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage })), 'NotFoundPage');
+const SupportPage = lazyWithRetry(() => import('./components/SupportPage').then((m) => ({ default: m.SupportPage })), 'SupportPage');
+const UserWorkspaceLockModal = lazyWithRetry(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })), 'UserWorkspaceLockModal');
+const AdminAppLockModal = lazyWithRetry(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })), 'AdminAppLockModal');
 
 const SESSION_HINT_KEY = 'ef_session_hint';
 
@@ -77,8 +130,8 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' }> = ({ variant = 'main' }) => (
   <div className="min-h-[65vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
     <BrandLogo variant="dark" size="lg" />
-    <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
-    <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">
+    <div className="w-7 h-7 border-[2.5px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
+    <p className="text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
       {variant === 'workspace' ? 'Loading Form Workspace...' : 'Loading...'}
     </p>
   </div>
