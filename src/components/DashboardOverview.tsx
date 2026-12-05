@@ -161,48 +161,48 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
           </div>
 
-          {/* Calendar + Checkmark Artwork */}
-          <div className="hidden md:flex items-center justify-center relative w-56 h-44 shrink-0 select-none pointer-events-none">
+          {/* Floating Lime Calendar Artwork */}
+          <div className="flex items-center justify-center relative w-28 h-28 sm:w-36 sm:h-36 md:w-52 md:h-44 shrink-0 select-none group">
+            {/* Ambient Neon Lime Glow & Orbital Sweep */}
+            <div className="absolute -inset-4 bg-radial from-[#C0FD02]/25 via-transparent to-transparent rounded-full blur-xl pointer-events-none" />
             <svg
               viewBox="0 0 240 180"
-              className="absolute inset-0 w-full h-full overflow-visible"
+              className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
               aria-hidden="true"
             >
               <ellipse
                 cx="120"
-                cy="95"
+                cy="90"
                 rx="105"
                 ry="48"
-                transform="rotate(-14 120 95)"
+                transform="rotate(-14 120 90)"
                 fill="none"
                 stroke="#C0FD02"
-                strokeOpacity="0.45"
-                strokeWidth="2"
+                strokeOpacity="0.55"
+                strokeWidth="2.5"
+                strokeDasharray="4 2"
               />
+              <circle cx="215" cy="70" r="4" fill="#C0FD02" className="animate-pulse" />
             </svg>
 
-            <div className="relative w-36 h-36 rounded-3xl bg-gradient-to-b from-[#16231C] to-[#0A140F] border border-white/15 shadow-2xl p-3.5 flex flex-col justify-between -rotate-6">
-              <div className="flex justify-around -mt-6 px-3">
-                <span className="w-2.5 h-5 rounded-full bg-[#E8E8E8]/70 shadow" />
-                <span className="w-2.5 h-5 rounded-full bg-[#E8E8E8]/70 shadow" />
-              </div>
+            {/* Floating 3D Calendar Container */}
+            <div className="relative w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-2xl sm:rounded-3xl p-1 bg-gradient-to-b from-[#1E3326] via-[#102018] to-[#0A140F] border-2 border-[#C0FD02]/50 shadow-[0_0_35px_rgba(192,253,2,0.35)] -rotate-6 group-hover:rotate-0 transition-all duration-500 overflow-hidden flex items-center justify-center">
+              {/* Ambient lime highlight */}
+              <div className="absolute inset-0 bg-gradient-to-tr from-[#C0FD02]/20 via-transparent to-[#C0FD02]/10 pointer-events-none z-10" />
 
-              <div className="grid grid-cols-3 gap-2 pt-2">
-                <span className="h-5 rounded-md bg-white/10" />
-                <span className="h-5 rounded-md bg-[#C0FD02]" />
-                <span className="h-5 rounded-md bg-[#C0FD02]/50" />
-                <span className="h-5 rounded-md bg-[#C0FD02]" />
-                <span className="h-5 rounded-md bg-white/10" />
-                <span className="h-5 rounded-md bg-white/10" />
-                <span className="h-5 rounded-md bg-white/10" />
-                <span className="h-5 rounded-md bg-[#C0FD02]/70" />
-                <span className="h-5 rounded-md bg-[#C0FD02]" />
-              </div>
+              {/* Floating Calendar Image */}
+              <img
+                src="/assets/aistudio/10822d9b32624052b2f45d8558e23d3d__1__c2fdd3c9.jpg"
+                alt="Floating Calendar"
+                className="w-full h-full object-cover rounded-xl sm:rounded-2xl transition-transform duration-500 group-hover:scale-105"
+                loading="eager"
+              />
             </div>
 
-            <div className="absolute right-2 bottom-2 w-16 h-16 rounded-full bg-[#C0FD02] p-1 shadow-[0_0_25px_rgba(192,253,2,0.45)] flex items-center justify-center">
+            {/* 3D Glowing Lime Checkmark Badge */}
+            <div className="absolute -right-1 -bottom-1 sm:right-1 sm:bottom-1 md:right-2 md:bottom-2 w-10 h-10 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full bg-[#C0FD02] p-0.5 sm:p-1 shadow-[0_0_25px_rgba(192,253,2,0.65)] flex items-center justify-center z-20">
               <div className="w-full h-full rounded-full bg-[#0A140F] flex items-center justify-center border-2 border-[#C0FD02]">
-                <Check className="w-7 h-7 text-[#C0FD02] stroke-[3]" />
+                <Check className="w-5 h-5 sm:w-6 sm:h-6 md:w-7 md:h-7 text-[#C0FD02] stroke-[3]" />
               </div>
             </div>
           </div>
@@ -210,6 +210,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       </div>
 
       {!ownerId && responsesPermissionDenied && <OwnerDatabaseAuthCard compact />}
+
+
 
       {/* 4-Card KPI Stat Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

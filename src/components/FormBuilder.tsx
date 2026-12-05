@@ -479,7 +479,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-20 text-[#E8E8E8] font-sans">
+    <div className="max-w-5xl mx-auto space-y-6 pb-20 text-gray-900 font-sans">
       <input
         type="file"
         ref={galleryInputRef}
@@ -497,18 +497,18 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       />
 
       {/* Top Builder Control Header */}
-      <div className="bg-[#0F1B15] rounded-3xl p-4 sm:p-5 border border-white/10 shadow-xl flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white rounded-3xl p-4 sm:p-5 border border-gray-200 shadow-xl flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="w-3.5 h-3.5 rounded-full bg-[#C0FD02] shrink-0" />
+          <span className="w-3.5 h-3.5 rounded-full bg-[#A3E635] shrink-0" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-black text-[#E8E8E8] leading-tight truncate max-w-xs sm:max-w-md">
+              <h2 className="text-base sm:text-lg font-black text-gray-900 leading-tight truncate max-w-xs sm:max-w-md">
                 {form.title || 'Untitled Form'}
               </h2>
               <span
                 className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-full shrink-0 border ${
                   form.status === 'published'
-                    ? 'bg-[#C0FD02] text-black border-[#C0FD02]'
+                    ? 'bg-[#A3E635] text-black border-lime-400'
                     : form.status === 'draft'
                     ? 'bg-amber-300 text-black border-amber-400'
                     : form.status === 'closed'
@@ -519,27 +519,27 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 {form.status === 'draft' ? 'Unpublished' : form.status}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-xs text-[#E8E8E8]/60 mt-0.5">
-              <span className="font-mono text-[#C0FD02] font-semibold">/f/{form.slug}</span>
+            <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
+              <span className="font-mono text-lime-700 font-semibold">/f/{form.slug}</span>
               <span>•</span>
               {saveStatus === 'saving' && (
-                <span className="inline-flex items-center gap-1 text-[#C0FD02] font-bold">
+                <span className="inline-flex items-center gap-1 text-lime-700 font-bold">
                   <RefreshCw className="w-3 h-3 animate-spin" /> Saving changes...
                 </span>
               )}
               {saveStatus === 'saved' && (
-                <span className="inline-flex items-center gap-1 text-[#C0FD02] font-bold">
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Saved {lastSavedTimestamp ? `at ${lastSavedTimestamp}` : 'successfully'}
                 </span>
               )}
               {saveStatus === 'dirty' && (
-                <span className="inline-flex items-center gap-1.5 text-[#E8E8E8]/85 font-bold">
-                  <span className="w-2 h-2 rounded-full bg-[#C0FD02]" /> Unsaved changes
+                <span className="inline-flex items-center gap-1.5 text-amber-700 font-bold">
+                  <span className="w-2 h-2 rounded-full bg-amber-500" /> Unsaved changes
                 </span>
               )}
               {saveStatus === 'error' && (
-                <span className="inline-flex items-center gap-1 text-red-400 font-bold">
+                <span className="inline-flex items-center gap-1 text-red-600 font-bold">
                   <AlertCircle className="w-3.5 h-3.5" /> Save failed (Retry)
                 </span>
               )}

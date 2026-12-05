@@ -18,11 +18,13 @@ import {
   scrubLegacyCredentialStorage,
 } from './services/db';
 import { Navbar } from './components/Navbar';
-import { BrandLogo } from './components/BrandLogo';
 import { AnimatedBottomNav } from './components/AnimatedBottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ShieldAlert, LogOut } from 'lucide-react';
+import { HomePage } from './components/HomePage';
+import { AuthScreen } from './components/AuthScreen';
+import { DashboardOverview } from './components/DashboardOverview';
 
 function isDynamicImportError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
@@ -76,10 +78,6 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
     throw lastError;
   });
 }
-
-const HomePage = lazyWithRetry(() => import('./components/HomePage').then((m) => ({ default: m.HomePage })), 'HomePage');
-const AuthScreen = lazyWithRetry(() => import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen })), 'AuthScreen');
-const DashboardOverview = lazyWithRetry(() => import('./components/DashboardOverview').then((m) => ({ default: m.DashboardOverview })), 'DashboardOverview');
 const FormsList = lazyWithRetry(() => import('./components/FormsList').then((m) => ({ default: m.FormsList })), 'FormsList');
 const FormBuilder = lazyWithRetry(() => import('./components/FormBuilder').then((m) => ({ default: m.FormBuilder })), 'FormBuilder');
 const ResponsesManager = lazyWithRetry(() => import('./components/ResponsesManager').then((m) => ({ default: m.ResponsesManager })), 'ResponsesManager');
@@ -96,6 +94,26 @@ const NotFoundPage = lazyWithRetry(() => import('./components/NotFoundPage').the
 const SupportPage = lazyWithRetry(() => import('./components/SupportPage').then((m) => ({ default: m.SupportPage })), 'SupportPage');
 const UserWorkspaceLockModal = lazyWithRetry(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })), 'UserWorkspaceLockModal');
 const AdminAppLockModal = lazyWithRetry(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })), 'AdminAppLockModal');
+
+function preloadWorkspaceModules(): void {
+  if (typeof window === 'undefined') return;
+  const prefetch = () => {
+    void import('./components/FormsList');
+    void import('./components/FormBuilder');
+    void import('./components/ResponsesManager');
+    void import('./components/BulkRegistration');
+    void import('./components/CheckInScanner');
+    void import('./components/EmailCentre');
+    void import('./components/SettingsView');
+    void import('./components/UsersManager');
+    void import('./components/SupportPage');
+  };
+  if ('requestIdleCallback' in window) {
+    (window as any).requestIdleCallback(prefetch, { timeout: 2500 });
+  } else {
+    setTimeout(prefetch, 800);
+  }
+}
 
 const SESSION_HINT_KEY = 'ef_session_hint';
 
@@ -127,12 +145,11 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   }
 }
 
-const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' }> = ({ variant = 'main' }) => (
-  <div className="min-h-[65vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
-    <BrandLogo variant="dark" size="lg" />
-    <div className="w-7 h-7 border-[2.5px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
-    <p className="text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
-      {variant === 'workspace' ? 'Loading Form Workspace...' : 'Loading...'}
+const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' }> = () => (
+  <div className="min-h-[60vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
+    <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
+    <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">
+      Loading Form Workspace...
     </p>
   </div>
 );
@@ -420,7 +437,7 @@ function AppContent() {
         const headers: Record<string, string> = {};
         const memToken = getAdminMemoryToken();
         if (memToken) headers['x-admin-token'] = memToken;
-        const res = await fetchWithTimeout('/api/admin/session', { headers, credentials: 'include' }, 4500);
+        const res = await fetchWithTimeout('/api/admin/session', { headers, credentials: 'include' }, 2500);
         const rawText = await res.text();
         let data: any = null;
         try {
@@ -485,21 +502,23 @@ function AppContent() {
           });
         }
       } else {
-        // Check HttpOnly server session cookie for email/password accounts
+        // Fast-path: only check HttpOnly server session cookie if user previously logged in
         let restoredUser: UserAccount | null = null;
-        try {
-          const res = await fetchWithTimeout('/api/auth/session', { credentials: 'include' }, 4500);
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.authenticated && data.user) {
-              if (data.userToken) {
-                setUserMemoryToken(data.userToken);
+        if (readSessionHint() || unauthView !== 'home') {
+          try {
+            const res = await fetchWithTimeout('/api/auth/session', { credentials: 'include' }, 2500);
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.authenticated && data.user) {
+                if (data.userToken) {
+                  setUserMemoryToken(data.userToken);
+                }
+                restoredUser = data.user as UserAccount;
               }
-              restoredUser = data.user as UserAccount;
             }
+          } catch {
+            // ignore timeout or offline error
           }
-        } catch {
-          // ignore timeout or offline error
         }
 
         if (restoredUser && restoredUser.uid) {
@@ -525,6 +544,13 @@ function AppContent() {
       unsubAuth();
     };
   }, []);
+
+  // Preload workspace modules in background once authenticated or admin unlocked
+  useEffect(() => {
+    if (authUser || (isUniversalAdminRoute && isAdminUnlocked)) {
+      preloadWorkspaceModules();
+    }
+  }, [authUser?.uid, isUniversalAdminRoute, isAdminUnlocked]);
 
   // Subscribe to real-time user account status updates (suspension enforcement)
   useEffect(() => {
@@ -955,10 +981,9 @@ function AppContent() {
   // =========================================================================
   if (isUniversalAdminRoute && !adminSessionChecked) {
     return (
-      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
-        <BrandLogo variant="dark" size="lg" />
-        <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading Form Workspace...</p>
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
+        <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
+        <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">Loading Form Workspace...</p>
       </div>
     );
   }
@@ -984,10 +1009,9 @@ function AppContent() {
     const shouldHoldForSessionCheck = !authReady && (readSessionHint() || unauthView !== 'home');
     if (shouldHoldForSessionCheck) {
       return (
-        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-4">
-          <BrandLogo variant="dark" size="lg" />
-          <div className="w-9 h-9 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-bold text-[#E8E8E8]/80 tracking-wide">Loading Form Workspace...</p>
+        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
+          <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
+          <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">Loading Form Workspace...</p>
         </div>
       );
     }
