@@ -589,6 +589,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       setResponses(r);
     }, undefined, ownerId);
 
+    const unsubLogs = dbService.subscribeEmailLogs((l) => {
+      setEmailLogs(l);
+    }, ownerId);
+
     Promise.all([
       dbService.getEmailLogs(ownerId),
       dbService.getSMTPSettings(smtpOwnerId),
@@ -605,6 +609,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     return () => {
       unsubForms();
       unsubResponses();
+      unsubLogs();
     };
   }, [initialFormId, initialTemplate, ownerId, smtpOwnerId, isUniversalAdmin]);
 
@@ -943,6 +948,88 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       showToast(errorMsg, 'error');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleRetryFailedEmails = async () => {
+    const failedLogs = emailLogs.filter((l) => normalizeEmailStatus(l.status) === 'FAILED');
+    if (failedLogs.length === 0) {
+      showToast('No failed email transmissions to retry.', 'info');
+      return;
+    }
+
+    setAutoSending(true);
+    setStatusMessage(null);
+    showToast(`Retrying ${failedLogs.length} failed email(s)...`, 'info');
+
+    let successCount = 0;
+    let failedCount = 0;
+
+    for (const log of failedLogs) {
+      const recipient = log.recipientEmail;
+      if (!recipient) continue;
+
+      try {
+        const authHeaders = await getAuthHeaders();
+        const resolvedOwner = log.ownerId || ownerId || smtpOwnerId || 'admin-1';
+        const res = await fetch('/api/send-email', {
+          method: 'POST',
+          headers: authHeaders,
+          credentials: 'include',
+          body: JSON.stringify({
+            formId: log.formId || selectedFormId || undefined,
+            formTitle: log.formTitle || 'Event Notification',
+            ownerId: resolvedOwner,
+            recipientType: 'single',
+            allowBackgroundRetry: true,
+            ...(smtpSettings.user
+              ? {
+                  host: smtpSettings.host,
+                  port: smtpSettings.port,
+                  user: smtpSettings.user,
+                  ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
+                  fromEmail: smtpSettings.fromEmail,
+                  fromName: smtpSettings.fromName,
+                }
+              : {}),
+            to: recipient,
+            subject: log.subject || 'Event Registration Notification',
+            text: `Retrying delivery for: ${log.subject}`,
+            html: `<div style="font-family:sans-serif;padding:20px;"><h2>${log.subject}</h2><p>This is a retried delivery of your previous event notification.</p></div>`,
+          }),
+        });
+
+        const data = await parseApiJson(res);
+        if ((res.ok || res.status === 202) && data?.success) {
+          successCount++;
+          await dbService.addEmailLog(
+            {
+              ...log,
+              status: 'SENT',
+              sentAt: new Date().toISOString(),
+              errorMessage: undefined,
+              smtpResponse: data.smtpResponse || 'Retried successfully and accepted by SMTP server.',
+            },
+            resolvedOwner
+          );
+        } else {
+          failedCount++;
+        }
+      } catch {
+        failedCount++;
+      }
+    }
+
+    setAutoSending(false);
+    const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+    setEmailLogs(refreshed);
+
+    if (successCount > 0 && failedCount === 0) {
+      showToast(`Successfully retried and delivered ${successCount} failed email(s)!`, 'success');
+    } else if (successCount > 0) {
+      showToast(`Retried batch: ${successCount} succeeded, ${failedCount} still failed.`, 'info');
+    } else {
+      showToast('Retry attempt failed. Please check your SMTP credentials in Settings.', 'error');
     }
   };
 
@@ -1759,29 +1846,34 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             </div>
 
             {failedLogs.length > 0 && (
-              <div className="bg-rose-50 border border-rose-200 p-4 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-rose-950 text-xs">
+              <div className="bg-rose-50 border border-rose-200 p-4 sm:p-5 rounded-3xl flex flex-col gap-4 text-rose-950 text-xs shadow-sm">
                 <div className="flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                   <div>
-                    <strong className="font-bold text-sm block text-rose-900">
+                    <strong className="font-black text-sm block text-rose-900 tracking-tight">
                       {failedLogs.length} Failed Transmission(s) Detected
                     </strong>
-                    <span className="opacity-90">
+                    <span className="opacity-90 leading-relaxed mt-0.5 block">
                       Some messages were rejected by recipient mail servers or encountered SMTP errors. Retry failed emails or cancel/dismiss notifications.
                     </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-rose-200/60">
                   <button
                     type="button"
-                    onClick={() => {
-                      showToast(`Retrying ${failedLogs.length} failed message(s)...`, 'info');
-                      handleAutoPredictAndSend();
-                    }}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer"
+                    onClick={handleRetryFailedEmails}
+                    disabled={autoSending}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black text-xs rounded-xl shadow-xs transition cursor-pointer"
                   >
-                    ⚡ Retry Failed Emails
+                    {autoSending ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        Retrying...
+                      </>
+                    ) : (
+                      <>⚡ Retry Failed Emails</>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -1790,7 +1882,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       setEmailLogs(remaining);
                       showToast('Failed transmission notifications cleared.', 'success');
                     }}
-                    className="px-3 py-2 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold rounded-xl text-xs shadow-xs transition cursor-pointer"
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
                   >
                     Cancel / Dismiss
                   </button>
