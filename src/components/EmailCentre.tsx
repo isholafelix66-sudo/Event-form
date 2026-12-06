@@ -1767,31 +1767,34 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                       {failedLogs.length} Failed Transmission(s) Detected
                     </strong>
                     <span className="opacity-90">
-                      Some messages were rejected by recipient mail servers or encountered SMTP errors. Review your SMTP settings and failure details below.
+                      Some messages were rejected by recipient mail servers or encountered SMTP errors. Retry failed emails or cancel/dismiss notifications.
                     </span>
                   </div>
                 </div>
 
-                {isUniversalAdmin ? (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
-                      showToast(`Re-enqueuing ${failedLogs.length} failed message(s)...`, 'info');
+                      showToast(`Retrying ${failedLogs.length} failed message(s)...`, 'info');
                       handleAutoPredictAndSend();
                     }}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-xs transition cursor-pointer"
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer"
                   >
-                    ⚡ Retry Failed Batch
+                    ⚡ Retry Failed Emails
                   </button>
-                ) : (
                   <button
                     type="button"
-                    onClick={() => setActiveTab('smtp')}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-xs transition cursor-pointer"
+                    onClick={() => {
+                      const remaining = emailLogs.filter((l) => normalizeEmailStatus(l.status) !== 'FAILED');
+                      setEmailLogs(remaining);
+                      showToast('Failed transmission notifications cleared.', 'success');
+                    }}
+                    className="px-3 py-2 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold rounded-xl text-xs shadow-xs transition cursor-pointer"
                   >
-                    Check SMTP Settings
+                    Cancel / Dismiss
                   </button>
-                )}
+                </div>
               </div>
             )}
 

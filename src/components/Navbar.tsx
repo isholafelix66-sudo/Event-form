@@ -24,6 +24,7 @@ import {
   Bell,
   Megaphone,
   User as UserIcon,
+  Trash2,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
@@ -45,6 +46,7 @@ interface NavbarProps {
   hasUserLockPin?: boolean;
   onLockWorkspace?: () => void;
   onSignOut?: () => void;
+  onDeleteAccount?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -64,6 +66,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   hasUserLockPin = false,
   onLockWorkspace,
   onSignOut,
+  onDeleteAccount,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -670,6 +673,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                   >
                     <LogOut className="w-3.5 h-3.5 text-[#C0FD02]" />
                     Sign Out
+                  </button>
+                )}
+
+                {!isUniversalAdmin && !isRoleRestricted && onDeleteAccount && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDeleteAccount();
+                    }}
+                    className="w-full py-2.5 px-4 bg-[#C0FD02] hover:bg-[#b0e802] text-[#0A140F] rounded-xl text-xs font-black transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-[#0A140F]" />
+                    Delete Account
                   </button>
                 )}
 

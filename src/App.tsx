@@ -148,31 +148,19 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' | 'form' }> = ({ variant = 'workspace' }) => {
   if (variant === 'form') {
     return (
-      <div className="min-h-screen bg-[#F6F8F3] py-7 px-4 font-sans text-[#141B16]">
-        <div className="max-w-2xl mx-auto">
-          <div className="flex items-center justify-center mb-5">
-            <div className="inline-flex items-center gap-2.5 px-4.5 py-2 rounded-full bg-white border border-[#DDE6D5] shadow-xs">
-              <div className="w-3.5 h-3.5 border-2 border-lime-200 border-t-lime-800 rounded-full animate-spin" />
-              <span className="font-display text-[13px] font-bold tracking-tight text-[#1F2D21]">
-                Loading Form Details
-              </span>
-            </div>
+      <div className="min-h-screen bg-[#0A140F] py-12 px-4 font-sans text-[#E8E8E8]">
+        <div className="max-w-xl mx-auto text-center space-y-6">
+          <div className="inline-flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-[#0F1B15] border border-[#C0FD02]/30 shadow-xl">
+            <div className="w-4 h-4 border-2 border-[#C0FD02]/30 border-t-[#C0FD02] rounded-full animate-spin" />
+            <span className="font-sans font-black text-xs uppercase tracking-wider text-[#C0FD02]">
+              Loading Form Securely...
+            </span>
           </div>
-          <div className="bg-white rounded-3xl border border-[#E3EAD9] shadow-xs overflow-hidden mb-4">
-            <div className="ef-form-shimmer h-44 w-full" />
-            <div className="p-7 space-y-3">
-              <div className="ef-form-shimmer w-32 h-5 rounded-full" />
-              <div className="ef-form-shimmer w-3/4 h-7 rounded-xl" />
-              <div className="ef-form-shimmer w-11/12 h-3.5 rounded-lg" />
-              <div className="ef-form-shimmer w-3/5 h-3.5 rounded-lg" />
-            </div>
+          <div className="bg-[#0F1B15] rounded-3xl border border-white/10 p-8 space-y-4">
+            <div className="w-24 h-5 rounded-full bg-white/10 animate-pulse mx-auto" />
+            <div className="w-3/4 h-8 rounded-xl bg-white/10 animate-pulse mx-auto" />
+            <div className="w-full h-4 rounded-lg bg-white/10 animate-pulse" />
           </div>
-          {[1, 2].map((i) => (
-            <div key={i} className="bg-white rounded-3xl p-6 border border-[#E6ECE0] space-y-3 mb-3">
-              <div className="ef-form-shimmer w-2/5 h-4 rounded-lg" />
-              <div className="ef-form-shimmer w-full h-11 rounded-2xl" />
-            </div>
-          ))}
         </div>
       </div>
     );
@@ -180,9 +168,9 @@ const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' | 'form' }> = ({ 
   if (variant === 'main') {
     return (
       <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex items-center justify-center p-6">
-        <div className="flex items-center gap-3">
-          <div className="w-5 h-5 border-2 border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
-          <span className="font-display text-sm font-bold tracking-tight text-[#E8E8E8]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-6 h-6 border-2 border-[#C0FD02]/30 border-t-[#C0FD02] rounded-full animate-spin" />
+          <span className="font-sans font-black text-sm tracking-tight text-[#E8E8E8]">
             Event<span className="text-[#C0FD02]">Form</span>
           </span>
         </div>
@@ -191,9 +179,9 @@ const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' | 'form' }> = ({ 
   }
   return (
     <div className="min-h-[45vh] bg-transparent text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3">
-      <div className="w-7 h-7 border-[3px] border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
-      <p className="font-display text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
-        Loading Section...
+      <div className="w-6 h-6 border-[3px] border-[#C0FD02]/30 border-t-[#C0FD02] rounded-full animate-spin" />
+      <p className="font-sans font-black text-xs text-[#E8E8E8]/70 tracking-wider uppercase">
+        Loading Workspace...
       </p>
     </div>
   );
@@ -255,6 +243,10 @@ function AppContent() {
     }
     return null;
   });
+
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+  const [deleteConfirmEmailInput, setDeleteConfirmEmailInput] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const [publicFormSlug, setPublicFormSlug] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -1229,7 +1221,75 @@ function AppContent() {
         hasUserLockPin={hasUserLockPin}
         onLockWorkspace={handleLockWorkspace}
         onSignOut={handleSignOut}
+        onDeleteAccount={() => {
+          setDeleteConfirmEmailInput('');
+          setShowDeleteAccountModal(true);
+        }}
       />
+
+      {showDeleteAccountModal && !isUniversalAdmin && workspaceOwnerId && workspaceOwnerId !== 'admin-1' && (
+        <div className="fixed inset-0 z-[90] bg-[#0A140F]/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirm Account Deletion">
+          <div className="bg-[#0F1B15] border border-red-500/40 rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4 text-[#E8E8E8]">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-sans font-black text-base text-white">Permanently Delete Account?</h4>
+                <p className="text-xs text-[#E8E8E8]/70 mt-1 leading-relaxed">
+                  This permanently erases your account (<strong className="text-white">{workspaceOwnerEmail}</strong>), published forms, attendee records, and SMTP credentials.
+                </p>
+              </div>
+            </div>
+            <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-3 text-[11px] text-red-200">
+              To confirm, enter your account email address: <strong className="font-mono select-all text-white">{workspaceOwnerEmail}</strong>
+            </div>
+            <input
+              type="email"
+              value={deleteConfirmEmailInput}
+              onChange={(e) => setDeleteConfirmEmailInput(e.target.value)}
+              placeholder={workspaceOwnerEmail}
+              autoFocus
+              className="w-full px-4 py-2.5 text-xs bg-[#0A140F] border border-white/15 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#C0FD02] text-white"
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteAccountModal(false)}
+                className="px-4 py-2 bg-white/10 hover:bg-white/15 text-[#E8E8E8] text-xs font-bold rounded-xl transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount || deleteConfirmEmailInput.trim().toLowerCase() !== workspaceOwnerEmail.trim().toLowerCase()}
+                onClick={async () => {
+                  if (!workspaceOwnerId) return;
+                  setDeletingAccount(true);
+                  try {
+                    await dbService.deleteOwnAccount({
+                      uid: workspaceOwnerId,
+                      email: workspaceOwnerEmail,
+                      confirmEmail: deleteConfirmEmailInput.trim(),
+                    });
+                    setShowDeleteAccountModal(false);
+                    showToast('Your account and workspace data have been permanently deleted.', 'info');
+                    await handleSignOut();
+                  } catch (err: any) {
+                    showToast(err?.message || 'Could not delete account.', 'error');
+                  } finally {
+                    setDeletingAccount(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-45 text-white text-xs font-black rounded-xl transition cursor-pointer"
+              >
+                <span>{deletingAccount ? 'Deleting Account...' : 'Delete Permanently'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-12">
         <ErrorBoundary>
