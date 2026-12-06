@@ -2598,6 +2598,9 @@ class DatabaseService {
     };
     const mergeLog = (incoming: EmailLog) => {
       if (!incoming?.id) return;
+      if (ownerId && ownerId !== 'admin-1' && incoming.ownerId && incoming.ownerId !== ownerId && incoming.ownerId !== 'admin-1') {
+        return;
+      }
       const prev = merged.get(incoming.id);
       if (!prev) {
         merged.set(incoming.id, incoming);
@@ -2627,18 +2630,13 @@ class DatabaseService {
     }
 
     try {
-      const q = ownerId
-        ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
-        : collection(db, 'email_logs');
-      const snap = await getDocs(q);
+      const snap = await getDocs(collection(db, 'email_logs'));
       snap.docs.forEach((d) => mergeLog(d.data() as EmailLog));
     } catch {
       // ignore if Firestore blocked or offline
     }
 
-    if (merged.size === 0) {
-      return this.getScopedEmailLogs(ownerId);
-    }
+    this.getScopedEmailLogs(ownerId).forEach((l) => mergeLog(l));
 
     const list = Array.from(merged.values()).sort(
       (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
