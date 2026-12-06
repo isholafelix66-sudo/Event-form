@@ -127,8 +127,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     };
   }, [selectedUser]);
 
-  const loadAllData = async () => {
-    setLoading(true);
+  const loadAllData = async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const [overview, allNotifications] = await Promise.all([
         dbService.getAdminOverview(),
@@ -140,16 +142,36 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setActivities(overview.activities);
       setVisits(overview.visits);
       setNotifications(allNotifications);
+      setSelectedUser((prev) => {
+        if (!prev) return null;
+        return (
+          overview.users.find(
+            (u) =>
+              u.uid === prev.uid ||
+              (prev.email && u.email?.toLowerCase() === prev.email.toLowerCase())
+          ) || prev
+        );
+      });
     } catch (err) {
       console.error('Failed to load Universal Admin overview:', err);
-      showToast('Failed to load Universal Admin overview data', 'error');
+      if (!silent) {
+        showToast('Failed to load Universal Admin overview data', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    loadAllData();
+    void loadAllData(false);
+    const unsub = dbService.subscribeAdminOverview(() => {
+      void loadAllData(true);
+    });
+    return () => {
+      unsub();
+    };
   }, []);
 
   const handleToggleSuspend = async (user: UserAccount) => {
@@ -506,7 +528,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           </button>
 
           <button
-            onClick={loadAllData}
+            onClick={() => void loadAllData(false)}
             className="px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" /> Refresh All Data
@@ -1472,17 +1494,15 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                     Organization: <strong className="text-white">{selectedUser.organizationName || 'Personal Workspace'}</strong> • Status:{' '}
                     <span className="uppercase font-bold text-[#A3E635]">{selectedUser.status}</span> • Workspace Lock:{' '}
                     <strong className="text-white">{selectedUser.lockEnabled ? 'Enabled' : 'Disabled'}</strong>
-                    {typeof selectedUser.smtpConfigured === 'boolean' && (
-                      <span>
-                        {' '}
-                        • SMTP:{' '}
-                        <strong className={selectedUser.smtpConfigured ? 'text-[#A3E635]' : 'text-amber-400'}>
-                          {selectedUser.smtpConfigured
-                            ? `Configured (${selectedUser.smtpEmail || 'Verified'})`
-                            : 'Not Configured'}
-                        </strong>
-                      </span>
-                    )}
+                    <span>
+                      {' '}
+                      • SMTP:{' '}
+                      <strong className={selectedUser.smtpConfigured ? 'text-[#A3E635]' : 'text-amber-400'}>
+                        {selectedUser.smtpConfigured
+                          ? `Configured (${selectedUser.smtpEmail || 'Verified'})`
+                          : 'Not Configured'}
+                      </strong>
+                    </span>
                   </div>
                 </div>
               </div>

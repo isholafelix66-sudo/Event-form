@@ -286,18 +286,24 @@ export const PublicForm: React.FC<PublicFormProps> = ({
 
         // Automatically dispatch official registration pass email using the event owner's encrypted SMTP configuration
         if (res.response.email && !isPreview) {
-          fetch('/api/send-email', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              formId: form.id,
-              ownerId: form.ownerId || 'admin-1',
-              to: res.response.email,
-              subject: `Official Event Registration Pass: ${form.title}`,
-              html: (() => {
-                const emailBg = '#0D110E';
-                const emailHeaderAccent = '#A3E635';
-                return `
+          try {
+            const emailRes = await fetch('/api/send-email', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                formId: form.id,
+                formTitle: form.title,
+                ...(form.ownerId ? { ownerId: form.ownerId } : {}),
+                isRegistrationConfirmation: true,
+                allowBackgroundRetry: true,
+                recipientType: 'single',
+                idempotencyKey: `reg-${res.response.id}`,
+                to: res.response.email,
+                subject: `Official Event Registration Pass: ${form.title}`,
+                html: (() => {
+                  const emailBg = '#0D110E';
+                  const emailHeaderAccent = '#A3E635';
+                  return `
                 <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
                   <div style="background-color: ${emailBg}; padding: 22px; border-radius: 12px; border-top: 4px solid ${emailHeaderAccent}; color: #ffffff; text-align: center;">
                     <h2 style="margin: 0; font-size: 20px; font-weight: bold; color: #ffffff;">${form.title}</h2>
@@ -320,9 +326,19 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                   </div>
                 </div>
               `;
-              })(),
-            }),
-          }).catch((err) => console.warn('Automated pass email notice:', err));
+                })(),
+              }),
+            });
+            const emailData = await emailRes.json().catch(() => ({}));
+            if (!emailRes.ok || emailData?.status === 'FAILED') {
+              console.warn(
+                'Confirmation email failed (recorded as FAILED for organizer):',
+                emailData?.error || emailRes.status
+              );
+            }
+          } catch (emailErr) {
+            console.warn('Automated pass email notice:', emailErr);
+          }
         }
       } else {
         showToast('Found your existing registration pass.', 'info');
@@ -343,12 +359,16 @@ export const PublicForm: React.FC<PublicFormProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Ultra-fast shimmer skeleton loading state
+  // Ultra-fast shimmer skeleton loading state (sole loader for public form details)
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F8FAF6] py-6 px-4 font-sans animate-pulse">
+      <div className="min-h-screen bg-[#F8FAF6] py-6 px-4 font-sans">
         <div className="max-w-2xl mx-auto space-y-4">
-          <div className="bg-white rounded-3xl shadow-sm border border-lime-200/80 overflow-hidden">
+          <div className="flex items-center justify-center gap-2 text-xs font-bold text-lime-900/80 uppercase tracking-wider py-1">
+            <div className="w-3.5 h-3.5 border-2 border-lime-600 border-t-transparent rounded-full animate-spin" />
+            <span>Loading Form Details...</span>
+          </div>
+          <div className="bg-white rounded-3xl shadow-sm border border-lime-200/80 overflow-hidden animate-pulse">
             <div className="h-44 bg-gradient-to-r from-gray-200 via-lime-100/80 to-gray-200 w-full" />
             <div className="p-6 sm:p-8 space-y-4">
               <div className="flex items-center gap-2">
@@ -363,7 +383,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
             </div>
           </div>
           {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-white rounded-3xl p-6 border border-gray-200 space-y-3">
+            <div key={i} className="bg-white rounded-3xl p-6 border border-gray-200 space-y-3 animate-pulse">
               <div className="w-1/2 h-5 bg-slate-200 rounded-lg" />
               <div className="w-full h-11 bg-slate-100 rounded-2xl" />
             </div>

@@ -9,6 +9,8 @@ import {
   ServerStoreManager,
   ServerUserRecord,
   ServerGlobalNotification,
+  ServerQueuedEmail,
+  QueueEmailStatus,
   INITIAL_ADMIN_PASSCODE_HASH,
   hashSecretScrypt,
   verifySecretScrypt,
@@ -258,7 +260,12 @@ const VAULT_FILE_CANDIDATES = [
 
 const memorySmtpVault = new Map<string, StoredSmtpRecord>();
 
-function loadVaultFromDisk(): void {
+function isSmtpRecordActive(record: StoredSmtpRecord | null | undefined): boolean {
+  return Boolean(record && record.enabled !== false && record.user && record.passEncrypted);
+}
+
+function hydrateSmtpVault(): void {
+  // 1. Load disk vault mirror first
   for (const filePath of VAULT_FILE_CANDIDATES) {
     try {
       if (fs.existsSync(filePath)) {
@@ -274,6 +281,44 @@ function loadVaultFromDisk(): void {
       // ignore disk read errors
     }
   }
+
+  // 2. Authoritative overlay from encrypted serverStore.platformData.smtpConfigs
+  if (!serverStore.platformData.smtpConfigs) {
+    serverStore.platformData.smtpConfigs = {};
+  }
+  if (!serverStore.platformData.smtpRemovedAt) {
+    serverStore.platformData.smtpRemovedAt = {};
+  }
+
+  for (const [ownerId, rec] of Object.entries(serverStore.platformData.smtpConfigs)) {
+    if (rec && typeof rec === 'object') {
+      memorySmtpVault.set(ownerId, rec as StoredSmtpRecord);
+    }
+  }
+
+  // Respect explicit removal timestamps so deleted configs aren't resurrected from stale disk vault
+  for (const [ownerId, removedAt] of Object.entries(serverStore.platformData.smtpRemovedAt)) {
+    const existingDisk = memorySmtpVault.get(ownerId);
+    if (existingDisk) {
+      const existingTs = new Date(existingDisk.updatedAt || 0).getTime();
+      const removedTs = new Date(removedAt || 0).getTime();
+      if (!existingTs || removedTs >= existingTs) {
+        memorySmtpVault.delete(ownerId);
+      }
+    }
+  }
+
+  // Sync back any active legacy vault records into serverStore.platformData.smtpConfigs
+  let storeChanged = false;
+  for (const [ownerId, rec] of memorySmtpVault.entries()) {
+    if (!serverStore.platformData.smtpConfigs[ownerId] && isSmtpRecordActive(rec)) {
+      serverStore.platformData.smtpConfigs[ownerId] = rec;
+      storeChanged = true;
+    }
+  }
+  if (storeChanged) {
+    serverStore.persistPlatformData();
+  }
 }
 
 function persistVaultToDisk(): void {
@@ -288,7 +333,7 @@ function persistVaultToDisk(): void {
   }
 }
 
-loadVaultFromDisk();
+hydrateSmtpVault();
 
 function normalizeSmtpPassword(host: string, rawPass: string): string {
   const trimmed = (rawPass || '').trim();
@@ -300,9 +345,13 @@ function normalizeSmtpPassword(host: string, rawPass: string): string {
   return trimmed;
 }
 
-function getSmtpFirestoreDocUrl(ownerId: string): string {
+function getFirestoreDocUrl(collectionPath: string, docId: string): string {
   const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/smtp_configs/${encodeURIComponent(ownerId)}`;
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${collectionPath}/${encodeURIComponent(docId)}`;
+}
+
+function getSmtpFirestoreDocUrl(ownerId: string): string {
+  return getFirestoreDocUrl('smtp_configs', ownerId);
 }
 
 async function readSmtpViaCallerToken(ownerId: string, firebaseIdToken: string): Promise<StoredSmtpRecord | null> {
@@ -326,6 +375,25 @@ async function readSmtpViaCallerToken(ownerId: string, firebaseIdToken: string):
       fromEmail: (f.fromEmail?.stringValue || f.user?.stringValue || '').trim(),
       enabled: f.enabled?.booleanValue ?? true,
       updatedAt: f.updatedAt?.stringValue || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readPublicFormOwnerViaRest(formId: string): Promise<{ ownerId: string; status: string } | null> {
+  if (!formId) return null;
+  try {
+    const resp = await fetch(getFirestoreDocUrl('forms', formId), {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!resp.ok) return null;
+    const docJson = (await resp.json()) as { fields?: Record<string, any> };
+    const f = docJson?.fields;
+    if (!f?.ownerId?.stringValue) return null;
+    return {
+      ownerId: String(f.ownerId.stringValue),
+      status: String(f.status?.stringValue || ''),
     };
   } catch {
     return null;
@@ -363,9 +431,97 @@ async function writeSmtpViaCallerToken(record: StoredSmtpRecord, firebaseIdToken
   }
 }
 
+async function deleteSmtpViaCallerToken(ownerId: string, firebaseIdToken: string): Promise<boolean> {
+  if (!firebaseIdToken || !ownerId) return false;
+  try {
+    const resp = await fetch(getSmtpFirestoreDocUrl(ownerId), {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${firebaseIdToken}`,
+      },
+      signal: AbortSignal.timeout(3500),
+    });
+    return resp.ok || resp.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+async function syncUserSmtpMetadataEverywhere(
+  ownerId: string,
+  smtpConfigured: boolean,
+  smtpEmail: string,
+  updatedAt: string,
+  firebaseIdToken?: string
+): Promise<void> {
+  const cleanOwnerId = ownerId.trim();
+  if (!cleanOwnerId) return;
+
+  if (serverStore.platformData.users[cleanOwnerId]) {
+    serverStore.platformData.users[cleanOwnerId].smtpConfigured = smtpConfigured;
+    serverStore.platformData.users[cleanOwnerId].smtpEmail = smtpEmail;
+    serverStore.platformData.users[cleanOwnerId].updatedAt = updatedAt;
+    serverStore.persistPlatformData();
+  }
+
+  let fsSynced = false;
+  const { adminDb } = await getAdminServices();
+  if (adminDb) {
+    try {
+      await adminDb.collection('users').doc(cleanOwnerId).set(
+        {
+          smtpConfigured,
+          smtpEmail,
+          updatedAt,
+        },
+        { merge: true }
+      );
+      fsSynced = true;
+    } catch {
+      // Starter Tier IAM fallback below
+    }
+  }
+
+  if (!fsSynced && firebaseIdToken) {
+    try {
+      const url = `${getFirestoreDocUrl('users', cleanOwnerId)}?updateMask.fieldPaths=smtpConfigured&updateMask.fieldPaths=smtpEmail&updateMask.fieldPaths=updatedAt`;
+      await fetch(url, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${firebaseIdToken}`,
+        },
+        body: JSON.stringify({
+          fields: {
+            smtpConfigured: { booleanValue: smtpConfigured },
+            smtpEmail: { stringValue: smtpEmail },
+            updatedAt: { stringValue: updatedAt },
+          },
+        }),
+        signal: AbortSignal.timeout(3500),
+      });
+    } catch {
+      // Non-blocking fallback
+    }
+  }
+}
+
+function wasSmtpRemovedAfter(ownerId: string, recordUpdatedAt?: string): boolean {
+  const removedAt = serverStore.platformData.smtpRemovedAt?.[ownerId];
+  if (!removedAt) return false;
+  if (!recordUpdatedAt) return true;
+  return new Date(removedAt).getTime() >= new Date(recordUpdatedAt).getTime();
+}
+
 async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Promise<StoredSmtpRecord | null> {
   const cleanOwnerId = (ownerId || 'admin-1').trim();
-  const cached = memorySmtpVault.get(cleanOwnerId);
+  const storeRecord = serverStore.platformData.smtpConfigs?.[cleanOwnerId] as StoredSmtpRecord | undefined;
+  const cached = storeRecord || memorySmtpVault.get(cleanOwnerId);
+
+  if (cached && !wasSmtpRemovedAfter(cleanOwnerId, cached.updatedAt) && cached.passEncrypted) {
+    memorySmtpVault.set(cleanOwnerId, cached);
+    return cached;
+  }
 
   const { adminDb } = await getAdminServices();
   if (adminDb) {
@@ -384,35 +540,45 @@ async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Pr
           enabled: data.enabled ?? true,
           updatedAt: data.updatedAt || new Date().toISOString(),
         };
-        if (record.passEncrypted || record.user) {
+        if ((record.passEncrypted || record.user) && !wasSmtpRemovedAfter(cleanOwnerId, record.updatedAt)) {
+          serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
+          serverStore.platformData.smtpConfigs[cleanOwnerId] = record;
+          serverStore.persistPlatformData();
           memorySmtpVault.set(cleanOwnerId, record);
           persistVaultToDisk();
           return record;
         }
       }
     } catch {
-      // IAM may restrict server Firestore on Starter Tier; fall back to caller token / local vault
+      // IAM may restrict server Firestore on Starter Tier; fall back to caller token / encrypted server store
     }
   }
 
-  if (cached && cached.passEncrypted) return cached;
-
   if (firebaseIdToken) {
     const restRecord = await readSmtpViaCallerToken(cleanOwnerId, firebaseIdToken);
-    if (restRecord && (restRecord.passEncrypted || restRecord.user)) {
+    if (
+      restRecord &&
+      (restRecord.passEncrypted || restRecord.user) &&
+      !wasSmtpRemovedAfter(cleanOwnerId, restRecord.updatedAt)
+    ) {
       const mergedRest: StoredSmtpRecord = {
         ...restRecord,
         passEncrypted: restRecord.passEncrypted || cached?.passEncrypted || '',
       };
+      serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
+      serverStore.platformData.smtpConfigs[cleanOwnerId] = mergedRest;
+      serverStore.persistPlatformData();
       memorySmtpVault.set(cleanOwnerId, mergedRest);
       persistVaultToDisk();
       return mergedRest;
     }
   }
 
-  if (cached) return cached;
+  if (cached && !wasSmtpRemovedAfter(cleanOwnerId, cached.updatedAt)) {
+    return cached;
+  }
 
-  // Platform-level ENV fallback ONLY for the universal platform owner ('admin-1')
+  // Platform-level ENV fallback ONLY for the universal platform owner ('admin-1') — NEVER leaked to other users
   if (cleanOwnerId === 'admin-1' && process.env.SMTP_USER && process.env.SMTP_PASS) {
     const host = process.env.SMTP_HOST || 'smtp.gmail.com';
     return {
@@ -458,6 +624,7 @@ async function saveOwnerSmtpRecord(
   const parsedPort = Number(input.port ?? existing?.port ?? 587);
   const resolvedPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
   const resolvedUser = String(input.user !== undefined ? input.user : existing?.user || '').trim();
+  const now = new Date().toISOString();
 
   const record: StoredSmtpRecord = {
     ownerId: cleanOwnerId,
@@ -468,11 +635,32 @@ async function saveOwnerSmtpRecord(
     fromName: String(input.fromName || existing?.fromName || 'Event Notifications').trim() || 'Event Notifications',
     fromEmail: String(input.fromEmail || resolvedUser || existing?.fromEmail || existing?.user || '').trim(),
     enabled: input.enabled ?? existing?.enabled ?? true,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
+
+  serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
+  serverStore.platformData.smtpConfigs[cleanOwnerId] = record;
+  if (serverStore.platformData.smtpRemovedAt?.[cleanOwnerId]) {
+    delete serverStore.platformData.smtpRemovedAt[cleanOwnerId];
+  }
+  serverStore.persistPlatformData();
 
   memorySmtpVault.set(cleanOwnerId, record);
   persistVaultToDisk();
+
+  const configured = isSmtpRecordActive(record);
+  await syncUserSmtpMetadataEverywhere(cleanOwnerId, configured, configured ? record.user : '', now, firebaseIdToken);
+
+  serverStore.recordActivity({
+    ownerId: cleanOwnerId,
+    actorUid: cleanOwnerId,
+    actorEmail: serverStore.platformData.users[cleanOwnerId]?.email || record.user,
+    actorName: serverStore.platformData.users[cleanOwnerId]?.displayName || record.user,
+    action: existing ? 'SMTP_UPDATED' : 'SMTP_CONFIGURED',
+    category: 'email',
+    targetId: cleanOwnerId,
+    details: `${existing ? 'Updated' : 'Configured'} SMTP sender account (${record.user} via ${record.host}:${record.port}).`,
+  });
 
   let savedToFirestore = false;
   const { adminDb } = await getAdminServices();
@@ -490,6 +678,53 @@ async function saveOwnerSmtpRecord(
   }
 
   return record;
+}
+
+async function removeOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Promise<void> {
+  const cleanOwnerId = ownerId.trim();
+  const now = new Date().toISOString();
+  const prevEmail =
+    (serverStore.platformData.smtpConfigs?.[cleanOwnerId] as StoredSmtpRecord | undefined)?.user ||
+    memorySmtpVault.get(cleanOwnerId)?.user ||
+    '';
+
+  if (serverStore.platformData.smtpConfigs?.[cleanOwnerId]) {
+    delete serverStore.platformData.smtpConfigs[cleanOwnerId];
+  }
+  serverStore.platformData.smtpRemovedAt = serverStore.platformData.smtpRemovedAt || {};
+  serverStore.platformData.smtpRemovedAt[cleanOwnerId] = now;
+  serverStore.persistPlatformData();
+
+  memorySmtpVault.delete(cleanOwnerId);
+  persistVaultToDisk();
+
+  await syncUserSmtpMetadataEverywhere(cleanOwnerId, false, '', now, firebaseIdToken);
+
+  serverStore.recordActivity({
+    ownerId: cleanOwnerId,
+    actorUid: cleanOwnerId,
+    actorEmail: serverStore.platformData.users[cleanOwnerId]?.email || prevEmail || cleanOwnerId,
+    actorName: serverStore.platformData.users[cleanOwnerId]?.displayName || cleanOwnerId,
+    action: 'SMTP_REMOVED',
+    category: 'email',
+    targetId: cleanOwnerId,
+    details: `Removed SMTP configuration${prevEmail ? ` (${prevEmail})` : ''}.`,
+  });
+
+  let deletedFromFirestore = false;
+  const { adminDb } = await getAdminServices();
+  if (adminDb) {
+    try {
+      await adminDb.collection('smtp_configs').doc(cleanOwnerId).delete();
+      deletedFromFirestore = true;
+    } catch {
+      // Starter Tier IAM fallback below
+    }
+  }
+
+  if (!deletedFromFirestore && firebaseIdToken) {
+    await deleteSmtpViaCallerToken(cleanOwnerId, firebaseIdToken);
+  }
 }
 
 function toPublicSmtpConfig(record: StoredSmtpRecord | null) {
@@ -514,6 +749,7 @@ function toPublicSmtpConfig(record: StoredSmtpRecord | null) {
     fromEmail: record.fromEmail,
     enabled: record.enabled,
     hasPassword: Boolean(record.passEncrypted),
+    updatedAt: record.updatedAt,
   };
 }
 
@@ -1590,7 +1826,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
   });
 
-  app.post('/api/auth/signin', adminRateLimit, (req, res) => {
+  app.post('/api/auth/signin', adminRateLimit, async (req, res) => {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
@@ -1646,10 +1882,15 @@ If the question is outside this knowledge base, respond politely and include [FA
     const userToken = signUserSessionToken({ uid: updated.uid, email: updated.email, role: updated.role });
     setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
 
+    const smtp = await getOwnerSmtpRecord(updated.uid);
+    const smtpActive = isSmtpRecordActive(smtp);
     return res.status(200).json({
       success: true,
       userToken,
-      user: serverStore.sanitizeUser(updated),
+      user: serverStore.sanitizeUser(updated, {
+        smtpConfigured: smtpActive,
+        smtpEmail: smtpActive ? smtp?.user || '' : '',
+      }),
     });
   });
 
@@ -1753,12 +1994,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
 
     const smtp = await getOwnerSmtpRecord(synced.uid);
+    const smtpActive = isSmtpRecordActive(smtp);
     return res.status(200).json({
       success: true,
       userToken,
       user: serverStore.sanitizeUser(synced, {
-        smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
-        smtpEmail: smtp?.user || '',
+        smtpConfigured: smtpActive,
+        smtpEmail: smtpActive ? smtp?.user || '' : '',
       }),
     });
   });
@@ -1774,13 +2016,14 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     const userToken = signUserSessionToken({ uid: stored.uid, email: stored.email, role: stored.role });
     const smtp = await getOwnerSmtpRecord(stored.uid);
+    const smtpActive = isSmtpRecordActive(smtp);
     return res.status(200).json({
       success: true,
       authenticated: true,
       userToken,
       user: serverStore.sanitizeUser(stored, {
-        smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
-        smtpEmail: smtp?.user || '',
+        smtpConfigured: smtpActive,
+        smtpEmail: smtpActive ? smtp?.user || '' : '',
       }),
     });
   });
@@ -2312,10 +2555,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
     }
 
-    // Strip any password/PIN hashes and attach safe SMTP indicator
+    // Strip any password/PIN hashes and attach live authoritative SMTP status (never stale)
     const usersSanitized = await Promise.all(
       Array.from(userMap.values()).map(async (u: any) => {
         const smtp = await getOwnerSmtpRecord(u.uid);
+        const configured = isSmtpRecordActive(smtp);
         const { passwordHash: _ph, lockPinHash: _lph, ...safe } = u;
         return {
           ...safe,
@@ -2325,8 +2569,8 @@ If the question is outside this knowledge base, respond politely and include [FA
           credentialLabel:
             safe.credentialLabel ||
             (safe.authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Credential'),
-          smtpConfigured: Boolean(smtp?.user && smtp?.passEncrypted),
-          smtpEmail: smtp?.user || '',
+          smtpConfigured: configured,
+          smtpEmail: configured ? (smtp?.user || '') : '',
           lockEnabled: Boolean(safe.lockEnabled || _lph),
           loginCount: Number(safe.loginCount) || (safe.lastLogin ? 1 : 0),
         };
@@ -2436,6 +2680,9 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     const removedUser = serverStore.platformData.users[uid];
     delete serverStore.platformData.users[uid];
+    if (serverStore.platformData.smtpConfigs?.[uid]) {
+      delete serverStore.platformData.smtpConfigs[uid];
+    }
     for (const [fId, f] of Object.entries(serverStore.platformData.forms)) {
       if (f?.ownerId === uid) {
         delete serverStore.platformData.forms[fId];
@@ -2497,8 +2744,14 @@ If the question is outside this knowledge base, respond politely and include [FA
     return res.status(200).json({ success: true, dbDeleted, authDeleted });
   });
 
-  // 5. Multi-Tenant Encrypted SMTP Endpoints
-  async function withSmtpTimeout<T>(promise: Promise<T>, ms = 8500): Promise<T> {
+  // 5. Multi-Tenant Encrypted SMTP Endpoints & Shared Verified Transport Engine
+  const SMTP_ACCEPTANCE_NOTE =
+    'Accepted by SMTP server for delivery (SMTP acceptance does not guarantee final inbox placement).';
+  const ANTI_SPAM_MIN_INTERVAL_MS = 350;
+  const ownerQueueTail = new Map<string, Promise<any>>();
+  const ownerLastSendTs = new Map<string, number>();
+
+  async function withSmtpTimeout<T>(promise: Promise<T>, ms = 10000): Promise<T> {
     return Promise.race([
       promise,
       new Promise<T>((_, reject) =>
@@ -2509,6 +2762,431 @@ If the question is outside this knowledge base, respond politely and include [FA
         }, ms)
       ),
     ]);
+  }
+
+  function createOwnerTransporter(creds: { host: string; port: number; user: string; pass: string }) {
+    return nodemailer.createTransport({
+      host: creds.host,
+      port: creds.port,
+      secure: creds.port === 465,
+      auth: { user: creds.user, pass: creds.pass },
+      tls: { rejectUnauthorized: false },
+      connectionTimeout: 6500,
+      greetingTimeout: 6500,
+      socketTimeout: 9000,
+    });
+  }
+
+  function normalizeAddressList(input: unknown): string[] {
+    if (!Array.isArray(input)) return [];
+    return input
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object' && 'address' in item) {
+          return String((item as any).address || '').trim();
+        }
+        return String(item || '').trim();
+      })
+      .filter(Boolean);
+  }
+
+  function parseRecipientList(to: unknown): string[] {
+    if (Array.isArray(to)) {
+      return to.map((v) => String(v || '').trim()).filter(Boolean);
+    }
+    if (typeof to === 'string') {
+      return to
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean);
+    }
+    return [];
+  }
+
+  function formatSmtpFailureMessage(error: any): string {
+    const rawMsg = String(error?.message || error || 'SMTP delivery failed.');
+    const responseCode = Number(error?.responseCode || 0);
+    if (error?.code === 'EAUTH' || responseCode === 535 || rawMsg.includes('535') || rawMsg.includes('534')) {
+      return `Email Authentication Failed (535): Verify your email address and 16-character App Password. (${rawMsg})`;
+    }
+    if (responseCode >= 550 && responseCode <= 554) {
+      return `SMTP Recipient/Policy Rejection (${responseCode}): ${rawMsg}`;
+    }
+    if (error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || error?.code === 'ESOCKET' || error?.code === 'ECONNRESET') {
+      return `Network/SMTP Connection Error (${error.code}): ${rawMsg}`;
+    }
+    return rawMsg;
+  }
+
+  function isTransientSmtpError(error: any): boolean {
+    const code = String(error?.code || '').toUpperCase();
+    const responseCode = Number(error?.responseCode || 0);
+    const rejectedErrors = Array.isArray(error?.rejectedErrors) ? error.rejectedErrors : [];
+    const nestedCodes = rejectedErrors
+      .map((e: any) => Number(e?.responseCode || 0))
+      .filter((n: number) => Number.isFinite(n) && n > 0);
+    const allCodes = [responseCode, ...nestedCodes].filter((n) => n > 0);
+    const combinedText = [
+      error?.message,
+      error?.response,
+      ...rejectedErrors.map((e: any) => `${e?.response || ''} ${e?.message || ''}`),
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toUpperCase();
+
+    if (code === 'EAUTH' || allCodes.some((c) => c === 534 || c === 535)) return false;
+    if (['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'ESOCKET', 'EAI_AGAIN', 'ENOTFOUND'].includes(code)) {
+      return true;
+    }
+    if (allCodes.some((c) => c === 421 || (c >= 450 && c <= 459))) {
+      return true;
+    }
+    if (/\b4(21|50|51|52|54)\b/.test(combinedText)) {
+      return true;
+    }
+    if (combinedText.includes('TIMEOUT') || combinedText.includes('TRY AGAIN') || combinedText.includes('TEMPORARILY')) {
+      return true;
+    }
+    if (allCodes.some((c) => c >= 550 && c <= 559)) return false;
+    if (code === 'EENVELOPE') return false;
+    return false;
+  }
+
+  interface VerifiedSmtpSendResult {
+    success: boolean;
+    status: 'SENT' | 'PARTIALLY SENT' | 'FAILED';
+    messageId?: string;
+    smtpResponse?: string;
+    acceptedRecipients: string[];
+    rejectedRecipients: string[];
+    error?: string;
+    transientFailure?: boolean;
+    sentAt?: string;
+    acceptanceNote?: string;
+  }
+
+  async function sendWithVerifiedOwnerSmtp(
+    creds: { host: string; port: number; user: string; pass: string; fromEmail: string; fromName: string },
+    mail: { to: string | string[]; subject: string; text?: string; html: string }
+  ): Promise<VerifiedSmtpSendResult> {
+    const transporter = createOwnerTransporter(creds);
+    const targetList = parseRecipientList(mail.to);
+    try {
+      const info = await withSmtpTimeout(
+        transporter.sendMail({
+          from: `"${creds.fromName}" <${creds.fromEmail}>`,
+          to: targetList.length > 0 ? targetList.join(', ') : String(mail.to),
+          subject: mail.subject || 'Event Registration Pass',
+          text: mail.text || 'Thank you for registering.',
+          html: mail.html || `<p>${mail.text || 'Thank you for registering.'}</p>`,
+        }),
+        10000
+      );
+
+      const acceptedRecipients = normalizeAddressList((info as any)?.accepted);
+      const rejectedRecipients = normalizeAddressList((info as any)?.rejected);
+      const smtpResponse = typeof (info as any)?.response === 'string' ? (info as any).response : '';
+      const messageId = (info as any)?.messageId ? String((info as any).messageId) : undefined;
+      const now = new Date().toISOString();
+
+      if (acceptedRecipients.length > 0 && rejectedRecipients.length === 0) {
+        return {
+          success: true,
+          status: 'SENT',
+          messageId,
+          smtpResponse,
+          acceptedRecipients,
+          rejectedRecipients: [],
+          sentAt: now,
+          acceptanceNote: SMTP_ACCEPTANCE_NOTE,
+        };
+      }
+
+      if (acceptedRecipients.length > 0 && rejectedRecipients.length > 0) {
+        return {
+          success: true,
+          status: 'PARTIALLY SENT',
+          messageId,
+          smtpResponse,
+          acceptedRecipients,
+          rejectedRecipients,
+          error: `Rejected recipient(s): ${rejectedRecipients.join(', ')}`,
+          sentAt: now,
+          acceptanceNote: `${acceptedRecipients.length} accepted, ${rejectedRecipients.length} rejected by SMTP server.`,
+        };
+      }
+
+      const fallbackRejected = rejectedRecipients.length > 0 ? rejectedRecipients : targetList;
+      return {
+        success: false,
+        status: 'FAILED',
+        messageId,
+        smtpResponse,
+        acceptedRecipients: [],
+        rejectedRecipients: fallbackRejected,
+        error:
+          rejectedRecipients.length > 0
+            ? `SMTP server rejected recipient(s): ${rejectedRecipients.join(', ')}${smtpResponse ? ` (${smtpResponse})` : ''}`
+            : `SMTP server did not accept any recipient${smtpResponse ? ` (${smtpResponse})` : ''}.`,
+        transientFailure: false,
+      };
+    } catch (error: any) {
+      const rejected = Array.isArray(error?.rejected)
+        ? normalizeAddressList(error.rejected)
+        : targetList;
+      return {
+        success: false,
+        status: 'FAILED',
+        smtpResponse: typeof error?.response === 'string' ? error.response : undefined,
+        acceptedRecipients: [],
+        rejectedRecipients: rejected,
+        error: formatSmtpFailureMessage(error),
+        transientFailure: isTransientSmtpError(error),
+      };
+    }
+  }
+
+  function serializeForOwnerSmtp<T>(ownerId: string, task: () => Promise<T>): Promise<T> {
+    const prev = ownerQueueTail.get(ownerId) || Promise.resolve();
+    const run = prev
+      .catch(() => {})
+      .then(async () => {
+        const lastTs = ownerLastSendTs.get(ownerId) || 0;
+        const elapsed = Date.now() - lastTs;
+        if (elapsed < ANTI_SPAM_MIN_INTERVAL_MS) {
+          await new Promise((r) => setTimeout(r, ANTI_SPAM_MIN_INTERVAL_MS - elapsed));
+        }
+        try {
+          return await task();
+        } finally {
+          ownerLastSendTs.set(ownerId, Date.now());
+        }
+      });
+    ownerQueueTail.set(ownerId, run.catch(() => {}));
+    return run;
+  }
+
+  function upsertServerEmailLog(logEntry: Record<string, any>): Record<string, any> {
+    serverStore.platformData.emailLogs = serverStore.platformData.emailLogs || {};
+    const existing = serverStore.platformData.emailLogs[logEntry.id] || {};
+    const merged = {
+      ...existing,
+      ...logEntry,
+      updatedAt: new Date().toISOString(),
+    };
+    serverStore.platformData.emailLogs[merged.id] = merged;
+
+    // Trim oldest email logs if excessive (>2500)
+    const entries = Object.values(serverStore.platformData.emailLogs);
+    if (entries.length > 2500) {
+      entries.sort(
+        (a: any, b: any) =>
+          new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
+      const trimmed: Record<string, any> = {};
+      for (const item of entries.slice(0, 2000)) {
+        trimmed[item.id] = item;
+      }
+      serverStore.platformData.emailLogs = trimmed;
+    }
+
+    serverStore.persistPlatformData();
+    return merged;
+  }
+
+  function syncQueueItemToEmailLog(q: ServerQueuedEmail, senderEmail: string) {
+    const logId = q.logId || `log-${q.id}`;
+    q.logId = logId;
+    const recipientCount = q.recipients?.length || parseRecipientList(q.to).length || 1;
+    const successCount =
+      q.status === 'SENT'
+        ? q.acceptedRecipients?.length || recipientCount
+        : q.status === 'PARTIALLY SENT'
+        ? q.acceptedRecipients?.length || 0
+        : 0;
+    const failedCount =
+      q.status === 'FAILED'
+        ? q.rejectedRecipients?.length || recipientCount
+        : q.status === 'PARTIALLY SENT'
+        ? q.rejectedRecipients?.length || 0
+        : 0;
+
+    return upsertServerEmailLog({
+      id: logId,
+      ownerId: q.ownerId,
+      subject: q.subject,
+      recipientsCount: recipientCount,
+      successCount,
+      failedCount,
+      formId: q.formId || undefined,
+      formTitle: q.formTitle || undefined,
+      status: q.status,
+      recipientType: q.recipientType || (recipientCount > 1 ? 'form_specific' : 'single'),
+      recipientEmail: q.to,
+      acceptedRecipients: q.acceptedRecipients || [],
+      rejectedRecipients: q.rejectedRecipients || [],
+      messageId: q.messageId || undefined,
+      smtpResponse: q.smtpResponse || undefined,
+      errorMessage: q.error || undefined,
+      acceptanceNote: q.acceptanceNote || undefined,
+      queueId: q.id,
+      attempts: q.attempts,
+      sentAt: q.sentAt || undefined,
+      timestamp: q.createdAt,
+      sender: q.fromEmail || senderEmail || '',
+    });
+  }
+
+  async function processQueuedEmailById(
+    queueId: string,
+    inlineCreds?: { host?: string; port?: number; user?: string; pass?: string; fromEmail?: string; fromName?: string },
+    firebaseIdToken?: string,
+    allowBackgroundRetry: boolean = true
+  ): Promise<{ queueItem: ServerQueuedEmail; emailLog: Record<string, any>; result?: VerifiedSmtpSendResult }> {
+    serverStore.platformData.emailQueue = serverStore.platformData.emailQueue || {};
+    const item = serverStore.platformData.emailQueue[queueId];
+    if (!item) {
+      throw new Error('Queued email item not found.');
+    }
+
+    return serializeForOwnerSmtp(item.ownerId, async () => {
+      // Reload fresh state inside lock to avoid concurrent double-sends
+      const current = serverStore.platformData.emailQueue?.[queueId];
+      if (!current) {
+        throw new Error('Queued email item no longer exists.');
+      }
+      if (current.status === 'SENT' || current.status === 'PARTIALLY SENT') {
+        const log = syncQueueItemToEmailLog(current, current.fromEmail || '');
+        return { queueItem: current, emailLog: log };
+      }
+
+      const ownerRecord = await getOwnerSmtpRecord(current.ownerId, firebaseIdToken);
+      const host = String(inlineCreds?.host || ownerRecord?.host || 'smtp.gmail.com').trim();
+      const parsedPort = Number(inlineCreds?.port || ownerRecord?.port || 587);
+      const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
+      const user = String(inlineCreds?.user || ownerRecord?.user || '').trim();
+      const decryptedStoredPass = ownerRecord?.passEncrypted ? decryptSecret(ownerRecord.passEncrypted) : '';
+      const inlinePassNormalized =
+        typeof inlineCreds?.pass === 'string' ? normalizeSmtpPassword(host, inlineCreds.pass) : '';
+      const pass = inlinePassNormalized || normalizeSmtpPassword(host, decryptedStoredPass);
+      const fromEmail = String(inlineCreds?.fromEmail || current.fromEmail || ownerRecord?.fromEmail || user).trim();
+      const fromName = String(inlineCreds?.fromName || current.fromName || ownerRecord?.fromName || 'Event Notifications').trim();
+
+      current.attempts += 1;
+      current.lastAttemptAt = new Date().toISOString();
+      current.updatedAt = current.lastAttemptAt;
+      current.status = 'PROCESSING';
+      current.fromEmail = fromEmail || user;
+      current.fromName = fromName;
+      serverStore.persistPlatformData();
+      syncQueueItemToEmailLog(current, fromEmail || user);
+
+      if (!user || !pass || ownerRecord?.enabled === false) {
+        current.status = 'FAILED';
+        current.error = 'This account has not configured active outgoing SMTP credentials.';
+        current.rejectedRecipients = current.recipients || parseRecipientList(current.to);
+        current.updatedAt = new Date().toISOString();
+        serverStore.persistPlatformData();
+        const log = syncQueueItemToEmailLog(current, fromEmail || user);
+        return {
+          queueItem: current,
+          emailLog: log,
+          result: {
+            success: false,
+            status: 'FAILED',
+            acceptedRecipients: [],
+            rejectedRecipients: current.rejectedRecipients,
+            error: current.error,
+          },
+        };
+      }
+
+      const sendResult = await sendWithVerifiedOwnerSmtp(
+        { host, port, user, pass, fromEmail: fromEmail || user, fromName },
+        { to: current.recipients && current.recipients.length > 0 ? current.recipients : current.to, subject: current.subject, text: current.text, html: current.html }
+      );
+
+      current.messageId = sendResult.messageId;
+      current.smtpResponse = sendResult.smtpResponse;
+      current.acceptedRecipients = sendResult.acceptedRecipients;
+      current.rejectedRecipients = sendResult.rejectedRecipients;
+      current.acceptanceNote = sendResult.acceptanceNote;
+      current.updatedAt = new Date().toISOString();
+
+      if (sendResult.status === 'SENT' || sendResult.status === 'PARTIALLY SENT') {
+        current.status = sendResult.status;
+        current.sentAt = sendResult.sentAt;
+        current.error = sendResult.error;
+        current.retryAfter = undefined;
+      } else if (
+        allowBackgroundRetry &&
+        sendResult.transientFailure &&
+        current.attempts < current.maxAttempts
+      ) {
+        current.status = 'PENDING';
+        current.error = `Temporary SMTP failure (attempt ${current.attempts}/${current.maxAttempts}), scheduled for retry: ${sendResult.error}`;
+        current.retryAfter = Date.now() + current.attempts * 15000;
+      } else {
+        current.status = 'FAILED';
+        current.error = sendResult.error || 'SMTP delivery failed.';
+        current.retryAfter = undefined;
+      }
+
+      serverStore.persistPlatformData();
+      const emailLog = syncQueueItemToEmailLog(current, fromEmail || user);
+
+      serverStore.recordActivity({
+        ownerId: current.ownerId,
+        actorUid: current.ownerId,
+        actorEmail: fromEmail || user,
+        actorName: fromName,
+        action:
+          current.status === 'SENT'
+            ? 'EMAIL_SENT'
+            : current.status === 'PARTIALLY SENT'
+            ? 'EMAIL_PARTIALLY_SENT'
+            : current.status === 'PENDING'
+            ? 'EMAIL_RETRY_QUEUED'
+            : 'EMAIL_FAILED',
+        category: 'email',
+        targetId: current.id,
+        details: `${current.status}: "${current.subject}" -> ${current.to}${current.error ? ` (${current.error})` : ''}`,
+      });
+
+      return { queueItem: current, emailLog, result: sendResult };
+    });
+  }
+
+  let queueSweepInProgress = false;
+  async function sweepPendingEmailQueue(): Promise<void> {
+    if (queueSweepInProgress) return;
+    queueSweepInProgress = true;
+    try {
+      const queueMap = serverStore.platformData.emailQueue || {};
+      const now = Date.now();
+      const dueItems = Object.values(queueMap)
+        .filter((item) => item && item.status === 'PENDING' && (!item.retryAfter || now >= item.retryAfter))
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+        .slice(0, 10);
+
+      for (const item of dueItems) {
+        try {
+          await processQueuedEmailById(item.id, undefined, undefined, true);
+        } catch (err) {
+          console.warn('Background email queue item error:', err);
+        }
+      }
+    } finally {
+      queueSweepInProgress = false;
+    }
+  }
+
+  const queueTimer = setInterval(() => {
+    void sweepPendingEmailQueue();
+  }, 5000);
+  if (typeof queueTimer.unref === 'function') {
+    queueTimer.unref();
   }
 
   app.get('/api/smtp/config', async (req, res) => {
@@ -2527,6 +3205,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(200).json({
         success: true,
         ownerId: requestedOwnerId,
+        configured: isSmtpRecordActive(record),
         config: toPublicSmtpConfig(record),
       });
     } catch (error: any) {
@@ -2559,12 +3238,65 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(200).json({
         success: true,
         message: 'SMTP configuration encrypted and saved securely.',
+        configured: isSmtpRecordActive(saved),
         config: toPublicSmtpConfig(saved),
       });
     } catch (error: any) {
       return res.status(500).json({
         success: false,
         error: error?.message || 'Unable to save SMTP configuration.',
+      });
+    }
+  });
+
+  app.delete('/api/smtp/config', async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to remove SMTP configuration.' });
+      }
+      const targetOwnerId = String(req.query.ownerId || req.body?.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'You cannot remove another account’s SMTP settings.' });
+      }
+      await removeOwnerSmtpRecord(targetOwnerId, caller.firebaseIdToken);
+      return res.status(200).json({
+        success: true,
+        ownerId: targetOwnerId,
+        configured: false,
+        config: toPublicSmtpConfig(null),
+        message: 'SMTP configuration removed cleanly.',
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Unable to remove SMTP configuration.',
+      });
+    }
+  });
+
+  app.post('/api/smtp/remove', async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to remove SMTP configuration.' });
+      }
+      const targetOwnerId = String(req.body?.ownerId || req.query.ownerId || caller.uid).trim();
+      if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'You cannot remove another account’s SMTP settings.' });
+      }
+      await removeOwnerSmtpRecord(targetOwnerId, caller.firebaseIdToken);
+      return res.status(200).json({
+        success: true,
+        ownerId: targetOwnerId,
+        configured: false,
+        config: toPublicSmtpConfig(null),
+        message: 'SMTP configuration removed cleanly.',
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Unable to remove SMTP configuration.',
       });
     }
   });
@@ -2581,7 +3313,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         return res.status(403).json({ success: false, error: 'Forbidden.' });
       }
       const saved = await saveOwnerSmtpRecord(targetOwnerId, req.body || {}, caller.firebaseIdToken);
-      return res.status(200).json({ success: true, config: toPublicSmtpConfig(saved) });
+      return res.status(200).json({ success: true, configured: isSmtpRecordActive(saved), config: toPublicSmtpConfig(saved) });
     } catch (error: any) {
       return res.status(500).json({ success: false, error: error?.message || 'Unable to save SMTP configuration.' });
     }
@@ -2617,56 +3349,141 @@ If the question is outside this knowledge base, respond politely and include [FA
         });
       }
 
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass: rawPass },
-        tls: { rejectUnauthorized: false },
-        connectionTimeout: 6500,
-        greetingTimeout: 6500,
-        socketTimeout: 8000,
-      });
-
+      // Uses the exact same transporter builder as transactional & batch emails
+      const transporter = createOwnerTransporter({ host, port, user, pass: rawPass });
       await withSmtpTimeout(transporter.verify(), 8500);
 
-      let messageId: string | undefined;
+      let sendResult: VerifiedSmtpSendResult | null = null;
       if (req.body?.sendTestEmail !== false && recipient) {
-        const info = await withSmtpTimeout(
-          transporter.sendMail({
-            from: `"${fromName}" <${fromEmail}>`,
+        sendResult = await sendWithVerifiedOwnerSmtp(
+          { host, port, user, pass: rawPass, fromEmail: fromEmail || user, fromName },
+          {
             to: recipient,
             subject: req.body?.subject || 'Forgex Network SMTP Connection Verified',
-            html: req.body?.html || `
+            html:
+              req.body?.html ||
+              `
               <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #4f46e5; border-radius: 14px; background: #ffffff;">
                 <h3 style="color: #4f46e5; margin-top: 0;">SMTP Connection Successful</h3>
                 <p style="color: #334155; font-size: 14px;">Your isolated account SMTP configuration is active and ready to deliver event passes and announcements.</p>
                 <p style="color: #64748b; font-size: 12px;">Account Owner: ${caller.email || targetOwnerId} • ${new Date().toLocaleString()}</p>
               </div>
             `,
-          }),
-          8500
+          }
         );
-        messageId = info.messageId;
+
+        if (!sendResult.success) {
+          return res.status(502).json({
+            success: false,
+            status: 'FAILED',
+            error: sendResult.error || 'SMTP server rejected test email.',
+            smtpResponse: sendResult.smtpResponse,
+            rejected: sendResult.rejectedRecipients,
+          });
+        }
       }
 
       return res.status(200).json({
         success: true,
-        message: `SMTP connection verified${messageId ? ` and test email sent to ${recipient}` : ''}.`,
-        messageId,
+        status: sendResult?.status || 'SENT',
+        message: `SMTP connection verified${sendResult?.messageId ? ` and test email accepted by server for ${recipient}` : ''}.`,
+        messageId: sendResult?.messageId,
+        smtpResponse: sendResult?.smtpResponse,
+        accepted: sendResult?.acceptedRecipients || [],
+        rejected: sendResult?.rejectedRecipients || [],
+        acceptanceNote: sendResult?.acceptanceNote,
       });
     } catch (error: any) {
-      let errorMessage = error?.message || 'SMTP connection verification failed.';
-      if (error?.code === 'EAUTH' || errorMessage.includes('535')) {
-        errorMessage = 'Email Authentication Failed (535): Verify your Gmail address and 16-character Google App Password.';
-      } else if (error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || error?.code === 'ESOCKET') {
-        errorMessage = 'Network Connection Timeout: Verify SMTP host (smtp.gmail.com) and port (587 or 465).';
-      }
-      return res.status(500).json({ success: false, error: errorMessage });
+      return res.status(500).json({ success: false, status: 'FAILED', error: formatSmtpFailureMessage(error) });
     }
   });
 
-  // 6. Owner-Isolated Email Dispatch Endpoint
+  // 6. Owner-Isolated Email Dispatch, Anti-Spam Queue & Delivery Audit Log Endpoints
+  async function resolveAuthoritativeDispatchOwner(params: {
+    formId?: string;
+    bodyOwnerId?: string;
+    caller: VerifiedCaller | null;
+    isPublicConfirmation: boolean;
+    hasInlineCredentials: boolean;
+  }): Promise<{ ownerId: string; formTitle?: string; errorStatus?: number; errorMessage?: string }> {
+    const { formId, bodyOwnerId, caller, isPublicConfirmation, hasInlineCredentials } = params;
+    let resolvedOwnerId = String(bodyOwnerId || '').trim();
+    let formTitle: string | undefined;
+    let authoritativeFormFound = false;
+
+    if (formId) {
+      const storeForm = serverStore.platformData.forms[String(formId)];
+      if (storeForm?.ownerId) {
+        resolvedOwnerId = String(storeForm.ownerId);
+        formTitle = storeForm.title;
+        authoritativeFormFound = true;
+      }
+
+      if (!authoritativeFormFound) {
+        const { adminDb } = await getAdminServices();
+        if (adminDb) {
+          try {
+            const formSnap = await adminDb.collection('forms').doc(String(formId)).get();
+            if (formSnap.exists) {
+              const formData = formSnap.data();
+              if (formData?.ownerId) {
+                resolvedOwnerId = String(formData.ownerId);
+                formTitle = formData.title;
+                authoritativeFormFound = true;
+              }
+            }
+          } catch {
+            // Starter Tier IAM fallback below
+          }
+        }
+      }
+
+      if (!authoritativeFormFound) {
+        const restForm = await readPublicFormOwnerViaRest(String(formId));
+        if (restForm?.ownerId) {
+          resolvedOwnerId = restForm.ownerId;
+          authoritativeFormFound = true;
+        }
+      }
+    }
+
+    if (!resolvedOwnerId && caller?.uid) {
+      resolvedOwnerId = caller.uid;
+    }
+
+    if (!resolvedOwnerId) {
+      return {
+        ownerId: '',
+        errorStatus: 400,
+        errorMessage: 'Unable to determine the event owner account for email delivery.',
+      };
+    }
+
+    // Strict tenant isolation:
+    // Authenticated callers CANNOT pass another user's ownerId or inline credentials unless they are Universal Admin
+    // or sending a public registration confirmation cleanly through the form's verified owner (no inline overrides).
+    if (caller && !caller.isUniversalAdmin && resolvedOwnerId !== caller.uid) {
+      if (hasInlineCredentials || !isPublicConfirmation || !formId) {
+        return {
+          ownerId: resolvedOwnerId,
+          errorStatus: 403,
+          errorMessage: 'Cross-account email dispatch is forbidden.',
+        };
+      }
+    }
+
+    // Unauthenticated callers can only trigger email dispatch for a specific form (never arbitrary inline SMTP)
+    if (!caller && hasInlineCredentials) {
+      return {
+        ownerId: resolvedOwnerId,
+        errorStatus: 401,
+        errorMessage: 'Authentication required to supply custom SMTP credentials.',
+      };
+    }
+
+    return { ownerId: resolvedOwnerId, formTitle };
+  }
+
   app.post('/api/send-email', async (req, res) => {
     const {
       to,
@@ -2674,6 +3491,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       html,
       text,
       formId,
+      formTitle: bodyFormTitle,
       ownerId: bodyOwnerId,
       host: bodyHost,
       port: bodyPort,
@@ -2681,108 +3499,269 @@ If the question is outside this knowledge base, respond politely and include [FA
       pass: bodyPass,
       fromEmail: bodyFromEmail,
       fromName: bodyFromName,
+      isRegistrationConfirmation,
+      allowBackgroundRetry,
+      queueOnly,
+      idempotencyKey: rawIdempotencyKey,
+      recipientType,
     } = req.body || {};
 
     try {
-      if (!to) {
-        return res.status(400).json({ success: false, error: 'Recipient email address is required.' });
+      const recipients = parseRecipientList(to);
+      if (recipients.length === 0) {
+        return res.status(400).json({ success: false, status: 'FAILED', error: 'Recipient email address is required.' });
       }
 
       const caller = await verifyCaller(req);
-      let resolvedOwnerId = String(bodyOwnerId || caller?.uid || '').trim();
+      const hasInlineCredentials = Boolean(bodyHost || bodyPort || bodyUser || bodyPass || bodyFromEmail || bodyFromName);
+      const isPublicConf = Boolean(isRegistrationConfirmation && formId && !hasInlineCredentials);
 
-      // Authoritative owner lookup from Firestore if formId is provided and Admin SDK is enabled
-      let ownerLookupResolved = false;
-      const { adminDb } = await getAdminServices();
-      if (formId && adminDb) {
-        try {
-          const formSnap = await adminDb.collection('forms').doc(String(formId)).get();
-          if (formSnap.exists) {
-            const formData = formSnap.data();
-            if (formData?.ownerId) {
-              resolvedOwnerId = String(formData.ownerId);
-              ownerLookupResolved = true;
-            }
-          }
-        } catch {
-          // Safe fallback to server store / resolvedOwnerId
-        }
-      }
-      if (!ownerLookupResolved && formId && serverStore.platformData.forms[String(formId)]?.ownerId) {
-        resolvedOwnerId = String(serverStore.platformData.forms[String(formId)].ownerId);
-      }
-
-      if (!resolvedOwnerId) {
-        resolvedOwnerId = 'admin-1';
-      }
-
-      // If caller is authenticated, enforce cross-tenant isolation
-      if (caller && !caller.isUniversalAdmin && resolvedOwnerId !== caller.uid) {
-        return res.status(403).json({
-          success: false,
-          error: 'Cross-account email dispatch is forbidden.',
-        });
-      }
-
-      const ownerRecord = await getOwnerSmtpRecord(resolvedOwnerId, caller?.firebaseIdToken);
-
-      // Only allow caller-provided inline SMTP credentials when authenticated for their own account
-      const allowInlineCredentials = Boolean(
-        caller && (caller.isUniversalAdmin || resolvedOwnerId === caller.uid)
-      );
-
-      const host = String(allowInlineCredentials && bodyHost ? bodyHost : ownerRecord?.host || 'smtp.gmail.com').trim();
-      const parsedPort = Number(allowInlineCredentials && bodyPort ? bodyPort : ownerRecord?.port || 587);
-      const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
-      const user = String(allowInlineCredentials && bodyUser ? bodyUser : ownerRecord?.user || '').trim();
-      const decryptedStoredPass = ownerRecord?.passEncrypted ? decryptSecret(ownerRecord.passEncrypted) : '';
-      const inlinePassNormalized =
-        allowInlineCredentials && typeof bodyPass === 'string'
-          ? normalizeSmtpPassword(host, bodyPass)
-          : '';
-      const pass = inlinePassNormalized || normalizeSmtpPassword(host, decryptedStoredPass);
-      const fromEmail = String(allowInlineCredentials && bodyFromEmail ? bodyFromEmail : ownerRecord?.fromEmail || user).trim();
-      const fromName = String(allowInlineCredentials && bodyFromName ? bodyFromName : ownerRecord?.fromName || 'Event Notifications').trim();
-
-      if (!user || !pass) {
-        return res.status(400).json({
-          success: false,
-          error: 'This event owner has not configured outgoing SMTP credentials yet.',
-        });
-      }
-
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure: port === 465,
-        auth: { user, pass },
-        tls: { rejectUnauthorized: false },
-        connectionTimeout: 6500,
-        greetingTimeout: 6500,
-        socketTimeout: 8000,
+      const ownerCheck = await resolveAuthoritativeDispatchOwner({
+        formId: formId ? String(formId) : undefined,
+        bodyOwnerId: bodyOwnerId ? String(bodyOwnerId) : undefined,
+        caller,
+        isPublicConfirmation: isPublicConf,
+        hasInlineCredentials,
       });
 
-      const info = await withSmtpTimeout(
-        transporter.sendMail({
-          from: `"${fromName}" <${fromEmail}>`,
-          to: Array.isArray(to) ? to.join(', ') : String(to),
-          subject: subject || 'Event Registration Pass',
-          text: text || 'Thank you for registering.',
-          html: html || `<p>${text || 'Thank you for registering.'}</p>`,
-        }),
-        8500
+      if (ownerCheck.errorStatus) {
+        return res.status(ownerCheck.errorStatus).json({
+          success: false,
+          status: 'FAILED',
+          error: ownerCheck.errorMessage,
+        });
+      }
+
+      const resolvedOwnerId = ownerCheck.ownerId;
+      const allowInlineCredentials = Boolean(
+        caller && (caller.isUniversalAdmin || resolvedOwnerId === caller.uid) && hasInlineCredentials
       );
 
-      return res.status(200).json({ success: true, messageId: info.messageId });
-    } catch (error: any) {
-      let errorMessage = error?.message || 'Failed to deliver message.';
-      if (error?.code === 'EAUTH' || errorMessage.includes('535')) {
-        errorMessage = 'Email Authentication Failed (535): Invalid Gmail address or 16-character App Password.';
-      } else if (error?.code === 'ETIMEDOUT' || error?.code === 'ECONNREFUSED' || error?.code === 'ESOCKET') {
-        errorMessage = 'Network Connection Timeout: Verify SMTP host (smtp.gmail.com) and port (587 or 465).';
+      // Compute idempotency key to prevent accidental duplicate sends on retry
+      const subjectStr = String(subject || 'Event Registration Pass').slice(0, 400);
+      const recipientsKey = recipients.map((r) => r.toLowerCase()).sort().join(',');
+      const idempotencyKey =
+        typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.trim()
+          ? rawIdempotencyKey.trim().slice(0, 128)
+          : crypto
+              .createHash('sha256')
+              .update(`${resolvedOwnerId}|${formId || ''}|${recipientsKey}|${subjectStr}`)
+              .digest('hex')
+              .slice(0, 32);
+
+      serverStore.platformData.emailQueue = serverStore.platformData.emailQueue || {};
+
+      // Check for active in-flight or already sent idempotent public confirmation
+      const duplicateInFlight = Object.values(serverStore.platformData.emailQueue).find(
+        (q) =>
+          q.idempotencyKey === idempotencyKey &&
+          (q.status === 'PENDING' || q.status === 'PROCESSING' || (isPublicConf && q.status === 'SENT'))
+      );
+      if (duplicateInFlight) {
+        const log = syncQueueItemToEmailLog(duplicateInFlight, duplicateInFlight.fromEmail || '');
+        return res.status(200).json({
+          success: duplicateInFlight.status === 'SENT' || duplicateInFlight.status === 'PARTIALLY SENT' || duplicateInFlight.status === 'PENDING',
+          deduplicated: true,
+          status: duplicateInFlight.status,
+          queueId: duplicateInFlight.id,
+          logId: log.id,
+          messageId: duplicateInFlight.messageId,
+          smtpResponse: duplicateInFlight.smtpResponse,
+          accepted: duplicateInFlight.acceptedRecipients || [],
+          rejected: duplicateInFlight.rejectedRecipients || [],
+          sentAt: duplicateInFlight.sentAt,
+          acceptanceNote: duplicateInFlight.acceptanceNote,
+        });
       }
-      return res.status(500).json({ success: false, error: errorMessage });
+
+      const now = new Date().toISOString();
+      const queueId = `eq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+      const logId = `log-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+      const ownerSmtp = await getOwnerSmtpRecord(resolvedOwnerId, caller?.firebaseIdToken);
+
+      const queueItem: ServerQueuedEmail = {
+        id: queueId,
+        logId,
+        ownerId: resolvedOwnerId,
+        to: recipients.join(', '),
+        recipients,
+        subject: subjectStr,
+        html: String(html || `<p>${text || 'Thank you for registering.'}</p>`),
+        text: text ? String(text) : 'Thank you for registering.',
+        fromName: allowInlineCredentials && bodyFromName ? String(bodyFromName).trim() : ownerSmtp?.fromName,
+        fromEmail: allowInlineCredentials && bodyFromEmail ? String(bodyFromEmail).trim() : ownerSmtp?.fromEmail || ownerSmtp?.user,
+        formId: formId ? String(formId) : undefined,
+        formTitle: ownerCheck.formTitle || (bodyFormTitle ? String(bodyFormTitle) : undefined),
+        recipientType:
+          recipientType || (recipients.length > 1 ? 'form_specific' : 'single'),
+        status: 'PENDING',
+        attempts: 0,
+        maxAttempts: 3,
+        createdAt: now,
+        updatedAt: now,
+        idempotencyKey,
+      };
+
+      serverStore.platformData.emailQueue[queueId] = queueItem;
+      serverStore.persistPlatformData();
+      const initialLog = syncQueueItemToEmailLog(queueItem, ownerSmtp?.fromEmail || ownerSmtp?.user || '');
+
+      if (queueOnly === true) {
+        setTimeout(() => {
+          void processQueuedEmailById(queueId, undefined, caller?.firebaseIdToken, true).catch(() => {});
+        }, 10);
+        return res.status(202).json({
+          success: true,
+          status: 'PENDING',
+          queued: true,
+          queueId,
+          logId: initialLog.id,
+          message: 'Email queued (PENDING) for paced SMTP delivery.',
+        });
+      }
+
+      const inlineCreds = allowInlineCredentials
+        ? {
+            host: bodyHost ? String(bodyHost).trim() : undefined,
+            port: bodyPort ? Number(bodyPort) : undefined,
+            user: bodyUser ? String(bodyUser).trim() : undefined,
+            pass: typeof bodyPass === 'string' ? bodyPass : undefined,
+            fromEmail: bodyFromEmail ? String(bodyFromEmail).trim() : undefined,
+            fromName: bodyFromName ? String(bodyFromName).trim() : undefined,
+          }
+        : undefined;
+
+      const { queueItem: finalItem, emailLog, result } = await processQueuedEmailById(
+        queueId,
+        inlineCreds,
+        caller?.firebaseIdToken,
+        Boolean(allowBackgroundRetry)
+      );
+
+      if (finalItem.status === 'SENT' || finalItem.status === 'PARTIALLY SENT') {
+        return res.status(200).json({
+          success: true,
+          status: finalItem.status,
+          queueId: finalItem.id,
+          logId: emailLog.id,
+          messageId: finalItem.messageId,
+          smtpResponse: finalItem.smtpResponse,
+          accepted: finalItem.acceptedRecipients || [],
+          rejected: finalItem.rejectedRecipients || [],
+          sentAt: finalItem.sentAt,
+          error: finalItem.error,
+          acceptanceNote: finalItem.acceptanceNote || SMTP_ACCEPTANCE_NOTE,
+        });
+      }
+
+      if (finalItem.status === 'PENDING') {
+        return res.status(202).json({
+          success: true,
+          queued: true,
+          status: 'PENDING',
+          queueId: finalItem.id,
+          logId: emailLog.id,
+          attempts: finalItem.attempts,
+          maxAttempts: finalItem.maxAttempts,
+          error: finalItem.error,
+          message: 'Temporary SMTP issue detected. Email queued for automatic retry.',
+        });
+      }
+
+      return res.status(result?.error?.includes('not configured') ? 400 : 500).json({
+        success: false,
+        status: 'FAILED',
+        queueId: finalItem.id,
+        logId: emailLog.id,
+        smtpResponse: finalItem.smtpResponse,
+        accepted: finalItem.acceptedRecipients || [],
+        rejected: finalItem.rejectedRecipients || [],
+        error: finalItem.error || 'Failed to deliver email.',
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        status: 'FAILED',
+        error: formatSmtpFailureMessage(error),
+      });
     }
+  });
+
+  app.get('/api/email-queue', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const targetOwnerId = String(req.query.ownerId || caller.uid).trim();
+    if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account email queue access is forbidden.' });
+    }
+    const items = Object.values(serverStore.platformData.emailQueue || {})
+      .filter((item) => item && (caller.isUniversalAdmin && !req.query.ownerId ? true : item.ownerId === targetOwnerId))
+      .map(({ html: _h, text: _t, ...summary }) => summary)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 200);
+    return res.status(200).json({ success: true, items });
+  });
+
+  app.post('/api/email-queue/process', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    await sweepPendingEmailQueue();
+    return res.status(200).json({ success: true });
+  });
+
+  app.get('/api/email-logs', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+    const effectiveOwner = caller.isUniversalAdmin ? requestedOwner : caller.uid;
+    if (!caller.isUniversalAdmin && requestedOwner && requestedOwner !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account email log access is forbidden.' });
+    }
+    const allLogs = Object.values(serverStore.platformData.emailLogs || {}) as Array<Record<string, any>>;
+    const filtered = allLogs
+      .filter((l) => l && (!effectiveOwner || l.ownerId === effectiveOwner))
+      .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    return res.status(200).json({ success: true, logs: filtered });
+  });
+
+  app.post('/api/email-logs', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const log = req.body?.log;
+    if (!log || typeof log.id !== 'string' || typeof log.subject !== 'string') {
+      return res.status(400).json({ success: false, error: 'Valid email log entry is required.' });
+    }
+    const ownerId = caller.isUniversalAdmin ? String(log.ownerId || caller.uid) : caller.uid;
+    const saved = upsertServerEmailLog({ ...log, ownerId });
+    return res.status(200).json({ success: true, log: saved });
+  });
+
+  app.delete('/api/email-logs', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const targetOwnerId = String(req.query.ownerId || caller.uid).trim();
+    if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account email log deletion is forbidden.' });
+    }
+    if (serverStore.platformData.emailLogs) {
+      for (const [id, entry] of Object.entries(serverStore.platformData.emailLogs)) {
+        if (entry?.ownerId === targetOwnerId) {
+          delete serverStore.platformData.emailLogs[id];
+        }
+      }
+      serverStore.persistPlatformData();
+    }
+    return res.status(200).json({ success: true });
   });
 
   // 7. Global Platform Notifications & Per-User Read Status

@@ -25,6 +25,7 @@ import { ShieldAlert, LogOut } from 'lucide-react';
 import { HomePage } from './components/HomePage';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardOverview } from './components/DashboardOverview';
+import { PublicForm } from './components/PublicForm';
 
 function isDynamicImportError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
@@ -86,7 +87,6 @@ const CheckInScanner = lazyWithRetry(() => import('./components/CheckInScanner')
 const EmailCentre = lazyWithRetry(() => import('./components/EmailCentre').then((m) => ({ default: m.EmailCentre })), 'EmailCentre');
 const SettingsView = lazyWithRetry(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })), 'SettingsView');
 const UsersManager = lazyWithRetry(() => import('./components/UsersManager').then((m) => ({ default: m.UsersManager })), 'UsersManager');
-const PublicForm = lazyWithRetry(() => import('./components/PublicForm').then((m) => ({ default: m.PublicForm })), 'PublicForm');
 const RegistrationPortal = lazyWithRetry(() => import('./components/RegistrationPortal').then((m) => ({ default: m.RegistrationPortal })), 'RegistrationPortal');
 const PublicHelpDesk = lazyWithRetry(() => import('./components/PublicHelpDesk').then((m) => ({ default: m.PublicHelpDesk })), 'PublicHelpDesk');
 const HelpDeskAdmin = lazyWithRetry(() => import('./components/HelpDeskAdmin').then((m) => ({ default: m.HelpDeskAdmin })), 'HelpDeskAdmin');
@@ -145,14 +145,26 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
   }
 }
 
-const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' }> = () => (
-  <div className="min-h-[60vh] bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
-    <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
-    <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">
-      Loading Form Workspace...
-    </p>
-  </div>
-);
+const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' | 'form' }> = ({ variant = 'workspace' }) => {
+  if (variant === 'form') {
+    return (
+      <div className="min-h-screen bg-[#F8FAF6] text-lime-950 flex flex-col items-center justify-center p-6 gap-3">
+        <div className="w-7 h-7 border-[3px] border-lime-600 border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-extrabold text-lime-900/80 tracking-wider uppercase">
+          Loading Form Details...
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="min-h-[45vh] bg-transparent text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3">
+      <div className="w-7 h-7 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
+      <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">
+        Loading...
+      </p>
+    </div>
+  );
+};
 
 type UnauthView = 'home' | 'signin' | 'signup';
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -929,23 +941,19 @@ function AppContent() {
 
   if (publicHelpDeskSlug) {
     return (
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<RouteFallback variant="form" />}>
         <PublicHelpDesk slugOrId={publicHelpDeskSlug} />
       </Suspense>
     );
   }
 
   if (publicFormSlug) {
-    return (
-      <Suspense fallback={<RouteFallback />}>
-        <PublicForm slugOrId={publicFormSlug} parentCode={parentCode} />
-      </Suspense>
-    );
+    return <PublicForm slugOrId={publicFormSlug} parentCode={parentCode} />;
   }
 
   if (isPortalRoute) {
     return (
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<RouteFallback variant="form" />}>
         <RegistrationPortal
           onBackToHome={() => {
             setIsPortalRoute(false);

@@ -116,10 +116,22 @@
         "failedCount": { "type": "number" },
         "formId": { "type": "string", "maxLength": 128 },
         "formTitle": { "type": "string", "maxLength": 300 },
-        "status": { "type": "string", "enum": ["sent", "failed", "queued", "simulated"] },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "PROCESSING", "SENT", "FAILED", "PARTIALLY SENT", "sent", "failed", "queued", "simulated"]
+        },
         "recipientType": { "type": "string", "enum": ["all", "form_specific", "unattended", "single"] },
         "recipientEmail": { "type": "string", "maxLength": 254 },
+        "acceptedRecipients": { "type": "array" },
+        "rejectedRecipients": { "type": "array" },
+        "messageId": { "type": "string", "maxLength": 256 },
+        "smtpResponse": { "type": "string", "maxLength": 500 },
         "errorMessage": { "type": "string", "maxLength": 1000 },
+        "acceptanceNote": { "type": "string", "maxLength": 300 },
+        "queueId": { "type": "string", "maxLength": 128 },
+        "attempts": { "type": "number" },
+        "sentAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 },
         "sender": { "type": "string", "maxLength": 254 }
       },

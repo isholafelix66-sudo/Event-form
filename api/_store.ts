@@ -17,6 +17,8 @@ export interface ServerUserRecord {
   hasPassword: boolean;
   credentialLabel: string;
   lockEnabled?: boolean;
+  smtpConfigured?: boolean;
+  smtpEmail?: string;
   loginCount: number;
   lastLoginProvider?: string;
   createdAt: string;
@@ -62,6 +64,39 @@ export interface ServerGlobalNotification {
   createdBy: string;
 }
 
+export type QueueEmailStatus = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED' | 'PARTIALLY SENT';
+
+export interface ServerQueuedEmail {
+  id: string;
+  ownerId: string;
+  to: string;
+  recipients?: string[];
+  subject: string;
+  html: string;
+  text?: string;
+  fromName?: string;
+  fromEmail?: string;
+  formId?: string;
+  formTitle?: string;
+  recipientType?: 'all' | 'form_specific' | 'unattended' | 'single';
+  status: QueueEmailStatus;
+  attempts: number;
+  maxAttempts: number;
+  createdAt: string;
+  updatedAt: string;
+  lastAttemptAt?: string;
+  sentAt?: string;
+  error?: string;
+  messageId?: string;
+  smtpResponse?: string;
+  acceptedRecipients?: string[];
+  rejectedRecipients?: string[];
+  acceptanceNote?: string;
+  idempotencyKey?: string;
+  logId?: string;
+  retryAfter?: number;
+}
+
 export interface AdminAuthPersistedState {
   passcodeHash: string | null;
   passcodeEncrypted?: string;
@@ -86,6 +121,10 @@ export interface PlatformStoreData {
   visits: ServerVisitRecord[];
   globalNotifications: Record<string, ServerGlobalNotification>;
   notificationReads: Record<string, Record<string, string>>;
+  smtpConfigs?: Record<string, any>;
+  smtpRemovedAt?: Record<string, string>;
+  emailQueue?: Record<string, ServerQueuedEmail>;
+  emailLogs?: Record<string, any>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -154,6 +193,10 @@ export class ServerStoreManager {
     visits: [],
     globalNotifications: {},
     notificationReads: {},
+    smtpConfigs: {},
+    smtpRemovedAt: {},
+    emailQueue: {},
+    emailLogs: {},
   };
 
   private aesKey: Buffer;
@@ -265,6 +308,22 @@ export class ServerStoreManager {
                 parsed.notificationReads && typeof parsed.notificationReads === 'object'
                   ? parsed.notificationReads
                   : {},
+              smtpConfigs:
+                parsed.smtpConfigs && typeof parsed.smtpConfigs === 'object'
+                  ? parsed.smtpConfigs
+                  : {},
+              smtpRemovedAt:
+                parsed.smtpRemovedAt && typeof parsed.smtpRemovedAt === 'object'
+                  ? parsed.smtpRemovedAt
+                  : {},
+              emailQueue:
+                parsed.emailQueue && typeof parsed.emailQueue === 'object'
+                  ? parsed.emailQueue
+                  : {},
+              emailLogs:
+                parsed.emailLogs && typeof parsed.emailLogs === 'object'
+                  ? parsed.emailLogs
+                  : {},
             };
           }
           break;
@@ -331,9 +390,17 @@ export class ServerStoreManager {
       updatedAt: new Date().toISOString(),
     };
 
-    // Keep unified uid key if an email previously had a provisional uid
+    // Keep unified uid key if an email previously had a provisional uid and migrate SMTP metadata safely
     if (existingByEmail && existingByEmail.uid !== merged.uid) {
-      delete this.platformData.users[existingByEmail.uid];
+      const oldUid = existingByEmail.uid;
+      if (this.platformData.smtpConfigs?.[oldUid] && !this.platformData.smtpConfigs?.[merged.uid]) {
+        this.platformData.smtpConfigs[merged.uid] = {
+          ...this.platformData.smtpConfigs[oldUid],
+          ownerId: merged.uid,
+        };
+        delete this.platformData.smtpConfigs[oldUid];
+      }
+      delete this.platformData.users[oldUid];
     }
     this.platformData.users[merged.uid] = merged;
     this.persistPlatformData();

@@ -1050,28 +1050,77 @@ class DatabaseService {
       // fall through to Firestore + local merge
     }
 
-    // 2. Merge Firestore records when available (non-destructive)
+    // 2. Merge Firestore records when available (strictly respecting timestamps and removals)
     try {
-      const snap = await getDocs(collection(db, 'users'));
-      snap.docs.forEach((d) => {
+      const [usersSnap, smtpSnap] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'smtp_configs')).catch(() => null),
+      ]);
+
+      const smtpDocsByUid = new Map<string, { configured: boolean; user: string; updatedAt?: string }>();
+      if (smtpSnap) {
+        smtpSnap.docs.forEach((sd) => {
+          const sdata = sd.data() as Record<string, any>;
+          const active = Boolean(sdata.enabled !== false && sdata.user && (sdata.hasPassword || sdata.passEncrypted));
+          smtpDocsByUid.set(sd.id, {
+            configured: active,
+            user: active ? String(sdata.user || '') : '',
+            updatedAt: typeof sdata.updatedAt === 'string' ? sdata.updatedAt : undefined,
+          });
+        });
+      }
+
+      usersSnap.docs.forEach((d) => {
         const data = d.data() as UserAccount;
-        const key = (data.email || d.id).toLowerCase();
+        const uid = data.uid || d.id;
+        const key = (data.email || uid).toLowerCase();
         const prev = userMap.get(key);
+        const prevMs = prev?.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
+        const dataMs = data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
+        const smtpDoc = smtpDocsByUid.get(uid) || smtpDocsByUid.get(d.id);
+        const smtpMs = smtpDoc?.updatedAt ? new Date(smtpDoc.updatedAt).getTime() : 0;
+
+        let resolvedSmtpConfigured: boolean;
+        let resolvedSmtpEmail: string;
+
+        if (prev) {
+          if (smtpDoc && smtpMs > prevMs) {
+            resolvedSmtpConfigured = smtpDoc.configured;
+            resolvedSmtpEmail = smtpDoc.user;
+          } else if (dataMs > prevMs && typeof data.smtpConfigured === 'boolean') {
+            resolvedSmtpConfigured = data.smtpConfigured;
+            resolvedSmtpEmail = data.smtpConfigured ? data.smtpEmail || '' : '';
+          } else {
+            resolvedSmtpConfigured = Boolean(prev.smtpConfigured);
+            resolvedSmtpEmail = prev.smtpConfigured ? prev.smtpEmail || '' : '';
+          }
+        } else {
+          if (smtpDoc && smtpMs >= dataMs) {
+            resolvedSmtpConfigured = smtpDoc.configured;
+            resolvedSmtpEmail = smtpDoc.user;
+          } else {
+            resolvedSmtpConfigured = Boolean(data.smtpConfigured);
+            resolvedSmtpEmail = data.smtpConfigured ? data.smtpEmail || '' : '';
+          }
+        }
+
         userMap.set(key, {
           ...prev,
           ...data,
-          uid: data.uid || d.id,
-          email: data.email || d.id,
+          uid,
+          email: data.email || uid,
           displayName: data.displayName || prev?.displayName || 'Workspace User',
           status: data.status || prev?.status || 'active',
           authProvider: prev?.authProvider || data.authProvider || 'email',
           emailVerified: Boolean(prev?.emailVerified || data.emailVerified),
           hasPassword: Boolean(prev?.hasPassword || data.hasPassword),
           credentialLabel: prev?.credentialLabel || data.credentialLabel,
-          smtpConfigured: Boolean(prev?.smtpConfigured || data.smtpConfigured),
-          smtpEmail: prev?.smtpEmail || data.smtpEmail || '',
+          smtpConfigured: resolvedSmtpConfigured,
+          smtpEmail: resolvedSmtpEmail,
           loginCount: Math.max(Number(prev?.loginCount || 0), Number(data.loginCount || 0)),
           createdAt: data.createdAt || prev?.createdAt || new Date().toISOString(),
+          updatedAt:
+            dataMs > prevMs ? data.updatedAt : prev?.updatedAt || data.updatedAt || new Date().toISOString(),
         });
       });
     } catch {
@@ -1150,6 +1199,52 @@ class DatabaseService {
       activities,
       visits,
       iamAvailable,
+    };
+  }
+
+  subscribeAdminOverview(onUpdate: () => void): () => void {
+    const unsubs: Array<() => void> = [];
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const trigger = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        onUpdate();
+      }, 250);
+    };
+
+    try {
+      if (auth.currentUser) {
+        unsubs.push(onSnapshot(collection(db, 'users'), () => trigger(), () => {}));
+        unsubs.push(onSnapshot(collection(db, 'smtp_configs'), () => trigger(), () => {}));
+        unsubs.push(onSnapshot(collection(db, 'forms'), () => trigger(), () => {}));
+        unsubs.push(onSnapshot(collection(db, 'responses'), () => trigger(), () => {}));
+      }
+    } catch {
+      // Non-blocking fallback to interval sync below
+    }
+
+    const pollTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        onUpdate();
+      }
+    }, 4500);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        onUpdate();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      unsubs.forEach((u) => u());
     };
   }
 
@@ -2276,23 +2371,6 @@ class DatabaseService {
       queuedAt: createdAt,
     });
 
-    const settings = this.getScopedSiteSettings(ownerId);
-    if (settings.enableEmailConfirmations && email && auth.currentUser) {
-      this.addEmailLog(
-        {
-          ownerId,
-          subject: `Your Registration & Digital Pass for ${form.title} (${reference})`,
-          recipientsCount: 1,
-          formId: form.id,
-          formTitle: form.title,
-          status: 'sent',
-          recipientType: 'form_specific',
-          sender: settings.contactEmail || ownerEmail,
-        },
-        ownerId
-      ).catch(() => {});
-    }
-
     return { response: newResponse, isDuplicate: false };
   }
 
@@ -2396,37 +2474,99 @@ class DatabaseService {
   }
 
   // =========================================================================
-  // EMAIL LOGS (SCOPED BY OWNER)
+  // EMAIL LOGS (SCOPED BY OWNER — MERGED WITH VERIFIED SERVER AUDIT LOGS)
   // =========================================================================
 
   async getEmailLogs(ownerId?: string): Promise<EmailLog[]> {
+    const merged = new Map<string, EmailLog>();
+    const rankStatus = (status?: string) => {
+      const s = String(status || '').toUpperCase();
+      if (s === 'SENT' || s === 'PARTIALLY SENT') return 4;
+      if (s === 'FAILED') return 3;
+      if (s === 'PROCESSING') return 2;
+      if (s === 'PENDING' || s === 'QUEUED') return 1;
+      return 0;
+    };
+    const mergeLog = (incoming: EmailLog) => {
+      if (!incoming?.id) return;
+      const prev = merged.get(incoming.id);
+      if (!prev) {
+        merged.set(incoming.id, incoming);
+        return;
+      }
+      const prevMs = new Date(prev.updatedAt || prev.sentAt || prev.timestamp || 0).getTime();
+      const nextMs = new Date(incoming.updatedAt || incoming.sentAt || incoming.timestamp || 0).getTime();
+      if (nextMs > prevMs || (nextMs === prevMs && rankStatus(incoming.status) >= rankStatus(prev.status))) {
+        merged.set(incoming.id, { ...prev, ...incoming });
+      }
+    };
+
+    try {
+      const headers = await getAuthHeaders();
+      const url = ownerId
+        ? `/api/email-logs?ownerId=${encodeURIComponent(ownerId)}`
+        : '/api/email-logs';
+      const res = await fetch(url, { headers, credentials: 'include' });
+      if (res.ok) {
+        const data = await parseApiJson(res);
+        if (Array.isArray(data?.logs)) {
+          data.logs.forEach((l: EmailLog) => mergeLog(l));
+        }
+      }
+    } catch {
+      // fall back to Firestore + local cache
+    }
+
     try {
       const q = ownerId
         ? query(collection(db, 'email_logs'), where('ownerId', '==', ownerId))
         : collection(db, 'email_logs');
       const snap = await getDocs(q);
-      const list = snap.docs.map((d) => d.data() as EmailLog);
-      list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      this.setScopedEmailLogs(list, ownerId);
-      return list;
+      snap.docs.forEach((d) => mergeLog(d.data() as EmailLog));
     } catch {
+      // ignore if Firestore blocked or offline
+    }
+
+    if (merged.size === 0) {
       return this.getScopedEmailLogs(ownerId);
     }
+
+    const list = Array.from(merged.values()).sort(
+      (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+    );
+    this.setScopedEmailLogs(list, ownerId);
+    return list;
   }
 
-  async addEmailLog(log: Omit<EmailLog, 'id' | 'timestamp'>, ownerId?: string): Promise<EmailLog> {
+  async addEmailLog(
+    log: Omit<EmailLog, 'id' | 'timestamp'> & { id?: string; timestamp?: string },
+    ownerId?: string
+  ): Promise<EmailLog> {
     const effectiveOwnerId = log.ownerId || ownerId || auth.currentUser?.uid || 'admin-1';
     const newLog: EmailLog = {
       ...log,
       ownerId: effectiveOwnerId,
-      id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      timestamp: new Date().toISOString(),
+      id: log.id || `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      timestamp: log.timestamp || new Date().toISOString(),
     };
-    const logs = [newLog, ...this.getScopedEmailLogs(ownerId)];
-    this.setScopedEmailLogs(logs, ownerId);
+    const existing = this.getScopedEmailLogs(ownerId).filter((l) => l.id !== newLog.id);
+    this.setScopedEmailLogs([newLog, ...existing], ownerId);
+
+    getAuthHeaders()
+      .then((headers) =>
+        fetch('/api/email-logs', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ log: cleanForFirestore(newLog) }),
+        })
+      )
+      .catch(() => {});
 
     try {
-      await setDoc(doc(db, 'email_logs', newLog.id), cleanForFirestore(newLog));
+      if (auth.currentUser) {
+        await setDoc(doc(db, 'email_logs', newLog.id), cleanForFirestore(newLog), { merge: true });
+      }
     } catch (e) {
       console.warn('Firestore email log write:', e);
     }
@@ -2436,6 +2576,18 @@ class DatabaseService {
   async clearEmailLogs(ownerId?: string): Promise<void> {
     const all = await this.getEmailLogs(ownerId);
     this.setScopedEmailLogs([], ownerId);
+
+    try {
+      const headers = await getAuthHeaders();
+      const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
+      await fetch(`/api/email-logs?ownerId=${encodeURIComponent(targetOwnerId)}`, {
+        method: 'DELETE',
+        headers,
+        credentials: 'include',
+      });
+    } catch {
+      // ignore
+    }
 
     for (const l of all) {
       deleteDoc(doc(db, 'email_logs', l.id)).catch(() => {});
@@ -2466,6 +2618,7 @@ class DatabaseService {
             fromEmail: data.config.fromEmail || data.config.user || '',
             enabled: data.config.enabled ?? true,
             hasPassword: Boolean(data.config.hasPassword),
+            updatedAt: data.config.updatedAt,
           };
         }
       }
@@ -2508,23 +2661,38 @@ class DatabaseService {
       throw new Error(data?.error || data?.message || 'Failed to save encrypted SMTP settings.');
     }
 
-    // Store non-secret metadata mirror in Firestore smtp_configs/{ownerId} if caller is signed in to Firebase Auth
+    const now = new Date().toISOString();
+    const isConfigured = Boolean(
+      data?.configured ?? (data.config.enabled !== false && data.config.user && data.config.hasPassword)
+    );
+
+    // Mirror non-secret metadata in Firestore smtp_configs/{ownerId} & users/{ownerId} for live Universal Admin sync
     if (auth.currentUser) {
-      await setDoc(
-        doc(db, 'smtp_configs', targetOwnerId),
-        cleanForFirestore({
-          ownerId: targetOwnerId,
-          host: data.config.host,
-          port: data.config.port,
-          user: data.config.user,
-          fromName: data.config.fromName,
-          fromEmail: data.config.fromEmail,
-          enabled: data.config.enabled,
-          hasPassword: Boolean(data.config.hasPassword),
-          updatedAt: new Date().toISOString(),
-        }),
-        { merge: true }
-      ).catch(() => {});
+      await Promise.allSettled([
+        setDoc(
+          doc(db, 'smtp_configs', targetOwnerId),
+          cleanForFirestore({
+            ownerId: targetOwnerId,
+            host: data.config.host,
+            port: data.config.port,
+            user: data.config.user,
+            fromName: data.config.fromName,
+            fromEmail: data.config.fromEmail,
+            enabled: data.config.enabled,
+            hasPassword: Boolean(data.config.hasPassword),
+            updatedAt: now,
+          }),
+          { merge: true }
+        ),
+        updateDoc(
+          doc(db, 'users', targetOwnerId),
+          cleanForFirestore({
+            smtpConfigured: isConfigured,
+            smtpEmail: isConfigured ? data.config.user : '',
+            updatedAt: now,
+          })
+        ),
+      ]);
     }
 
     return {
@@ -2536,7 +2704,41 @@ class DatabaseService {
       fromEmail: data.config.fromEmail,
       enabled: data.config.enabled,
       hasPassword: Boolean(data.config.hasPassword),
+      updatedAt: now,
     };
+  }
+
+  async removeSMTPSettings(ownerId?: string): Promise<SMTPSettings> {
+    const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
+    const headers = await getAuthHeaders();
+
+    const res = await fetch(`/api/smtp/config?ownerId=${encodeURIComponent(targetOwnerId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || data?.message || 'Failed to remove SMTP configuration.');
+    }
+
+    const now = new Date().toISOString();
+    if (auth.currentUser) {
+      await Promise.allSettled([
+        deleteDoc(doc(db, 'smtp_configs', targetOwnerId)),
+        updateDoc(
+          doc(db, 'users', targetOwnerId),
+          cleanForFirestore({
+            smtpConfigured: false,
+            smtpEmail: '',
+            updatedAt: now,
+          })
+        ),
+      ]);
+    }
+
+    return { ...DEFAULT_SMTP_SETTINGS, updatedAt: now };
   }
 
   async testSMTPConnection(

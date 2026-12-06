@@ -200,7 +200,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'subject', 'recipientsCount', 'successCount', 'failedCount',
           'formId', 'formTitle', 'status', 'recipientType', 'recipientEmail',
-          'errorMessage', 'timestamp', 'sender'
+          'acceptedRecipients', 'rejectedRecipients', 'messageId', 'smtpResponse',
+          'errorMessage', 'acceptanceNote', 'queueId', 'attempts', 'sentAt',
+          'updatedAt', 'timestamp', 'sender'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerId)
@@ -210,10 +212,19 @@ service cloud.firestore {
         && isOptNum(data, 'failedCount')
         && isOptStr(data, 'formId', 128)
         && isOptStr(data, 'formTitle', 300)
-        && data.status in ['sent', 'failed', 'queued', 'simulated']
+        && data.status in ['PENDING', 'PROCESSING', 'SENT', 'FAILED', 'PARTIALLY SENT', 'sent', 'failed', 'queued', 'simulated']
         && (!('recipientType' in data) || data.recipientType == null || data.recipientType in ['all', 'form_specific', 'unattended', 'single'])
         && isOptStr(data, 'recipientEmail', 254)
+        && (!('acceptedRecipients' in data) || data.acceptedRecipients == null || (data.acceptedRecipients is list && data.acceptedRecipients.size() <= 50))
+        && (!('rejectedRecipients' in data) || data.rejectedRecipients == null || (data.rejectedRecipients is list && data.rejectedRecipients.size() <= 50))
+        && isOptStr(data, 'messageId', 256)
+        && isOptStr(data, 'smtpResponse', 500)
         && isOptStr(data, 'errorMessage', 1000)
+        && isOptStr(data, 'acceptanceNote', 300)
+        && isOptStr(data, 'queueId', 128)
+        && isOptNum(data, 'attempts')
+        && isOptStr(data, 'sentAt', 64)
+        && isOptStr(data, 'updatedAt', 64)
         && data.timestamp is string && data.timestamp.size() <= 64
         && isOptStr(data, 'sender', 254);
     }
@@ -426,8 +437,9 @@ service cloud.firestore {
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'email', 'displayName', 'organizationName', 'authProvider', 'emailVerified',
-              'hasPassword', 'credentialLabel', 'loginCount', 'lastLoginProvider',
-              'lockEnabled', 'lockPinHash', 'lockAutoMinutes', 'lastLogin', 'updatedAt', 'photoURL'
+              'hasPassword', 'credentialLabel', 'smtpConfigured', 'smtpEmail',
+              'loginCount', 'lastLoginProvider', 'lockEnabled', 'lockPinHash',
+              'lockAutoMinutes', 'lastLogin', 'updatedAt', 'photoURL'
             ])
           )
         );
@@ -649,6 +661,24 @@ service cloud.firestore {
         && isValidEmailLog(incoming())
         && incoming().id == logId
         && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(logId)
+        && isSignedIn()
+        && isValidEmailLog(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'recipientsCount', 'successCount', 'failedCount',
+              'acceptedRecipients', 'rejectedRecipients', 'messageId',
+              'smtpResponse', 'errorMessage', 'acceptanceNote', 'attempts',
+              'sentAt', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(logId)
         && isSignedIn()
         && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());

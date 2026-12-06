@@ -23,7 +23,29 @@ import {
   Flame,
   Zap,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
+
+const SMTP_ACCEPTANCE_NOTE =
+  'Accepted by outgoing SMTP server for delivery (final inbox placement depends on recipient mail provider).';
+
+type CanonicalEmailStatus = 'PENDING' | 'PROCESSING' | 'SENT' | 'FAILED' | 'PARTIALLY SENT';
+
+const normalizeEmailStatus = (raw?: string): CanonicalEmailStatus => {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'SENT') return 'SENT';
+  if (s === 'PARTIALLY SENT') return 'PARTIALLY SENT';
+  if (s === 'PROCESSING') return 'PROCESSING';
+  if (s === 'PENDING' || s === 'QUEUED') return 'PENDING';
+  return 'FAILED';
+};
+
+const upsertEmailLogList = (prev: EmailLog[], incoming: EmailLog): EmailLog[] => {
+  const filtered = prev.filter((item) => item.id !== incoming.id);
+  return [incoming, ...filtered].sort(
+    (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+  );
+};
 
 export interface EmailCentreProps {
   initialFormId?: string | null;
@@ -205,13 +227,14 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   const [activeTab, setActiveTab] = useState<'compose' | 'logs' | 'smtp'>('compose');
   const [smtpSaved, setSmtpSaved] = useState(false);
   const [smtpSaving, setSmtpSaving] = useState(false);
+  const [smtpRemoving, setSmtpRemoving] = useState(false);
   const [showSmtpPass, setShowSmtpPass] = useState(false);
   const [smtpFeedback, setSmtpFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showPreview, setShowPreview] = useState(true);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [autoSending, setAutoSending] = useState(false);
   const [autoMonitorActive, setAutoMonitorActive] = useState(true);
-  const [logFilter, setLogFilter] = useState<'all' | 'sent' | 'failed'>('all');
+  const [logFilter, setLogFilter] = useState<'all' | 'sent' | 'pending' | 'failed'>('all');
 
   const predictReminderStage = (eventDateStr?: string): 'reminder_2days' | 'reminder_1day' | 'reminder_dday' => {
     if (!eventDateStr) return 'reminder_2days';
@@ -287,6 +310,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       const templateContent = buildEventTemplateContent(predictedStage, targetForm);
 
       let successCount = 0;
+      let queuedCount = 0;
       let skippedDuplicateCount = 0;
       let failedCount = 0;
       let lastError = '';
@@ -300,7 +324,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         if (sentInBatch.has(batchKey)) return true;
 
         return emailLogs.some((log) => {
-          if (log.status !== 'sent') return false;
+          if (normalizeEmailStatus(log.status) !== 'SENT') return false;
           const sameEmail = log.recipientEmail ? log.recipientEmail.trim().toLowerCase() === cleanEmail : false;
           const sameSubject = log.subject ? log.subject.trim().toLowerCase() === cleanSubject : false;
           const sameForm = !formIdToCheck || !log.formId || log.formId === formIdToCheck;
@@ -357,19 +381,29 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           const resolvedAutoOwner = isUniversalAdmin
             ? targetForm.ownerId || ownerId || 'admin-1'
             : ownerId || targetForm.ownerId || 'admin-1';
+          const canUseComposerCredentials =
+            !isUniversalAdmin || !ownerId || resolvedAutoOwner === ownerId;
+
           const res = await fetch('/api/send-email', {
             method: 'POST',
             headers: authHeaders,
             credentials: 'include',
             body: JSON.stringify({
               formId: targetForm.id,
+              formTitle: targetForm.title,
               ownerId: resolvedAutoOwner,
-              host: smtpSettings.host,
-              port: smtpSettings.port,
-              user: smtpSettings.user,
-              ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
-              fromEmail: smtpSettings.fromEmail,
-              fromName: smtpSettings.fromName,
+              recipientType: 'single',
+              allowBackgroundRetry: true,
+              ...(canUseComposerCredentials && smtpSettings.user
+                ? {
+                    host: smtpSettings.host,
+                    port: smtpSettings.port,
+                    user: smtpSettings.user,
+                    ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
+                    fromEmail: smtpSettings.fromEmail,
+                    fromName: smtpSettings.fromName,
+                  }
+                : {}),
               to: resp.email,
               subject: personalizedSubject,
               html: htmlContent,
@@ -377,37 +411,78 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           });
 
           const data = await parseApiJson(res);
-          if (res.ok && data.success) {
-            successCount++;
-            sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
-            const singleSentLog = await dbService.addEmailLog({
-              subject: personalizedSubject,
-              recipientsCount: 1,
-              successCount: 1,
-              formId: targetForm.id,
-              formTitle: targetForm.title,
-              status: 'sent',
-              recipientType: 'single',
-              recipientEmail: resp.email,
-              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
-            }, ownerId);
-            setEmailLogs((prev) => [singleSentLog, ...prev]);
+          const serverStatus = normalizeEmailStatus(data?.status);
+
+          if ((res.ok || res.status === 202) && data?.success) {
+            if (serverStatus === 'PENDING' || serverStatus === 'PROCESSING') {
+              queuedCount++;
+            } else if (serverStatus === 'PARTIALLY SENT') {
+              successCount++;
+              failedCount++;
+            } else {
+              successCount++;
+              sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
+            }
+
+            if (data.logId) {
+              const mirroredLog = await dbService.addEmailLog(
+                {
+                  id: data.logId,
+                  ownerId: resolvedAutoOwner,
+                  subject: personalizedSubject,
+                  recipientsCount: 1,
+                  successCount: serverStatus === 'PENDING' ? 0 : 1,
+                  failedCount: serverStatus === 'PARTIALLY SENT' ? 1 : 0,
+                  formId: targetForm.id,
+                  formTitle: targetForm.title,
+                  status: serverStatus,
+                  recipientType: 'single',
+                  recipientEmail: resp.email,
+                  acceptedRecipients: Array.isArray(data.accepted) ? data.accepted : [resp.email],
+                  rejectedRecipients: Array.isArray(data.rejected) ? data.rejected : [],
+                  messageId: data.messageId,
+                  smtpResponse: data.smtpResponse,
+                  acceptanceNote: data.acceptanceNote || SMTP_ACCEPTANCE_NOTE,
+                  queueId: data.queueId,
+                  sentAt: data.sentAt,
+                  sender:
+                    (canUseComposerCredentials ? smtpSettings.fromEmail || smtpSettings.user : '') ||
+                    ownerEmail ||
+                    'Configured Owner SMTP',
+                },
+                resolvedAutoOwner
+              );
+              setEmailLogs((prev) => upsertEmailLogList(prev, mirroredLog));
+            }
           } else {
             failedCount++;
-            lastError = data.error || 'Delivery failed';
-            const singleFailedLog = await dbService.addEmailLog({
-              subject: personalizedSubject,
-              recipientsCount: 1,
-              failedCount: 1,
-              formId: targetForm.id,
-              formTitle: targetForm.title,
-              status: 'failed',
-              recipientType: 'single',
-              recipientEmail: resp.email,
-              errorMessage: data.error || 'SMTP delivery error',
-              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
-            }, ownerId);
-            setEmailLogs((prev) => [singleFailedLog, ...prev]);
+            lastError = data?.error || `SMTP delivery rejected (HTTP ${res.status})`;
+            if (data?.logId) {
+              const failedLog = await dbService.addEmailLog(
+                {
+                  id: data.logId,
+                  ownerId: resolvedAutoOwner,
+                  subject: personalizedSubject,
+                  recipientsCount: 1,
+                  failedCount: 1,
+                  formId: targetForm.id,
+                  formTitle: targetForm.title,
+                  status: 'FAILED',
+                  recipientType: 'single',
+                  recipientEmail: resp.email,
+                  rejectedRecipients: Array.isArray(data.rejected) ? data.rejected : [resp.email],
+                  smtpResponse: data.smtpResponse,
+                  errorMessage: lastError,
+                  queueId: data.queueId,
+                  sender:
+                    (canUseComposerCredentials ? smtpSettings.fromEmail || smtpSettings.user : '') ||
+                    ownerEmail ||
+                    'Configured Owner SMTP',
+                },
+                resolvedAutoOwner
+              );
+              setEmailLogs((prev) => upsertEmailLogList(prev, failedLog));
+            }
           }
         } catch (err: any) {
           failedCount++;
@@ -415,10 +490,17 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }
       }
 
-      if (successCount > 0 || skippedDuplicateCount > 0) {
-        const msg = `Dispatch Complete: ${successCount} email(s) sent successfully${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate email(s) skipped (already delivered)` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
+      const refreshedLogs = await dbService.getEmailLogs(ownerId).catch(() => null);
+      if (refreshedLogs) setEmailLogs(refreshedLogs);
+
+      if (failedCount === 0 && (successCount > 0 || queuedCount > 0 || skippedDuplicateCount > 0)) {
+        const msg = `Dispatch Complete: ${successCount} accepted${queuedCount > 0 ? `, ${queuedCount} queued (PENDING)` : ''}${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate(s) skipped` : ''}.`;
         setStatusMessage({ type: 'success', text: msg });
         showToast(msg, 'success');
+      } else if (successCount > 0 || queuedCount > 0) {
+        const msg = `Partial Dispatch: ${successCount} accepted${queuedCount > 0 ? `, ${queuedCount} queued` : ''}, ${failedCount} failed (${lastError || 'check delivery logs'}).`;
+        setStatusMessage({ type: 'error', text: msg });
+        showToast(msg, 'error');
       } else {
         throw new Error(lastError || 'Failed to deliver emails.');
       }
@@ -615,6 +697,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     try {
       const selectedForm = forms.find((f) => f.id === selectedFormId);
       let successCount = 0;
+      let queuedCount = 0;
       let skippedDuplicateCount = 0;
       let failedCount = 0;
       let lastError = '';
@@ -628,7 +711,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         if (sentInBatch.has(batchKey)) return true;
 
         return emailLogs.some((log) => {
-          if (log.status !== 'sent') return false;
+          if (normalizeEmailStatus(log.status) !== 'SENT') return false;
           const sameEmail = log.recipientEmail ? log.recipientEmail.trim().toLowerCase() === cleanEmail : false;
           const sameSubject = log.subject ? log.subject.trim().toLowerCase() === cleanSubject : false;
           const sameForm = !formIdToCheck || !log.formId || log.formId === formIdToCheck;
@@ -692,19 +775,29 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           const resolvedOwner = isUniversalAdmin
             ? respForm?.ownerId || ownerId
             : ownerId || respForm?.ownerId;
+          const canUseComposerCredentials =
+            !isUniversalAdmin || !ownerId || !resolvedOwner || resolvedOwner === ownerId;
+
           const res = await fetch('/api/send-email', {
             method: 'POST',
             headers: authHeaders,
             credentials: 'include',
             body: JSON.stringify({
               formId: respForm?.id || selectedFormId || undefined,
+              formTitle: formTitleStr,
               ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
-              host: smtpSettings.host,
-              port: smtpSettings.port,
-              user: smtpSettings.user,
-              ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
-              fromEmail: smtpSettings.fromEmail,
-              fromName: smtpSettings.fromName,
+              recipientType: 'single',
+              allowBackgroundRetry: true,
+              ...(canUseComposerCredentials && smtpSettings.user
+                ? {
+                    host: smtpSettings.host,
+                    port: smtpSettings.port,
+                    user: smtpSettings.user,
+                    ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
+                    fromEmail: smtpSettings.fromEmail,
+                    fromName: smtpSettings.fromName,
+                  }
+                : {}),
               to: resp.email,
               subject: personalizedSubject,
               html: htmlContent,
@@ -712,37 +805,78 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           });
 
           const data = await parseApiJson(res);
-          if (res.ok && data.success) {
-            successCount++;
-            sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
-            const singleSentLog = await dbService.addEmailLog({
-              subject: personalizedSubject,
-              recipientsCount: 1,
-              successCount: 1,
-              formId: respForm?.id || selectedFormId,
-              formTitle: formTitleStr,
-              status: 'sent',
-              recipientType: 'single',
-              recipientEmail: resp.email,
-              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
-            }, ownerId);
-            setEmailLogs((prev) => [singleSentLog, ...prev]);
+          const serverStatus = normalizeEmailStatus(data?.status);
+
+          if ((res.ok || res.status === 202) && data?.success) {
+            if (serverStatus === 'PENDING' || serverStatus === 'PROCESSING') {
+              queuedCount++;
+            } else if (serverStatus === 'PARTIALLY SENT') {
+              successCount++;
+              failedCount++;
+            } else {
+              successCount++;
+              sentInBatch.add(`${resp.email.trim().toLowerCase()}::${personalizedSubject.trim().toLowerCase()}`);
+            }
+
+            if (data.logId) {
+              const mirroredLog = await dbService.addEmailLog(
+                {
+                  id: data.logId,
+                  ownerId: resolvedOwner || ownerId,
+                  subject: personalizedSubject,
+                  recipientsCount: 1,
+                  successCount: serverStatus === 'PENDING' ? 0 : 1,
+                  failedCount: serverStatus === 'PARTIALLY SENT' ? 1 : 0,
+                  formId: respForm?.id || selectedFormId,
+                  formTitle: formTitleStr,
+                  status: serverStatus,
+                  recipientType: 'single',
+                  recipientEmail: resp.email,
+                  acceptedRecipients: Array.isArray(data.accepted) ? data.accepted : [resp.email],
+                  rejectedRecipients: Array.isArray(data.rejected) ? data.rejected : [],
+                  messageId: data.messageId,
+                  smtpResponse: data.smtpResponse,
+                  acceptanceNote: data.acceptanceNote || SMTP_ACCEPTANCE_NOTE,
+                  queueId: data.queueId,
+                  sentAt: data.sentAt,
+                  sender:
+                    (canUseComposerCredentials ? smtpSettings.fromEmail || smtpSettings.user : '') ||
+                    ownerEmail ||
+                    'Configured Owner SMTP',
+                },
+                resolvedOwner || ownerId
+              );
+              setEmailLogs((prev) => upsertEmailLogList(prev, mirroredLog));
+            }
           } else {
             failedCount++;
-            lastError = data.error || 'Delivery failed';
-            const singleFailedLog = await dbService.addEmailLog({
-              subject: personalizedSubject,
-              recipientsCount: 1,
-              failedCount: 1,
-              formId: respForm?.id || selectedFormId,
-              formTitle: formTitleStr,
-              status: 'failed',
-              recipientType: 'single',
-              recipientEmail: resp.email,
-              errorMessage: data.error || 'Delivery rejected',
-              sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
-            }, ownerId);
-            setEmailLogs((prev) => [singleFailedLog, ...prev]);
+            lastError = data?.error || `SMTP delivery failed (HTTP ${res.status})`;
+            if (data?.logId) {
+              const failedLog = await dbService.addEmailLog(
+                {
+                  id: data.logId,
+                  ownerId: resolvedOwner || ownerId,
+                  subject: personalizedSubject,
+                  recipientsCount: 1,
+                  failedCount: 1,
+                  formId: respForm?.id || selectedFormId,
+                  formTitle: formTitleStr,
+                  status: 'FAILED',
+                  recipientType: 'single',
+                  recipientEmail: resp.email,
+                  rejectedRecipients: Array.isArray(data.rejected) ? data.rejected : [resp.email],
+                  smtpResponse: data.smtpResponse,
+                  errorMessage: lastError,
+                  queueId: data.queueId,
+                  sender:
+                    (canUseComposerCredentials ? smtpSettings.fromEmail || smtpSettings.user : '') ||
+                    ownerEmail ||
+                    'Configured Owner SMTP',
+                },
+                resolvedOwner || ownerId
+              );
+              setEmailLogs((prev) => upsertEmailLogList(prev, failedLog));
+            }
           }
         } catch (err: any) {
           failedCount++;
@@ -750,23 +884,17 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }
       }
 
-      if (successCount > 0 || skippedDuplicateCount > 0) {
-        const newLog = await dbService.addEmailLog({
-          subject: renderPreviewSubject(subject),
-          recipientsCount: successCount + skippedDuplicateCount,
-          successCount,
-          failedCount,
-          formId: selectedFormId,
-          formTitle: selectedForm?.title || 'All Events',
-          status: 'sent',
-          recipientType: recipientAudience,
-          sender: smtpSettings.fromEmail || smtpSettings.user || ownerEmail,
-        }, ownerId);
+      const refreshedLogs = await dbService.getEmailLogs(ownerId).catch(() => null);
+      if (refreshedLogs) setEmailLogs(refreshedLogs);
 
-        setEmailLogs((prev) => [newLog, ...prev]);
-        const successText = `Dispatched announcement: ${successCount} sent${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate(s) skipped` : ''}${failedCount > 0 ? `, ${failedCount} failed` : ''}.`;
+      if (failedCount === 0 && (successCount > 0 || queuedCount > 0 || skippedDuplicateCount > 0)) {
+        const successText = `Dispatch complete: ${successCount} accepted by SMTP${queuedCount > 0 ? `, ${queuedCount} queued (PENDING)` : ''}${skippedDuplicateCount > 0 ? `, ${skippedDuplicateCount} duplicate(s) skipped` : ''}.`;
         setStatusMessage({ type: 'success', text: successText });
         showToast(successText, 'success');
+      } else if (successCount > 0 || queuedCount > 0) {
+        const partialText = `Partially dispatched: ${successCount} accepted${queuedCount > 0 ? `, ${queuedCount} queued` : ''}, ${failedCount} failed (${lastError || 'review Delivery Logs'}).`;
+        setStatusMessage({ type: 'error', text: partialText });
+        showToast(partialText, 'error');
       } else {
         throw new Error(lastError || 'Failed to dispatch emails. Please verify your SMTP settings.');
       }
@@ -790,60 +918,26 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         throw new Error('Please enter a Sender Email Address or Account Email to receive test messages.');
       }
 
-      const authHeaders = await getAuthHeaders();
       const targetForm = forms.find((f) => f.id === selectedFormId);
-      const resolvedOwner = isUniversalAdmin
-        ? targetForm?.ownerId || ownerId
-        : ownerId || targetForm?.ownerId;
-      const response = await fetch('/api/send-email', {
-        method: 'POST',
-        headers: authHeaders,
-        credentials: 'include',
-        body: JSON.stringify({
-          formId: selectedFormId || undefined,
-          ...(resolvedOwner ? { ownerId: resolvedOwner } : {}),
-          host: smtpSettings.host,
-          port: smtpSettings.port,
-          user: smtpSettings.user,
-          ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
-          fromEmail: smtpSettings.fromEmail,
-          fromName: smtpSettings.fromName,
-          to: recipient,
-          subject: renderPreviewSubject(subject),
-          html: (() => {
-            const testBg = getSampleData().themeColor;
-            const testHeaderText = isLightHex(testBg) ? '#050706' : '#ffffff';
-            return `
-            <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-              <div style="background-color: ${testBg}; padding: 16px; border-radius: 12px; color: ${testHeaderText}; text-align: center;">
-                <h3 style="margin: 0; font-size: 18px; font-weight: bold;">${getSampleData().event_title}</h3>
-                <p style="margin: 4px 0 0 0; font-size: 12px; opacity: 0.9;">Official Email Announcement Test</p>
-              </div>
-              <div style="padding: 20px 0;">
-                <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.6;">${renderPreviewBody(body)}</p>
-              </div>
-              <div style="padding: 12px; background-color: #f7fee7; border: 1px solid #d9f99d; border-radius: 10px; text-align: center; margin-top: 16px;">
-                <p style="font-size: 11px; text-transform: uppercase; color: #4d7c0f; margin: 0 0 2px 0; font-weight: bold;">Reference Pass</p>
-                <p style="font-size: 18px; font-family: monospace; font-weight: bold; color: #365314; margin: 0;">${getSampleData().reference}</p>
-              </div>
-              <div style="margin-top: 20px; padding-top: 12px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                <p style="margin: 0;">Powered by Forgex Network • EventForm Communication Hub</p>
-              </div>
-            </div>
-          `;
-          })(),
-        }),
-      });
+      const resolvedOwner = ownerId || targetForm?.ownerId || 'admin-1';
+      const data = await dbService.testSMTPConnection(
+        {
+          ...smtpSettings,
+          fromEmail: smtpSettings.fromEmail || smtpSettings.user,
+        },
+        recipient,
+        resolvedOwner
+      );
 
-      const data = await parseApiJson(response);
-
-      if (!response.ok || !data.success) {
+      if (!data?.success) {
         setVerificationStatus('failed');
-        throw new Error(data.error || data.message || 'Failed to deliver test email.');
+        throw new Error(data?.error || data?.message || 'Failed to deliver test email.');
       }
 
       setVerificationStatus('verified');
-      const testMsg = `Test message dispatched successfully to ${recipient}!`;
+      const testMsg = `Test message accepted by SMTP server for ${recipient}${
+        (data as any)?.messageId ? ` (ID: ${(data as any).messageId})` : ''
+      }.`;
       setStatusMessage({ type: 'success', text: testMsg });
       setSmtpFeedback({ type: 'success', text: testMsg });
       showToast(testMsg, 'success');
@@ -865,7 +959,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     try {
       const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
       setSmtpSettings(saved);
-      if (saved.user && (saved.pass || saved.hasPassword)) {
+      if (saved.enabled !== false && saved.user && (saved.pass || saved.hasPassword)) {
         setVerificationStatus('verified');
       } else {
         setVerificationStatus('unverified');
@@ -884,6 +978,28 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       showToast(errMsg, 'error');
     } finally {
       setSmtpSaving(false);
+    }
+  };
+
+  const handleRemoveSMTP = async () => {
+    setSmtpRemoving(true);
+    setSmtpFeedback(null);
+    try {
+      const reset = await dbService.removeSMTPSettings(ownerId);
+      setSmtpSettings(reset);
+      setVerificationStatus('unverified');
+      setSmtpSaved(false);
+      setSmtpFeedback({
+        type: 'success',
+        text: 'SMTP configuration removed for this account.',
+      });
+      showToast('SMTP settings removed successfully', 'info');
+    } catch (err: any) {
+      const errMsg = err?.message || 'Failed to remove SMTP settings';
+      setSmtpFeedback({ type: 'error', text: errMsg });
+      showToast(errMsg, 'error');
+    } finally {
+      setSmtpRemoving(false);
     }
   };
 
@@ -1522,10 +1638,19 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
       {/* VIEW: LOGS */}
       {activeTab === 'logs' && (() => {
-        const failedLogs = emailLogs.filter((l) => l.status === 'failed');
-        const sentLogs = emailLogs.filter((l) => l.status === 'sent');
+        const failedLogs = emailLogs.filter((l) => normalizeEmailStatus(l.status) === 'FAILED');
+        const pendingLogs = emailLogs.filter((l) => {
+          const st = normalizeEmailStatus(l.status);
+          return st === 'PENDING' || st === 'PROCESSING';
+        });
+        const sentLogs = emailLogs.filter((l) => {
+          const st = normalizeEmailStatus(l.status);
+          return st === 'SENT' || st === 'PARTIALLY SENT';
+        });
         const filteredLogs = logFilter === 'sent'
           ? sentLogs
+          : logFilter === 'pending'
+          ? pendingLogs
           : logFilter === 'failed'
           ? failedLogs
           : emailLogs;
@@ -1539,38 +1664,59 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   Delivery & Transmission Logs ({emailLogs.length})
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Track delivered and failed recipient messages, delivery errors, and anti-spam queue statuses.
+                  Verified SMTP acceptance, pending/retrying queue entries, rejected recipients, and failure diagnostics. Accepted emails indicate server handoff; inbox placement depends on the recipient provider.
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setLogFilter('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    logFilter === 'all' ? 'bg-white text-gray-900 shadow-2xs font-bold' : 'text-gray-600'
-                  }`}
+                  onClick={() => {
+                    dbService.getEmailLogs(ownerId).then((logs) => setEmailLogs(logs)).catch(() => {});
+                  }}
+                  className="px-3 py-1.5 bg-lime-50 hover:bg-lime-100 text-lime-900 border border-lime-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  All ({emailLogs.length})
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setLogFilter('sent')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    logFilter === 'sent' ? 'bg-emerald-500 text-white shadow-2xs font-bold' : 'text-gray-600'
-                  }`}
-                >
-                  Sent ({sentLogs.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLogFilter('failed')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                    logFilter === 'failed' ? 'bg-rose-600 text-white shadow-2xs font-bold' : 'text-gray-600'
-                  }`}
-                >
-                  Failed ({failedLogs.length})
-                </button>
+                <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-xl shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setLogFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      logFilter === 'all' ? 'bg-white text-gray-900 shadow-2xs font-bold' : 'text-gray-600'
+                    }`}
+                  >
+                    All ({emailLogs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogFilter('sent')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      logFilter === 'sent' ? 'bg-emerald-500 text-white shadow-2xs font-bold' : 'text-gray-600'
+                    }`}
+                  >
+                    Sent ({sentLogs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogFilter('pending')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      logFilter === 'pending' ? 'bg-amber-500 text-white shadow-2xs font-bold' : 'text-gray-600'
+                    }`}
+                  >
+                    Pending ({pendingLogs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLogFilter('failed')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      logFilter === 'failed' ? 'bg-rose-600 text-white shadow-2xs font-bold' : 'text-gray-600'
+                    }`}
+                  >
+                    Failed ({failedLogs.length})
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1615,7 +1761,9 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               {filteredLogs.length === 0 ? (
                 <div className="p-12 text-center text-xs text-gray-400">
                   {logFilter === 'failed'
-                    ? 'No failed email transmissions. All messages delivered cleanly!'
+                    ? 'No failed email transmissions recorded.'
+                    : logFilter === 'pending'
+                    ? 'No pending or processing emails in the queue.'
                     : 'No email transmissions recorded yet.'}
                 </div>
               ) : (
@@ -1627,54 +1775,111 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                         <th className="px-4 py-3">Subject / Recipient</th>
                         <th className="px-4 py-3">Target Event</th>
                         <th className="px-4 py-3">Recipients</th>
-                        <th className="px-4 py-3">Status / Failure Reason</th>
+                        <th className="px-4 py-3">Delivery Status & SMTP Response</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {filteredLogs.map((log) => (
-                        <tr
-                          key={log.id}
-                          className={`hover:bg-lime-50/40 ${
-                            log.status === 'failed' ? 'bg-rose-50/30' : ''
-                          }`}
-                        >
-                          <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
-                            {new Date(log.timestamp).toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 font-bold text-gray-900 max-w-xs">
-                            <div className="truncate">{log.subject}</div>
-                            {log.recipientEmail && (
-                              <div className="text-[11px] text-gray-500 font-normal font-mono">
-                                To: {log.recipientEmail}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-gray-700">{log.formTitle || 'Global'}</td>
-                          <td className="px-4 py-3 font-semibold text-lime-800">
-                            {log.recipientsCount} attendee(s)
-                          </td>
-                          <td className="px-4 py-3">
-                            {log.status === 'failed' ? (
-                              <div>
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
-                                  <AlertCircle className="w-3 h-3 text-rose-600" />
-                                  Failed
-                                </span>
-                                {log.errorMessage && (
-                                  <div className="text-[10px] text-rose-600 font-medium mt-1 max-w-xs leading-tight">
-                                    Error: {log.errorMessage}
+                      {filteredLogs.map((log) => {
+                        const status = normalizeEmailStatus(log.status);
+                        return (
+                          <tr
+                            key={log.id}
+                            className={`hover:bg-lime-50/40 ${
+                              status === 'FAILED' ? 'bg-rose-50/30' : ''
+                            }`}
+                          >
+                            <td className="px-4 py-3 text-gray-500 whitespace-nowrap align-top">
+                              <div>{new Date(log.sentAt || log.timestamp).toLocaleString()}</div>
+                              {log.sender && (
+                                <div className="text-[10px] text-gray-400 font-mono truncate max-w-[170px]">
+                                  From: {log.sender}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-bold text-gray-900 max-w-xs align-top">
+                              <div className="truncate">{log.subject}</div>
+                              {log.recipientEmail && (
+                                <div className="text-[11px] text-gray-500 font-normal font-mono">
+                                  To: {log.recipientEmail}
+                                </div>
+                              )}
+                              {log.messageId && (
+                                <div className="text-[10px] text-gray-400 font-mono truncate">
+                                  ID: {log.messageId}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-gray-700 align-top">{log.formTitle || 'Global'}</td>
+                            <td className="px-4 py-3 font-semibold text-lime-800 align-top">
+                              <div>{log.recipientsCount} recipient(s)</div>
+                              {log.rejectedRecipients && log.rejectedRecipients.length > 0 && (
+                                <div className="text-[10px] text-rose-600 font-normal font-mono">
+                                  Rejected: {log.rejectedRecipients.join(', ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-top">
+                              {status === 'FAILED' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                                    <AlertCircle className="w-3 h-3 text-rose-600" />
+                                    FAILED
+                                  </span>
+                                  {log.errorMessage && (
+                                    <div className="text-[10px] text-rose-600 font-medium mt-1 max-w-xs leading-tight">
+                                      Error: {log.errorMessage}
+                                    </div>
+                                  )}
+                                  {log.smtpResponse && (
+                                    <div className="text-[10px] text-gray-500 font-mono mt-0.5 max-w-xs truncate">
+                                      SMTP: {log.smtpResponse}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : status === 'PARTIALLY SENT' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                    <AlertCircle className="w-3 h-3 text-amber-600" />
+                                    PARTIALLY SENT
+                                  </span>
+                                  {log.errorMessage && (
+                                    <div className="text-[10px] text-amber-800 font-medium mt-1 max-w-xs leading-tight">
+                                      {log.errorMessage}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : status === 'PENDING' || status === 'PROCESSING' ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                    <Clock className="w-3 h-3 text-amber-600" />
+                                    {status}
+                                  </span>
+                                  {log.errorMessage && (
+                                    <div className="text-[10px] text-amber-700 font-medium mt-1 max-w-xs leading-tight">
+                                      {log.errorMessage}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                    SENT
+                                  </span>
+                                  {log.smtpResponse && (
+                                    <div className="text-[10px] text-gray-500 font-mono mt-1 max-w-xs truncate">
+                                      SMTP: {log.smtpResponse}
+                                    </div>
+                                  )}
+                                  <div className="text-[10px] text-gray-400 mt-0.5 max-w-xs leading-tight">
+                                    {log.acceptanceNote || 'Accepted by SMTP server (inbox delivery depends on recipient provider)'}
                                   </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                Sent
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1869,19 +2074,33 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
             </div>
           </div>
 
-          <div className="pt-4 border-t border-gray-100 flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={handleSendTestEmail}
-              disabled={testEmailSending || smtpSaving}
-              className="px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
-            >
-              {testEmailSending ? 'Testing Connection...' : 'Test Connection & Send Test Email'}
-            </button>
+          <div className="pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSendTestEmail}
+                disabled={testEmailSending || smtpSaving || smtpRemoving}
+                className="px-4 py-2.5 bg-[#F8FAF6] hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                {testEmailSending ? 'Testing Connection...' : 'Test Connection & Send Test Email'}
+              </button>
+
+              {(smtpSettings.user || smtpSettings.hasPassword) && (
+                <button
+                  type="button"
+                  onClick={handleRemoveSMTP}
+                  disabled={smtpRemoving || smtpSaving || testEmailSending}
+                  className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {smtpRemoving ? 'Removing...' : 'Remove SMTP'}
+                </button>
+              )}
+            </div>
 
             <button
               type="submit"
-              disabled={smtpSaving || testEmailSending}
+              disabled={smtpSaving || testEmailSending || smtpRemoving}
               className="px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold transition cursor-pointer shadow-xs disabled:opacity-50"
             >
               {smtpSaving ? 'Saving...' : smtpSaved ? 'Settings Saved!' : 'Save Email Settings'}

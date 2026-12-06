@@ -147,6 +147,17 @@ export interface WebsiteVisitEntry {
   timestamp: string;
 }
 
+export type EmailDeliveryStatus =
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'SENT'
+  | 'FAILED'
+  | 'PARTIALLY SENT'
+  | 'sent'
+  | 'failed'
+  | 'queued'
+  | 'simulated';
+
 export interface EmailLog {
   id: string;
   ownerId?: string;
@@ -156,10 +167,19 @@ export interface EmailLog {
   failedCount?: number;
   formId?: string;
   formTitle?: string;
-  status: 'sent' | 'failed' | 'queued' | 'simulated';
+  status: EmailDeliveryStatus;
   recipientType: 'all' | 'form_specific' | 'unattended' | 'single';
   recipientEmail?: string;
+  acceptedRecipients?: string[];
+  rejectedRecipients?: string[];
+  messageId?: string;
+  smtpResponse?: string;
   errorMessage?: string;
+  acceptanceNote?: string;
+  queueId?: string;
+  attempts?: number;
+  sentAt?: string;
+  updatedAt?: string;
   timestamp: string;
   sender: string;
 }
@@ -173,6 +193,7 @@ export interface SMTPSettings {
   fromEmail: string;
   enabled: boolean;
   hasPassword?: boolean;
+  updatedAt?: string;
 }
 
 export interface SiteSettings {
