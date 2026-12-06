@@ -443,7 +443,12 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(userId) && isUniversalAdmin();
+      allow delete: if isValidId(userId)
+        && userId != 'admin-1'
+        && (
+          (isSignedIn() && request.auth.uid == userId && !isUniversalAdmin())
+          || isUniversalAdmin()
+        );
 
       match /notification_reads/{notificationId} {
         allow get: if isValidId(userId)
@@ -742,7 +747,9 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isValidId(settingId) && isUniversalAdmin();
+      allow delete: if isValidId(settingId)
+        && isSignedIn()
+        && (settingId == 'site_' + request.auth.uid || isUniversalAdmin());
     }
 
     match /knowledge_bases/{kbId} {
@@ -836,7 +843,9 @@ service cloud.firestore {
             && incoming().status in ['open', 'closed']
           )
         );
-      allow delete: if isValidId(ticketId) && isUniversalAdmin();
+      allow delete: if isValidId(ticketId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }
 
     match /platform_updates/{updateId} {

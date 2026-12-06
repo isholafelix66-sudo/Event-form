@@ -33,9 +33,11 @@ import {
   ChevronDown,
   CalendarDays,
   ToggleLeft,
-  EyeOff
+  EyeOff,
+  Crop
 } from 'lucide-react';
 import { PublicForm } from './PublicForm';
+import { ImageCropperModal } from './ImageCropperModal';
 import { useToast } from '../context/ToastContext';
 
 interface FormBuilderProps {
@@ -167,6 +169,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
 
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -266,16 +269,14 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(img, 0, 0, width, height);
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-
-          updateFormState((prev) => ({ ...prev, coverImage: compressedDataUrl }));
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
           setUploadProgress(100);
-          showToast('Cover photo uploaded and optimized for cloud persistence!', 'success');
+          setCropImageSrc(compressedDataUrl);
         }
         setTimeout(() => {
           setUploadingImage(false);
           setUploadProgress(0);
-        }, 500);
+        }, 250);
       };
 
       img.onerror = () => {
@@ -668,6 +669,14 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     className="w-full h-full object-cover object-center"
                   />
                   <div className="absolute inset-0 bg-[#0A140F]/55 opacity-0 group-hover:opacity-100 transition-opacity flex flex-wrap items-center justify-center gap-3 p-4">
+                    <button
+                      type="button"
+                      onClick={() => form.coverImage && setCropImageSrc(form.coverImage)}
+                      className="px-3.5 py-2 bg-[#C0FD02] hover:brightness-95 text-[#0A140F] rounded-xl text-xs font-extrabold shadow-md transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Crop className="w-3.5 h-3.5" />
+                      Crop Image
+                    </button>
                     <button
                       type="button"
                       onClick={() => galleryInputRef.current?.click()}
@@ -1181,14 +1190,24 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   Upload or Choose Cover Banner (Displays in original colors)
                 </label>
                 {form.coverImage && (
-                  <button
-                    type="button"
-                    onClick={() => updateFormState((prev) => ({ ...prev, coverImage: undefined }))}
-                    className="inline-flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 font-semibold cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                    Remove Picture
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => form.coverImage && setCropImageSrc(form.coverImage)}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#C0FD02] hover:underline font-bold cursor-pointer"
+                    >
+                      <Crop className="w-3 h-3" />
+                      Crop Current Image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateFormState((prev) => ({ ...prev, coverImage: undefined }))}
+                      className="inline-flex items-center gap-1 text-[11px] text-red-400 hover:text-red-300 font-semibold cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      Remove Picture
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1209,6 +1228,16 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   <Camera className="w-4 h-4 text-[#C0FD02]" />
                   Take Picture (Camera)
                 </button>
+                {form.coverImage && (
+                  <button
+                    type="button"
+                    onClick={() => form.coverImage && setCropImageSrc(form.coverImage)}
+                    className="px-4 py-2.5 bg-[#16231C] hover:bg-white/10 text-[#C0FD02] border border-[#C0FD02]/35 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+                  >
+                    <Crop className="w-4 h-4" />
+                    Crop Cover Image
+                  </button>
+                )}
               </div>
 
               <div className="text-[11px] font-bold text-[#E8E8E8]/55 uppercase tracking-wider mb-2">
@@ -1247,6 +1276,21 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
           </div>
         </div>
       )}
+
+      <ImageCropperModal
+        isOpen={Boolean(cropImageSrc)}
+        imageSrc={cropImageSrc || ''}
+        title="Crop Public Form Banner Image"
+        defaultAspect="16:9"
+        maxOutputWidth={1400}
+        onCancel={() => setCropImageSrc(null)}
+        onError={(msg) => showToast(msg, 'error')}
+        onApply={(croppedDataUrl) => {
+          updateFormState((prev) => ({ ...prev, coverImage: croppedDataUrl }));
+          setCropImageSrc(null);
+          showToast('Cropped cover image applied and optimized!', 'success');
+        }}
+      />
     </div>
   );
 };

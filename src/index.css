@@ -1,8 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.font-display {
+  font-family: var(--font-display);
 }
 
 :root {
@@ -70,4 +75,15 @@
 
 .animate-shake {
   animation: shake 0.4s ease-in-out;
+}
+
+@keyframes efShimmerSlide {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.ef-form-shimmer {
+  background: linear-gradient(90deg, #E8EDE2 25%, #F2F6EC 50%, #E8EDE2 75%);
+  background-size: 200% 100%;
+  animation: efShimmerSlide 1.6s ease-in-out infinite;
 }

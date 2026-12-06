@@ -90,22 +90,22 @@ const buildEventTemplateContent = (
 
   if (type === 'reminder_2days') {
     return {
-      subject: `⏳ 2 Days to Go! ${eventName} – Important Arrival & Gate Information`,
-      body: `Dear {{name}},\n\nWe are officially 2 DAYS AWAY from {{event_title}}! The anticipation is high, and our teams are making final preparations to welcome you for an unforgettable, life-transforming time.\n\nEVENT SCHEDULE & LOCATION:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nIMPORTANT PREPARATION & ARRIVAL CHECKLIST:\n1. Fast-Track Check-In: Please have your Reference Code ({{reference}}) or your Digital QR Pass ready on your phone upon arrival at the gate.\n2. Family & Child Registrations: If you registered children or family members under your code, please ensure they arrive with you or have their respective pass codes ready.\n3. Arrive Early: Doors open 45 minutes prior to start time. Seating is on a first-arrival basis.\n4. Venue & Parking: On-site parking stewards will be stationed at {{event_location}} to guide you upon arrival.\n5. Spiritual Preparation: Come with an open heart, expectant for a mighty move of God!\n\nWe cannot wait to worship together with you!\n\nWarm regards,\n{{event_title}} Organizing Committee`,
+      subject: `2 Days Left: ${eventName} – Arrival & Check-In Details`,
+      body: `Dear {{name}},\n\nYour event, {{event_title}}, is two days away. We are looking forward to welcoming you.\n\nEvent Schedule & Location:\n- Date & Time: {{event_date}}\n- Venue: {{event_location}}\n- Your Pass Reference: {{reference}}\n\nArrival & Check-In Checklist:\n1. Fast-Track Check-In: Please have your Reference Code ({{reference}}) or Digital QR Pass ready on your phone at the entrance desk.\n2. Family & Dependent Passes: If children or dependents are registered under your code, please ensure they arrive with you or have their pass codes ready.\n3. Arrive Early: Doors open 45 minutes prior to the start time.\n4. Venue & Parking: On-site stewards at {{event_location}} will direct parking and seating.\n\nWe look forward to seeing you there.\n\nWarm regards,\n${eventName} Organizing Team`,
     };
   }
 
   if (type === 'reminder_1day') {
     return {
-      subject: `🔥 Tomorrow! 1 Day to Go for ${eventName} – Final Event Details`,
-      body: `Dear {{name}},\n\nTOMORROW IS THE BIG DAY! In less than 24 hours, {{event_title}} will officially begin.\n\nYour registration is confirmed, your seat is ready, and we cannot wait to worship together!\n\nFINAL EVENT COUNTDOWN:\n📅 Date & Time: {{event_date}}\n📍 Venue: {{event_location}}\n🎟️ Your Pass Reference: {{reference}}\n\nFINAL CHECKLIST FOR TOMORROW:\n• Keep your Pass Reference ({{reference}}) handy for instant badge/wristband collection at the check-in desk.\n• Beat the Queue: Doors open 45 minutes before start time. Arrive early to secure your preferred seats.\n• Child & Youth Registrations: Dedicated family check-in desks will be operational from door-open time.\n• Parking & Transit: Free parking is available on-site. Public transport connections are within a short walk of {{event_location}}.\n• Need assistance? Look for our official ushering and protocol team members upon arrival.\n\nSee you tomorrow at {{event_location}}!\n\nWith love and expectation,\n{{event_title}} Organizing Committee`,
+      subject: `Tomorrow: Final Details for ${eventName}`,
+      body: `Dear {{name}},\n\nThis is a reminder that {{event_title}} begins tomorrow. Your registration is confirmed and your pass is active.\n\nEvent Details:\n- Date & Time: {{event_date}}\n- Venue: {{event_location}}\n- Your Pass Reference: {{reference}}\n\nChecklist for Tomorrow:\n- Keep your Pass Reference ({{reference}}) handy for quick check-in at the desk.\n- Doors open 45 minutes prior to start time so you can get seated comfortably.\n- Dedicated family check-in desks will be open when doors open.\n- On-site parking is available at {{event_location}}.\n\nSee you tomorrow at {{event_location}}.\n\nBest regards,\n${eventName} Organizing Team`,
     };
   }
 
   if (type === 'reminder_dday') {
     return {
-      subject: `🎉 TODAY IS THE DAY! ${eventName} is Here – Doors Open Soon!`,
-      body: `Dear {{name}},\n\nTHE WAIT IS OVER – TODAY IS THE DAY!\n\n{{event_title}} is taking place TODAY, and our teams are on site eagerly waiting to welcome you through the doors!\n\nYOUR ACCESS PASS FOR TODAY:\n🎟️ Reference Code: {{reference}}\n📍 Venue: {{event_location}}\n⏰ Schedule: {{event_date}}\n\nON-SITE ARRIVAL INSTRUCTIONS:\n• Doors open shortly. Please arrive early for hassle-free check-in.\n• Show your Reference Code ({{reference}}) or QR code to any usher or check-in officer at the front desk.\n• If you need any assistance upon arrival, our welcoming team wearing official badges is ready to help.\n\nTravel safely, and let's encounter God together today!\n\nSee you in a few moments,\n{{event_title}} Team`,
+      subject: `Today: Welcome to ${eventName}`,
+      body: `Dear {{name}},\n\n{{event_title}} takes place today, and our check-in desks are ready to welcome you.\n\nYour Access Pass:\n- Reference Code: {{reference}}\n- Venue: {{event_location}}\n- Schedule: {{event_date}}\n\nArrival Instructions:\n- Arrive a few minutes early for smooth check-in.\n- Present your Reference Code ({{reference}}) or QR code to a check-in officer at the main desk.\n- Our welcoming team is available on-site if you need any assistance.\n\nTravel safely and enjoy the event.\n\nWarm regards,\n${eventName} Team`,
     };
   }
 
@@ -360,20 +360,38 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           .replace(/{{event_location}}/g, formLocationStr);
 
         const htmlContent = `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #1e293b;">
-            <div style="border-bottom: 2px solid #A3E635; padding-bottom: 12px; margin-bottom: 18px;">
-              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #365314; background-color: #ecfccb; padding: 3px 8px; border-radius: 6px;">Event Update • ${stageLabel}</span>
-              <h2 style="color: #0f172a; margin: 10px 0 4px 0; font-size: 19px; line-height: 1.35;">${personalizedSubject}</h2>
-            </div>
-            <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.65; margin: 0 0 20px 0;">${personalizedBody}</p>
-            <div style="background-color: #f7fee7; border: 1px dashed #bef264; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
-              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #4d7c0f; margin-bottom: 3px;">Gate & Check-in Pass Code</div>
-              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: #365314; letter-spacing: 1px;">${resp.reference}</div>
-              <div style="font-size: 11px; color: #4d7c0f; margin-top: 3px;">Present this code or your digital pass at the entrance desk for rapid check-in.</div>
-            </div>
-            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px 0;" />
-            <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Official Event Organizing Committee</p>
-          </div>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:20px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                  <tr>
+                    <td style="padding:20px 24px;border-bottom:3px solid #65a30d;background-color:#f8faf6;">
+                      <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4d7c0f;">Event Update &bull; ${stageLabel}</p>
+                      <h2 style="margin:0;color:#0f172a;font-size:19px;line-height:1.35;">${personalizedSubject}</h2>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:24px;">
+                      <p style="white-space:pre-line;color:#334155;font-size:14px;line-height:1.65;margin:0 0 20px 0;">${personalizedBody}</p>
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f7fee7;border:1px solid #d9f99d;border-radius:10px;margin:0 0 20px 0;">
+                        <tr>
+                          <td style="padding:14px 16px;">
+                            <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#4d7c0f;margin-bottom:3px;">Check-In Pass Reference</div>
+                            <div style="font-family:monospace;font-size:18px;font-weight:800;color:#365314;letter-spacing:1px;">${resp.reference}</div>
+                            <div style="font-size:11px;color:#4d7c0f;margin-top:3px;">Present this reference code or your digital pass at the check-in desk.</div>
+                          </td>
+                        </tr>
+                      </table>
+                      <hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0 12px 0;" />
+                      <p style="font-size:11px;color:#64748b;margin:0;text-align:center;">
+                        You received this update because you are registered for ${resp.formTitle || formTitleStr} &bull; Reference: ${resp.reference}
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
         `;
 
         try {
@@ -406,6 +424,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 : {}),
               to: resp.email,
               subject: personalizedSubject,
+              text: `${personalizedBody}\n\nCheck-In Pass Reference: ${resp.reference}`,
               html: htmlContent,
             }),
           });
@@ -754,20 +773,38 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
           .replace(/{{event_location}}/g, formLocationStr);
 
         const htmlContent = `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff; color: #1e293b;">
-            <div style="border-bottom: 2px solid ${formColor}; padding-bottom: 12px; margin-bottom: 18px;">
-              <span style="font-size: 11px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: ${emailAccentColor}; background-color: #f7fee7; padding: 3px 8px; border-radius: 6px;">${formTitleStr}</span>
-              <h2 style="color: #0f172a; margin: 10px 0 4px 0; font-size: 19px; line-height: 1.35;">${personalizedSubject}</h2>
-            </div>
-            <p style="white-space: pre-line; color: #334155; font-size: 14px; line-height: 1.65; margin: 0 0 20px 0;">${personalizedBody}</p>
-            <div style="background-color: #f7fee7; border: 1px dashed #bef264; border-radius: 12px; padding: 14px 16px; margin-bottom: 20px;">
-              <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #4d7c0f; margin-bottom: 3px;">Check-In Pass Reference</div>
-              <div style="font-family: monospace; font-size: 18px; font-weight: 800; color: ${emailAccentColor}; letter-spacing: 1px;">${resp.reference}</div>
-              <div style="font-size: 11px; color: #4d7c0f; margin-top: 3px;">Present this code or your digital pass at the entrance desk for check-in.</div>
-            </div>
-            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px 0;" />
-            <p style="font-size: 11px; color: #94a3b8; margin: 0; text-align: center;">Reference: <strong>${resp.reference}</strong> • Powered by Forgex Network</p>
-          </div>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:20px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                  <tr>
+                    <td style="padding:20px 24px;border-bottom:3px solid ${formColor};background-color:#f8faf6;">
+                      <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:${emailAccentColor};">${formTitleStr}</p>
+                      <h2 style="margin:0;color:#0f172a;font-size:19px;line-height:1.35;">${personalizedSubject}</h2>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:24px;">
+                      <p style="white-space:pre-line;color:#334155;font-size:14px;line-height:1.65;margin:0 0 20px 0;">${personalizedBody}</p>
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f7fee7;border:1px solid #d9f99d;border-radius:10px;margin:0 0 20px 0;">
+                        <tr>
+                          <td style="padding:14px 16px;">
+                            <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#4d7c0f;margin-bottom:3px;">Check-In Pass Reference</div>
+                            <div style="font-family:monospace;font-size:18px;font-weight:800;color:#365314;letter-spacing:1px;">${resp.reference}</div>
+                            <div style="font-size:11px;color:#4d7c0f;margin-top:3px;">Present this reference code or your digital pass at the check-in desk.</div>
+                          </td>
+                        </tr>
+                      </table>
+                      <hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0 12px 0;" />
+                      <p style="font-size:11px;color:#64748b;margin:0;text-align:center;">
+                        You received this message because you registered for ${formTitleStr} &bull; Reference: ${resp.reference}
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
         `;
 
         try {
@@ -800,6 +837,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 : {}),
               to: resp.email,
               subject: personalizedSubject,
+              text: `${personalizedBody}\n\nCheck-In Pass Reference: ${resp.reference}`,
               html: htmlContent,
             }),
           });

@@ -23,8 +23,10 @@ import {
   ShieldCheck,
   Building,
   RefreshCw,
-  Users
+  Users,
+  Crop
 } from 'lucide-react';
+import { ImageCropperModal } from './ImageCropperModal';
 import { useToast } from '../context/ToastContext';
 
 interface PublicFormProps {
@@ -65,6 +67,7 @@ export const PublicForm: React.FC<PublicFormProps> = ({
     response: FormResponse;
     isDuplicate: boolean;
   } | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ qId: string; src: string } | null>(null);
 
   // Resolved parent registration code (from prop or URL query/hash param)
   const resolvedParentCode = parentCode || (() => {
@@ -287,6 +290,37 @@ export const PublicForm: React.FC<PublicFormProps> = ({
         // Automatically dispatch official registration pass email using the event owner's encrypted SMTP configuration
         if (res.response.email && !isPreview) {
           try {
+            const eventDateText = form.eventDate ? new Date(form.eventDate).toLocaleString() : '';
+            const plainTextBody = [
+              `Hello ${res.response.fullName},`,
+              ``,
+              `Thank you for registering for ${form.title}. Your registration pass has been confirmed.`,
+              ``,
+              `Registration Reference: ${res.response.reference}`,
+              eventDateText ? `Date & Time: ${eventDateText}` : '',
+              form.eventLocation ? `Location: ${form.eventLocation}` : '',
+              ``,
+              `Please keep your reference code handy to present at the event check-in desk upon arrival.`,
+              ``,
+              `You received this confirmation email because you registered for ${form.title}.`,
+              `${form.title} Organizing Team`,
+            ]
+              .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+              .join('\n');
+
+            const escapeHtml = (val: string) =>
+              String(val || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+
+            const safeTitle = escapeHtml(form.title);
+            const safeName = escapeHtml(res.response.fullName);
+            const safeRef = escapeHtml(res.response.reference);
+            const safeDate = eventDateText ? escapeHtml(eventDateText) : '';
+            const safeLocation = form.eventLocation ? escapeHtml(form.eventLocation) : '';
+
             const emailRes = await fetch('/api/send-email', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -299,34 +333,46 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                 recipientType: 'single',
                 idempotencyKey: `reg-${res.response.id}`,
                 to: res.response.email,
-                subject: `Official Event Registration Pass: ${form.title}`,
-                html: (() => {
-                  const emailBg = '#0D110E';
-                  const emailHeaderAccent = '#A3E635';
-                  return `
-                <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
-                  <div style="background-color: ${emailBg}; padding: 22px; border-radius: 12px; border-top: 4px solid ${emailHeaderAccent}; color: #ffffff; text-align: center;">
-                    <h2 style="margin: 0; font-size: 20px; font-weight: bold; color: #ffffff;">${form.title}</h2>
-                    <p style="margin: 6px 0 0 0; font-size: 13px; color: ${emailHeaderAccent}; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">Official Event Registration Pass</p>
-                  </div>
-                  <div style="padding: 20px 0; border-bottom: 1px dashed #cbd5e1;">
-                    <p style="font-size: 14px; color: #1e293b; margin: 0 0 12px 0;">Dear <strong>${res.response.fullName}</strong>,</p>
-                    <p style="font-size: 13px; color: #475569; margin: 0; line-height: 1.6;">
-                      Thank you for registering! Your official delegate pass has been confirmed. Please present your reference code at the entry gate upon arrival. Check your email for subsequent individual updates.
-                    </p>
-                  </div>
-                  <div style="padding: 16px; background-color: #f7fee7; border: 1px solid #d9f99d; border-radius: 12px; margin: 16px 0; text-align: center;">
-                    <p style="font-size: 11px; text-transform: uppercase; color: #4d7c0f; margin: 0 0 4px 0; font-weight: bold;">Registration Reference</p>
-                    <p style="font-size: 22px; font-family: monospace; font-weight: bold; color: #365314; margin: 0; letter-spacing: 2px;">${res.response.reference}</p>
-                  </div>
-                  ${form.eventDate ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📅 Date & Time: <strong>${new Date(form.eventDate).toLocaleString()}</strong></p>` : ''}
-                  ${form.eventLocation ? `<p style="font-size: 12px; color: #475569; margin: 4px 0;">📍 Location: <strong>${form.eventLocation}</strong></p>` : ''}
-                  <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 11px; color: #94a3b8;">
-                    <p style="margin: 0;">EventForm • Powered by Forgex Network • Official Delegate Pass</p>
-                  </div>
-                </div>
-              `;
-                })(),
+                subject: `Registration Confirmation: ${form.title}`,
+                text: plainTextBody,
+                html: `
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+                    <tr>
+                      <td align="center">
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                          <tr>
+                            <td style="padding:22px 24px;border-bottom:3px solid #65a30d;background-color:#f8faf6;">
+                              <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4d7c0f;">Event Registration Confirmation</p>
+                              <h2 style="margin:0;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">${safeTitle}</h2>
+                            </td>
+                          </tr>
+                          <tr>
+                            <td style="padding:24px;">
+                              <p style="margin:0 0 12px 0;font-size:14px;color:#1e293b;">Hello <strong>${safeName}</strong>,</p>
+                              <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">
+                                Thank you for registering for ${safeTitle}. Your registration pass is confirmed and active. Please present your reference code below at the check-in desk when you arrive.
+                              </p>
+                              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f7fee7;border:1px solid #d9f99d;border-radius:10px;margin:0 0 18px 0;">
+                                <tr>
+                                  <td align="center" style="padding:16px;">
+                                    <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#4d7c0f;">Registration Reference Code</p>
+                                    <p style="margin:0;font-size:22px;font-family:monospace;font-weight:700;color:#365314;letter-spacing:2px;">${safeRef}</p>
+                                  </td>
+                                </tr>
+                              </table>
+                              ${safeDate ? `<p style="margin:0 0 6px 0;font-size:13px;color:#334155;"><strong>Date &amp; Time:</strong> ${safeDate}</p>` : ''}
+                              ${safeLocation ? `<p style="margin:0 0 16px 0;font-size:13px;color:#334155;"><strong>Venue:</strong> ${safeLocation}</p>` : ''}
+                              <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 14px 0;" />
+                              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
+                                You received this transactional confirmation because you submitted a registration for ${safeTitle}.
+                              </p>
+                            </td>
+                          </tr>
+                        </table>
+                      </td>
+                    </tr>
+                  </table>
+                `,
               }),
             });
             const emailData = await emailRes.json().catch(() => ({}));
@@ -362,30 +408,29 @@ export const PublicForm: React.FC<PublicFormProps> = ({
   // Ultra-fast shimmer skeleton loading state (sole loader for public form details)
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F8FAF6] py-6 px-4 font-sans">
-        <div className="max-w-2xl mx-auto space-y-4">
-          <div className="flex items-center justify-center gap-2 text-xs font-bold text-lime-900/80 uppercase tracking-wider py-1">
-            <div className="w-3.5 h-3.5 border-2 border-lime-600 border-t-transparent rounded-full animate-spin" />
-            <span>Loading Form Details...</span>
-          </div>
-          <div className="bg-white rounded-3xl shadow-sm border border-lime-200/80 overflow-hidden animate-pulse">
-            <div className="h-44 bg-gradient-to-r from-gray-200 via-lime-100/80 to-gray-200 w-full" />
-            <div className="p-6 sm:p-8 space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="w-32 h-5 bg-lime-100 rounded-full" />
-                <div className="w-20 h-5 bg-gray-100 rounded-full ml-auto" />
-              </div>
-              <div className="w-3/4 h-8 bg-slate-200 rounded-xl" />
-              <div className="space-y-2 pt-2">
-                <div className="w-full h-4 bg-slate-100 rounded-lg" />
-                <div className="w-2/3 h-4 bg-slate-100 rounded-lg" />
-              </div>
+      <div className="min-h-screen bg-[#F6F8F3] py-7 px-4 font-sans text-[#141B16]">
+        <div className="max-w-2xl mx-auto">
+          <div className="flex items-center justify-center mb-5">
+            <div className="inline-flex items-center gap-2.5 px-4.5 py-2 rounded-full bg-white border border-[#DDE6D5] shadow-xs">
+              <div className="w-3.5 h-3.5 border-2 border-lime-200 border-t-lime-800 rounded-full animate-spin" />
+              <span className="font-display text-[13px] font-bold tracking-tight text-[#1F2D21]">
+                Loading Form Details
+              </span>
             </div>
           </div>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-white rounded-3xl p-6 border border-gray-200 space-y-3 animate-pulse">
-              <div className="w-1/2 h-5 bg-slate-200 rounded-lg" />
-              <div className="w-full h-11 bg-slate-100 rounded-2xl" />
+          <div className="bg-white rounded-3xl border border-[#E3EAD9] shadow-xs overflow-hidden mb-4">
+            <div className="ef-form-shimmer h-44 w-full" />
+            <div className="p-7 space-y-3">
+              <div className="ef-form-shimmer w-32 h-5 rounded-full" />
+              <div className="ef-form-shimmer w-3/4 h-7 rounded-xl" />
+              <div className="ef-form-shimmer w-11/12 h-3.5 rounded-lg" />
+              <div className="ef-form-shimmer w-3/5 h-3.5 rounded-lg" />
+            </div>
+          </div>
+          {[1, 2].map((i) => (
+            <div key={i} className="bg-white rounded-3xl p-6 border border-[#E6ECE0] space-y-3 mb-3">
+              <div className="ef-form-shimmer w-2/5 h-4 rounded-lg" />
+              <div className="ef-form-shimmer w-full h-11 rounded-2xl" />
             </div>
           ))}
         </div>
@@ -904,13 +949,23 @@ export const PublicForm: React.FC<PublicFormProps> = ({
                               <CheckCircle2 className="w-3 h-3" /> Ready for pass verification
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleInputChange(q.id, undefined)}
-                            className="text-xs text-rose-600 hover:text-rose-800 font-bold px-2 py-1 cursor-pointer"
-                          >
-                            Remove
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setCropTarget({ qId: q.id, src: String(answers[q.id]) })}
+                              className="inline-flex items-center gap-1 text-xs text-lime-800 bg-lime-100 hover:bg-lime-200 font-bold px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                            >
+                              <Crop className="w-3 h-3" />
+                              Crop
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleInputChange(q.id, undefined)}
+                              className="text-xs text-rose-600 hover:text-rose-800 font-bold px-2 py-1.5 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="flex flex-wrap gap-2">
@@ -1057,6 +1112,23 @@ export const PublicForm: React.FC<PublicFormProps> = ({
           <p className="text-gray-400">Powered by Forgex Network • Official Event Registration</p>
         </div>
       </div>
+
+      <ImageCropperModal
+        isOpen={Boolean(cropTarget)}
+        imageSrc={cropTarget?.src || ''}
+        title="Crop Uploaded Photo"
+        defaultAspect="1:1"
+        maxOutputWidth={800}
+        onCancel={() => setCropTarget(null)}
+        onError={(msg) => showToast(msg, 'error')}
+        onApply={(croppedDataUrl) => {
+          if (cropTarget) {
+            handleInputChange(cropTarget.qId, croppedDataUrl);
+            showToast('Cropped photo saved', 'success');
+          }
+          setCropTarget(null);
+        }}
+      />
     </div>
   );
 };

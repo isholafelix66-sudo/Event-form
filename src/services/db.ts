@@ -11,7 +11,7 @@ import {
   where,
   arrayUnion,
 } from 'firebase/firestore';
-import { User, onAuthStateChanged } from 'firebase/auth';
+import { User, onAuthStateChanged, deleteUser, signOut } from 'firebase/auth';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   EventForm,
@@ -1305,6 +1305,108 @@ class DatabaseService {
 
     await deleteDoc(doc(db, 'settings', `site_${user.uid}`)).catch(() => {});
     await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
+  }
+
+  async deleteOwnAccount(params: { uid: string; email: string; confirmEmail: string }): Promise<void> {
+    const uid = String(params.uid || '').trim();
+    const email = String(params.email || '').trim().toLowerCase();
+    const confirmEmail = String(params.confirmEmail || '').trim().toLowerCase();
+
+    if (!uid || uid === 'admin-1' || email === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+      throw new Error('The Universal Administrator account cannot be deleted.');
+    }
+    if (!confirmEmail || (email && confirmEmail !== email)) {
+      throw new Error('Typed email does not match your account email address.');
+    }
+
+    // 1. Delete user Firestore workspace docs while Firebase session token is still valid
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      try {
+        const userForms = await this.getForms(uid);
+        for (const f of userForms) {
+          await this.deleteForm(f.id, true).catch(() => {});
+        }
+      } catch {
+        // continue
+      }
+
+      try {
+        const logsSnap = await getDocs(query(collection(db, 'email_logs'), where('ownerId', '==', uid)));
+        for (const lDoc of logsSnap.docs) {
+          await deleteDoc(lDoc.ref).catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const kbSnap = await getDocs(query(collection(db, 'knowledge_bases'), where('ownerId', '==', uid)));
+        for (const kDoc of kbSnap.docs) {
+          await deleteDoc(kDoc.ref).catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const ticketsSnap = await getDocs(query(collection(db, 'platform_support_tickets'), where('ownerId', '==', uid)));
+        for (const tDoc of ticketsSnap.docs) {
+          await deleteDoc(tDoc.ref).catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const readsSnap = await getDocs(collection(db, 'users', uid, 'notification_reads'));
+        for (const rDoc of readsSnap.docs) {
+          await deleteDoc(rDoc.ref).catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+
+      await deleteDoc(doc(db, 'smtp_configs', uid)).catch(() => {});
+      await deleteDoc(doc(db, 'settings', `site_${uid}`)).catch(() => {});
+      await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+    }
+
+    // 2. Delete from server persistent store & vault
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/auth/account', {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ confirmEmail }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || payload?.success === false) {
+      throw new Error(payload?.error || 'Failed to delete your account.');
+    }
+
+    // 3. Delete Firebase Auth record if permitted without fresh re-auth prompt
+    if (auth.currentUser && auth.currentUser.uid === uid) {
+      await deleteUser(auth.currentUser).catch(() => {});
+      await signOut(auth).catch(() => {});
+    }
+
+    // 4. Scrub local & session caches
+    this.clearClientSessionCaches();
+    try {
+      localStorage.removeItem(`${LOCAL_FORMS_PREFIX}${uid}`);
+      localStorage.removeItem(`${LOCAL_RESPONSES_PREFIX}${uid}`);
+      localStorage.removeItem(`${LOCAL_EMAIL_LOGS_PREFIX}${uid}`);
+      localStorage.removeItem(`${LOCAL_SITE_SETTINGS_PREFIX}${uid}`);
+      localStorage.removeItem(`${LOCAL_USER_LOCK_CFG_PREFIX}${uid}`);
+      localStorage.removeItem(`${LOCAL_READ_NOTIFS_PREFIX}${uid}`);
+      localStorage.removeItem('ef_session_hint');
+      sessionStorage.removeItem(`${SESSION_USER_LOCKED_PREFIX}${uid}`);
+      sessionStorage.removeItem(`${SESSION_USER_ACTIVITY_PREFIX}${uid}`);
+      sessionStorage.removeItem('eventform_editing_form_id');
+    } catch {
+      // ignore storage cleanup errors
+    }
+    setUserMemoryToken(null);
   }
 
   // =========================================================================

@@ -14,54 +14,121 @@
     <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preload" as="image" href="/assets/aistudio/10822d9b32624052b2f45d8558e23d3d__1__c2fdd3c9.jpg" fetchpriority="high" />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;600;700&family=Outfit:wght@500;600;700;800&display=swap"
       rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
     />
-    <noscript>
-      <link
-        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-        rel="stylesheet"
-      />
-    </noscript>
-  </head>
-  <body style="margin:0;background:#0A140F;color:#E8E8E8;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;">
-    <div id="root">
-      <div style="min-height:100vh;background:#0A140F;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:24px;position:relative;overflow:hidden;">
-        <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:18px;z-index:10;">
-          <div style="display:flex;align-items:center;justify-content:center;position:relative;">
-            <div style="width:72px;height:72px;border-radius:24px;background:rgba(192,253,2,0.12);border:1px solid rgba(192,253,2,0.4);display:flex;align-items:center;justify-content:center;color:#C0FD02;box-shadow:0 0 30px rgba(192,253,2,0.2);">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#C0FD02" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>
-              </svg>
-            </div>
-          </div>
-          <div style="text-align:center;">
-            <div style="font-size:26px;font-weight:900;letter-spacing:-0.03em;color:#FFFFFF;display:flex;align-items:center;justify-content:center;gap:2px;">
-              Event<span style="color:#C0FD02;">Form</span>
-            </div>
-            <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:#9CA8A2;text-transform:uppercase;margin-top:4px;">
-              Powered by Forgex Network
-            </div>
-          </div>
-          <div style="display:flex;flex-direction:column;align-items:center;gap:10px;margin-top:6px;">
-            <div style="width:28px;height:28px;border:3px solid rgba(192,253,2,0.3);border-top-color:#C0FD02;border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-            <div style="font-size:12px;font-weight:700;color:#E8E8E8;letter-spacing:0.04em;">Loading...</div>
-          </div>
-          <div style="font-size:11px;font-weight:600;color:#7A8B83;letter-spacing:0.08em;margin-top:12px;display:flex;align-items:center;gap:8px;">
-            <span>Create</span><span style="color:#C0FD02;">•</span><span>Share</span><span style="color:#C0FD02;">•</span><span>Participate</span>
-          </div>
-        </div>
-      </div>
-    </div>
     <style>
-      @keyframes spin {
+      @keyframes efSpin {
         to { transform: rotate(360deg); }
       }
+      @keyframes efShimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
+      .ef-shimmer {
+        background: linear-gradient(90deg, #E8EDE2 25%, #F2F6EC 50%, #E8EDE2 75%);
+        background-size: 200% 100%;
+        animation: efShimmer 1.6s ease-in-out infinite;
+      }
     </style>
+  </head>
+  <body style="margin:0;background:#0A140F;color:#E8E8E8;font-family:'DM Sans',system-ui,-apple-system,sans-serif;">
+    <div id="root"></div>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        if (!root) return;
+        var path = (window.location.pathname || '').toLowerCase();
+        var hash = (window.location.hash || '').toLowerCase();
+        var isFormRoute =
+          hash.indexOf('#f=') === 0 ||
+          path.indexOf('/f/') === 0 ||
+          hash.indexOf('#helpdesk=') === 0 ||
+          path.indexOf('/helpdesk/') === 0 ||
+          hash === '#portal' ||
+          path === '/portal';
+
+        var isAdminRoute =
+          path === '/admin' ||
+          path.indexOf('/admin/') === 0 ||
+          hash === '#admin' ||
+          hash.indexOf('#admin') === 0 ||
+          hash === '#users';
+
+        var hasSessionHint = false;
+        try {
+          hasSessionHint = window.localStorage.getItem('ef_session_hint') === '1';
+        } catch (e) {}
+
+        var isDashboardHash = /^#(overview|forms|builder|responses|bulk|checkin|email|settings|helpdesk|support|users)/.test(hash);
+        var isDashboardRoute = isAdminRoute || hasSessionHint || isDashboardHash;
+
+        if (isFormRoute) {
+          document.body.style.background = '#F6F8F3';
+          document.body.style.color = '#141B16';
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) metaTheme.setAttribute('content', '#F6F8F3');
+
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#F6F8F3;padding:28px 16px 56px;font-family:\'DM Sans\',system-ui,sans-serif;">' +
+              '<div style="max-width:672px;margin:0 auto;">' +
+                '<div style="display:flex;align-items:center;justify-content:center;margin-bottom:20px;">' +
+                  '<div style="display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;background:#FFFFFF;border:1px solid #DDE6D5;box-shadow:0 2px 10px rgba(20,27,22,0.04);">' +
+                    '<div style="width:14px;height:14px;border:2px solid #D9F99D;border-top-color:#3F6212;border-radius:50%;animation:efSpin 0.75s linear infinite;"></div>' +
+                    '<span style="font-family:\'Outfit\',\'DM Sans\',sans-serif;font-size:13px;font-weight:700;letter-spacing:0.01em;color:#1F2D21;">Loading Form Details</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div style="background:#FFFFFF;border-radius:24px;border:1px solid #E3EAD9;box-shadow:0 8px 30px rgba(20,27,22,0.04);overflow:hidden;margin-bottom:16px;">' +
+                  '<div class="ef-shimmer" style="height:176px;width:100%;"></div>' +
+                  '<div style="padding:28px;">' +
+                    '<div class="ef-shimmer" style="width:128px;height:20px;border-radius:999px;margin-bottom:14px;"></div>' +
+                    '<div class="ef-shimmer" style="width:74%;height:30px;border-radius:10px;margin-bottom:12px;"></div>' +
+                    '<div class="ef-shimmer" style="width:94%;height:14px;border-radius:8px;margin-bottom:8px;"></div>' +
+                    '<div class="ef-shimmer" style="width:62%;height:14px;border-radius:8px;"></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div style="background:#FFFFFF;border-radius:24px;border:1px solid #E6ECE0;padding:24px;margin-bottom:12px;">' +
+                  '<div class="ef-shimmer" style="width:42%;height:16px;border-radius:8px;margin-bottom:12px;"></div>' +
+                  '<div class="ef-shimmer" style="width:100%;height:44px;border-radius:14px;"></div>' +
+                '</div>' +
+                '<div style="background:#FFFFFF;border-radius:24px;border:1px solid #E6ECE0;padding:24px;">' +
+                  '<div class="ef-shimmer" style="width:36%;height:16px;border-radius:8px;margin-bottom:12px;"></div>' +
+                  '<div class="ef-shimmer" style="width:100%;height:44px;border-radius:14px;"></div>' +
+                '</div>' +
+              '</div>' +
+            '</div>';
+          return;
+        }
+
+        if (isDashboardRoute) {
+          var dashLabel = isAdminRoute ? 'Opening Universal Admin...' : 'Restoring Dashboard...';
+          root.innerHTML =
+            '<div style="min-height:100vh;background:#0A140F;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;font-family:\'DM Sans\',system-ui,sans-serif;">' +
+              '<div style="width:64px;height:64px;border-radius:20px;background:rgba(192,253,2,0.1);border:1px solid rgba(192,253,2,0.35);display:flex;align-items:center;justify-content:center;box-shadow:0 0 28px rgba(192,253,2,0.16);">' +
+                '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#C0FD02" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+                  '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="m9 16 2 2 4-4"/>' +
+                '</svg>' +
+              '</div>' +
+              '<div style="text-align:center;">' +
+                '<div style="font-family:\'Outfit\',\'DM Sans\',sans-serif;font-size:24px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">Event<span style="color:#C0FD02;">Form</span></div>' +
+                '<div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:#8CA096;text-transform:uppercase;margin-top:4px;">' + dashLabel + '</div>' +
+              '</div>' +
+              '<div style="width:26px;height:26px;border:3px solid rgba(192,253,2,0.22);border-top-color:#C0FD02;border-radius:50%;animation:efSpin 0.75s linear infinite;"></div>' +
+            '</div>';
+          return;
+        }
+
+        // Website landing / auth minimal loader (distinct from Dashboard and Form)
+        root.innerHTML =
+          '<div style="min-height:100vh;background:#0A140F;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;font-family:\'DM Sans\',system-ui,sans-serif;">' +
+            '<div style="display:flex;align-items:center;gap:12px;">' +
+              '<div style="width:20px;height:20px;border:2.5px solid rgba(192,253,2,0.25);border-top-color:#C0FD02;border-radius:50%;animation:efSpin 0.75s linear infinite;"></div>' +
+              '<span style="font-family:\'Outfit\',\'DM Sans\',sans-serif;font-size:15px;font-weight:700;letter-spacing:-0.01em;color:#E8E8E8;">Event<span style="color:#C0FD02;">Form</span></span>' +
+            '</div>' +
+          '</div>';
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

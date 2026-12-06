@@ -2048,6 +2048,139 @@ If the question is outside this knowledge base, respond politely and include [FA
     return res.status(200).json({ success: true });
   });
 
+  async function handleSelfAccountDeletion(req: express.Request, res: express.Response) {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, error: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required to delete your account.' });
+    }
+
+    const uid = String(caller.uid || '').trim();
+    const email = String(caller.email || '').trim().toLowerCase();
+
+    if (
+      caller.isUniversalAdmin ||
+      uid === 'admin-1' ||
+      email === UNIVERSAL_ADMIN_EMAIL.toLowerCase()
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'The Universal Administrator account cannot be deleted.',
+      });
+    }
+
+    if (!uid) {
+      return res.status(400).json({ success: false, error: 'Unable to determine account identifier.' });
+    }
+
+    const confirmEmail =
+      typeof req.body?.confirmEmail === 'string' ? req.body.confirmEmail.trim().toLowerCase() : '';
+    if (!confirmEmail || (email && confirmEmail !== email)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please type your exact account email address to confirm permanent deletion.',
+      });
+    }
+
+    const deletedFormIds = new Set<string>();
+    for (const [fId, f] of Object.entries(serverStore.platformData.forms || {})) {
+      if (f?.ownerId === uid || (email && String(f?.ownerEmail || '').toLowerCase() === email)) {
+        deletedFormIds.add(fId);
+        delete serverStore.platformData.forms[fId];
+      }
+    }
+    for (const [rId, r] of Object.entries(serverStore.platformData.responses || {})) {
+      if (r?.ownerId === uid || (r?.formId && deletedFormIds.has(r.formId))) {
+        delete serverStore.platformData.responses[rId];
+      }
+    }
+    for (const [qId, q] of Object.entries(serverStore.platformData.emailQueue || {})) {
+      if (q?.ownerId === uid && serverStore.platformData.emailQueue) {
+        delete serverStore.platformData.emailQueue[qId];
+      }
+    }
+    for (const [lId, l] of Object.entries(serverStore.platformData.emailLogs || {})) {
+      if (l?.ownerId === uid && serverStore.platformData.emailLogs) {
+        delete serverStore.platformData.emailLogs[lId];
+      }
+    }
+    if (serverStore.platformData.smtpConfigs?.[uid]) {
+      delete serverStore.platformData.smtpConfigs[uid];
+    }
+    if (serverStore.platformData.smtpRemovedAt?.[uid]) {
+      delete serverStore.platformData.smtpRemovedAt[uid];
+    }
+    if (serverStore.platformData.notificationReads?.[uid]) {
+      delete serverStore.platformData.notificationReads[uid];
+    }
+    delete serverStore.platformData.users[uid];
+    if (email) {
+      for (const [uKey, uVal] of Object.entries(serverStore.platformData.users || {})) {
+        if (String(uVal?.email || '').toLowerCase() === email && uKey !== 'admin-1') {
+          delete serverStore.platformData.users[uKey];
+        }
+      }
+    }
+    serverStore.persistPlatformData();
+
+    memorySmtpVault.delete(uid);
+    persistVaultToDisk();
+
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: uid,
+      actorEmail: email || uid,
+      actorName: email || uid,
+      action: 'USER_SELF_DELETED',
+      category: 'security',
+      targetId: uid,
+      details: `User permanently deleted their account (${email || uid}) and associated workspace data.`,
+    });
+
+    let dbDeleted = false;
+    let authDeleted = false;
+    const { adminDb, adminAuth } = await getAdminServices();
+    if (adminDb) {
+      try {
+        const formsSnap = await adminDb.collection('forms').where('ownerId', '==', uid).get();
+        for (const fDoc of formsSnap.docs) {
+          const respSnap = await adminDb.collection('responses').where('formId', '==', fDoc.id).get();
+          for (const rDoc of respSnap.docs) {
+            await rDoc.ref.delete().catch(() => {});
+          }
+          await fDoc.ref.delete().catch(() => {});
+        }
+        const logsSnap = await adminDb.collection('email_logs').where('ownerId', '==', uid).get();
+        for (const lDoc of logsSnap.docs) {
+          await lDoc.ref.delete().catch(() => {});
+        }
+        await adminDb.collection('smtp_configs').doc(uid).delete().catch(() => {});
+        await adminDb.collection('settings').doc(`site_${uid}`).delete().catch(() => {});
+        await adminDb.collection('users').doc(uid).delete().catch(() => {});
+        dbDeleted = true;
+      } catch {
+        // Starter tier IAM fallback handled by client Firestore SDK before calling delete endpoint
+      }
+    }
+
+    if (adminAuth) {
+      try {
+        await adminAuth.deleteUser(uid);
+        authDeleted = true;
+      } catch {
+        // Optional if Admin Auth IAM restricted; client also calls Firebase Auth deleteUser
+      }
+    }
+
+    clearPartitionedCookie(res, 'ef_user_session');
+    return res.status(200).json({ success: true, dbDeleted, authDeleted });
+  }
+
+  app.delete('/api/auth/account', handleSelfAccountDeletion);
+  app.post('/api/auth/delete-account', handleSelfAccountDeletion);
+
   app.get('/api/auth/password', adminRateLimit, async (req, res) => {
     const caller = await verifyCaller(req);
     if (!caller) {
@@ -2764,13 +2897,114 @@ If the question is outside this knowledge base, respond politely and include [FA
     ]);
   }
 
-  function createOwnerTransporter(creds: { host: string; port: number; user: string; pass: string }) {
+  const STRICT_WEBMAIL_DOMAINS = new Set([
+    'gmail.com',
+    'googlemail.com',
+    'outlook.com',
+    'hotmail.com',
+    'live.com',
+    'msn.com',
+    'yahoo.com',
+    'ymail.com',
+    'aol.com',
+    'icloud.com',
+    'me.com',
+    'mac.com',
+    'zoho.com',
+    'proton.me',
+    'protonmail.com',
+  ]);
+
+  function extractCleanEmail(raw: unknown): string {
+    const str = String(raw || '').trim();
+    const bracketMatch = str.match(/<([^<>\s]+@[^<>\s]+)>/);
+    const candidate = (bracketMatch ? bracketMatch[1] : str).replace(/[\r\n<>"]/g, '').trim();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
+  }
+
+  function sanitizeHeaderName(raw: unknown, fallback = 'Event Notifications'): string {
+    const cleaned = String(raw || '')
+      .replace(/[\r\n"<>\\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 100);
+    return cleaned || fallback;
+  }
+
+  function htmlToPlainText(htmlInput: unknown): string {
+    const raw = String(htmlInput || '');
+    if (!raw.trim()) return '';
+    return raw
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<hr\b[^>]*>/gi, '\n----------------------------------------\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|tr|h1|h2|h3|h4|h5|h6|li|table)>/gi, '\n')
+      .replace(/<(td|th)\b[^>]*>/gi, ' ')
+      .replace(/<li\b[^>]*>/gi, '• ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
+  function resolveAlignedSender(creds: { host: string; user: string; fromEmail: string; fromName: string }) {
+    const userEmail = extractCleanEmail(creds.user);
+    const requestedFrom = extractCleanEmail(creds.fromEmail);
+    const userDomain = (userEmail.split('@')[1] || '').toLowerCase();
+    const requestedDomain = (requestedFrom.split('@')[1] || '').toLowerCase();
+    const hostLower = String(creds.host || '').toLowerCase();
+
+    const isStrictProvider =
+      STRICT_WEBMAIL_DOMAINS.has(userDomain) ||
+      hostLower.includes('gmail') ||
+      hostLower.includes('office365') ||
+      hostLower.includes('outlook') ||
+      hostLower.includes('yahoo') ||
+      hostLower.includes('icloud') ||
+      hostLower.includes('zoho');
+
+    // When sending through Gmail/Outlook/consumer providers, From must match the authenticated mailbox domain to pass DMARC/SPF alignment
+    const alignedAddress =
+      isStrictProvider && userEmail && requestedDomain && requestedDomain !== userDomain
+        ? userEmail
+        : requestedFrom || userEmail;
+
+    const replyToAddress =
+      requestedFrom && alignedAddress && requestedFrom.toLowerCase() !== alignedAddress.toLowerCase()
+        ? requestedFrom
+        : alignedAddress;
+
+    const senderDomain = (alignedAddress.split('@')[1] || userDomain || 'localhost').toLowerCase();
+    const safeName = sanitizeHeaderName(creds.fromName, 'Event Notifications');
+
+    return {
+      safeName,
+      fromAddress: alignedAddress,
+      fromHeader: alignedAddress ? `"${safeName}" <${alignedAddress}>` : `"${safeName}" <${creds.user}>`,
+      replyToHeader: replyToAddress || undefined,
+      envelopeFrom: alignedAddress || userEmail || creds.user,
+      senderDomain,
+    };
+  }
+
+  function createOwnerTransporter(creds: { host: string; port: number; user: string; pass: string; heloDomain?: string }) {
+    const userDomain = (extractCleanEmail(creds.user).split('@')[1] || '').toLowerCase();
+    const heloName = (creds.heloDomain || userDomain || 'mail.forgexnetwork.com').replace(/[^a-z0-9.-]/gi, '');
     return nodemailer.createTransport({
       host: creds.host,
       port: creds.port,
       secure: creds.port === 465,
+      name: heloName || 'mail.forgexnetwork.com',
       auth: { user: creds.user, pass: creds.pass },
-      tls: { rejectUnauthorized: false },
+      tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
       connectionTimeout: 6500,
       greetingTimeout: 6500,
       socketTimeout: 9000,
@@ -2868,18 +3102,40 @@ If the question is outside this knowledge base, respond politely and include [FA
 
   async function sendWithVerifiedOwnerSmtp(
     creds: { host: string; port: number; user: string; pass: string; fromEmail: string; fromName: string },
-    mail: { to: string | string[]; subject: string; text?: string; html: string }
+    mail: { to: string | string[]; subject: string; text?: string; html: string; isTransactional?: boolean }
   ): Promise<VerifiedSmtpSendResult> {
-    const transporter = createOwnerTransporter(creds);
+    const aligned = resolveAlignedSender(creds);
+    const transporter = createOwnerTransporter({ ...creds, heloDomain: aligned.senderDomain });
     const targetList = parseRecipientList(mail.to);
+    const rawHtml = String(mail.html || `<p>${String(mail.text || 'Event notification update.')}</p>`);
+    const providedText = typeof mail.text === 'string' ? mail.text.trim() : '';
+    const derivedPlainText =
+      providedText && providedText !== 'Thank you for registering.'
+        ? providedText
+        : htmlToPlainText(rawHtml) || 'Event notification update.';
+    const messageDomain = aligned.senderDomain || 'forgexnetwork.com';
+    const outgoingMessageId = `<ef-${Date.now()}.${crypto.randomBytes(6).toString('hex')}@${messageDomain}>`;
+
     try {
-      const info = await withSmtpTimeout(
+      const info: any = await withSmtpTimeout(
         transporter.sendMail({
-          from: `"${creds.fromName}" <${creds.fromEmail}>`,
+          from: aligned.fromHeader,
+          ...(aligned.replyToHeader ? { replyTo: aligned.replyToHeader } : {}),
           to: targetList.length > 0 ? targetList.join(', ') : String(mail.to),
-          subject: mail.subject || 'Event Registration Pass',
-          text: mail.text || 'Thank you for registering.',
-          html: mail.html || `<p>${mail.text || 'Thank you for registering.'}</p>`,
+          subject: String(mail.subject || 'Event Registration Update').replace(/[\r\n]+/g, ' ').trim(),
+          text: derivedPlainText,
+          html: rawHtml,
+          messageId: outgoingMessageId,
+          date: new Date(),
+          envelope: {
+            from: aligned.envelopeFrom,
+            to: targetList.length > 0 ? targetList : [String(mail.to)],
+          },
+          headers: mail.isTransactional
+            ? {
+                'X-Auto-Response-Suppress': 'OOF, AutoReply',
+              }
+            : undefined,
         }),
         10000
       );
@@ -2887,7 +3143,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       const acceptedRecipients = normalizeAddressList((info as any)?.accepted);
       const rejectedRecipients = normalizeAddressList((info as any)?.rejected);
       const smtpResponse = typeof (info as any)?.response === 'string' ? (info as any).response : '';
-      const messageId = (info as any)?.messageId ? String((info as any).messageId) : undefined;
+      const messageId = (info as any)?.messageId ? String((info as any).messageId) : outgoingMessageId;
       const now = new Date().toISOString();
 
       if (acceptedRecipients.length > 0 && rejectedRecipients.length === 0) {
@@ -3350,24 +3606,46 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
 
       // Uses the exact same transporter builder as transactional & batch emails
-      const transporter = createOwnerTransporter({ host, port, user, pass: rawPass });
+      const alignedPreview = resolveAlignedSender({ host, user, fromEmail: fromEmail || user, fromName });
+      const transporter = createOwnerTransporter({ host, port, user, pass: rawPass, heloDomain: alignedPreview.senderDomain });
       await withSmtpTimeout(transporter.verify(), 8500);
 
       let sendResult: VerifiedSmtpSendResult | null = null;
       if (req.body?.sendTestEmail !== false && recipient) {
+        const testText = `Hello,\n\nThis is a verification email confirming that SMTP delivery for ${caller.email || targetOwnerId} is connected and ready to send event registration confirmations and updates.\n\nTested at: ${new Date().toUTCString()}`;
         sendResult = await sendWithVerifiedOwnerSmtp(
           { host, port, user, pass: rawPass, fromEmail: fromEmail || user, fromName },
           {
             to: recipient,
-            subject: req.body?.subject || 'Forgex Network SMTP Connection Verified',
+            isTransactional: true,
+            subject: req.body?.subject || 'SMTP Configuration Verified – EventForm',
+            text: req.body?.text || testText,
             html:
               req.body?.html ||
               `
-              <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #4f46e5; border-radius: 14px; background: #ffffff;">
-                <h3 style="color: #4f46e5; margin-top: 0;">SMTP Connection Successful</h3>
-                <p style="color: #334155; font-size: 14px;">Your isolated account SMTP configuration is active and ready to deliver event passes and announcements.</p>
-                <p style="color: #64748b; font-size: 12px;">Account Owner: ${caller.email || targetOwnerId} • ${new Date().toLocaleString()}</p>
-              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+                <tr>
+                  <td align="center">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:540px;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                      <tr>
+                        <td style="padding:22px 24px;border-bottom:3px solid #65a30d;background:#f8faf6;">
+                          <h3 style="color:#0f172a;margin:0;font-size:18px;font-weight:700;">SMTP Connection Verified</h3>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="padding:22px 24px;">
+                          <p style="color:#334155;font-size:14px;line-height:1.6;margin:0 0 12px 0;">
+                            Your account SMTP configuration is active and ready to deliver event registration confirmations and attendee updates.
+                          </p>
+                          <p style="color:#64748b;font-size:12px;margin:0;">
+                            Account: ${caller.email || targetOwnerId} &bull; ${new Date().toUTCString()}
+                          </p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
             `,
           }
         );
@@ -3579,6 +3857,13 @@ If the question is outside this knowledge base, respond politely and include [FA
       const logId = `log-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
       const ownerSmtp = await getOwnerSmtpRecord(resolvedOwnerId, caller?.firebaseIdToken);
 
+      const cleanHtml = String(html || `<p>${text || 'Thank you for registering.'}</p>`);
+      const providedPlainText = typeof text === 'string' ? text.trim() : '';
+      const resolvedPlainText =
+        providedPlainText && providedPlainText !== 'Thank you for registering.'
+          ? providedPlainText
+          : htmlToPlainText(cleanHtml) || 'Thank you for registering.';
+
       const queueItem: ServerQueuedEmail = {
         id: queueId,
         logId,
@@ -3586,8 +3871,8 @@ If the question is outside this knowledge base, respond politely and include [FA
         to: recipients.join(', '),
         recipients,
         subject: subjectStr,
-        html: String(html || `<p>${text || 'Thank you for registering.'}</p>`),
-        text: text ? String(text) : 'Thank you for registering.',
+        html: cleanHtml,
+        text: resolvedPlainText,
         fromName: allowInlineCredentials && bodyFromName ? String(bodyFromName).trim() : ownerSmtp?.fromName,
         fromEmail: allowInlineCredentials && bodyFromEmail ? String(bodyFromEmail).trim() : ownerSmtp?.fromEmail || ownerSmtp?.user,
         formId: formId ? String(formId) : undefined,

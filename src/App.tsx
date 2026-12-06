@@ -148,19 +148,52 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 const RouteFallback: React.FC<{ variant?: 'main' | 'workspace' | 'form' }> = ({ variant = 'workspace' }) => {
   if (variant === 'form') {
     return (
-      <div className="min-h-screen bg-[#F8FAF6] text-lime-950 flex flex-col items-center justify-center p-6 gap-3">
-        <div className="w-7 h-7 border-[3px] border-lime-600 border-t-transparent rounded-full animate-spin" />
-        <p className="text-xs font-extrabold text-lime-900/80 tracking-wider uppercase">
-          Loading Form Details...
-        </p>
+      <div className="min-h-screen bg-[#F6F8F3] py-7 px-4 font-sans text-[#141B16]">
+        <div className="max-w-2xl mx-auto">
+          <div className="flex items-center justify-center mb-5">
+            <div className="inline-flex items-center gap-2.5 px-4.5 py-2 rounded-full bg-white border border-[#DDE6D5] shadow-xs">
+              <div className="w-3.5 h-3.5 border-2 border-lime-200 border-t-lime-800 rounded-full animate-spin" />
+              <span className="font-display text-[13px] font-bold tracking-tight text-[#1F2D21]">
+                Loading Form Details
+              </span>
+            </div>
+          </div>
+          <div className="bg-white rounded-3xl border border-[#E3EAD9] shadow-xs overflow-hidden mb-4">
+            <div className="ef-form-shimmer h-44 w-full" />
+            <div className="p-7 space-y-3">
+              <div className="ef-form-shimmer w-32 h-5 rounded-full" />
+              <div className="ef-form-shimmer w-3/4 h-7 rounded-xl" />
+              <div className="ef-form-shimmer w-11/12 h-3.5 rounded-lg" />
+              <div className="ef-form-shimmer w-3/5 h-3.5 rounded-lg" />
+            </div>
+          </div>
+          {[1, 2].map((i) => (
+            <div key={i} className="bg-white rounded-3xl p-6 border border-[#E6ECE0] space-y-3 mb-3">
+              <div className="ef-form-shimmer w-2/5 h-4 rounded-lg" />
+              <div className="ef-form-shimmer w-full h-11 rounded-2xl" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (variant === 'main') {
+    return (
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex items-center justify-center p-6">
+        <div className="flex items-center gap-3">
+          <div className="w-5 h-5 border-2 border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
+          <span className="font-display text-sm font-bold tracking-tight text-[#E8E8E8]">
+            Event<span className="text-[#C0FD02]">Form</span>
+          </span>
+        </div>
       </div>
     );
   }
   return (
     <div className="min-h-[45vh] bg-transparent text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3">
-      <div className="w-7 h-7 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin" />
-      <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">
-        Loading...
+      <div className="w-7 h-7 border-[3px] border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
+      <p className="font-display text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
+        Loading Section...
       </p>
     </div>
   );
@@ -990,8 +1023,10 @@ function AppContent() {
   if (isUniversalAdminRoute && !adminSessionChecked) {
     return (
       <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
-        <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
-        <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">Loading Form Workspace...</p>
+        <div className="w-7 h-7 border-[3px] border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
+        <p className="font-display text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
+          Opening Universal Admin...
+        </p>
       </div>
     );
   }
@@ -1018,8 +1053,10 @@ function AppContent() {
     if (shouldHoldForSessionCheck) {
       return (
         <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5">
-          <div className="w-8 h-8 border-[3px] border-[#C0FD02] border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(192,253,2,0.3)]" />
-          <p className="text-xs font-extrabold text-[#A5B2AC] tracking-wider uppercase">Loading Form Workspace...</p>
+          <div className="w-7 h-7 border-[3px] border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
+          <p className="font-display text-xs font-bold text-[#A5B2AC] tracking-wider uppercase">
+            {unauthView !== 'home' ? 'Opening Account Sign In...' : 'Restoring Dashboard...'}
+          </p>
         </div>
       );
     }
@@ -1028,15 +1065,15 @@ function AppContent() {
       return (
         <MotionConfig reducedMotion="user">
           <div className="min-h-screen bg-[#0A140F]">
-            <Suspense fallback={<RouteFallback />}>
+            <Suspense fallback={<RouteFallback variant="main" />}>
               <AnimatePresence mode="wait">
                 {unauthView === 'home' ? (
                   <motion.div
                     key="home-page"
-                    initial={{ opacity: 0, y: 12 }}
+                    initial={false}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -12 }}
-                    transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                    transition={{ duration: 0.3, ease: EASE_OUT_EXPO }}
                   >
                     <HomePage
                       onSignIn={() => navigateUnauthView('signin')}
@@ -1386,6 +1423,17 @@ function AppContent() {
                   userProfile={userProfile}
                   onUserProfileUpdated={(updated) => setUserProfile(updated)}
                   onLockWorkspace={handleLockWorkspace}
+                  onAccountDeleted={() => {
+                    writeSessionHint(false);
+                    setUserMemoryToken(null);
+                    setIsWorkspaceLocked(false);
+                    setAuthUser(null);
+                    setUserProfile(null);
+                    setFormsList([]);
+                    setEditingFormId(null);
+                    setUnauthView('home');
+                    window.location.hash = '';
+                  }}
                 />
               )}
             </>
