@@ -223,6 +223,7 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
       const token = await auth.currentUser.getIdToken();
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
+        headers['X-Firebase-Id-Token'] = token;
       }
     } else if (userMemoryToken) {
       headers['Authorization'] = `Bearer ${userMemoryToken}`;
@@ -815,6 +816,12 @@ class DatabaseService {
               emailVerified: updated.emailVerified,
               hasPassword: updated.hasPassword,
               credentialLabel: updated.credentialLabel,
+              ...(typeof serverSynced?.smtpConfigured === 'boolean'
+                ? {
+                    smtpConfigured: serverSynced.smtpConfigured,
+                    smtpEmail: serverSynced.smtpConfigured ? (serverSynced.smtpEmail || '') : '',
+                  }
+                : {}),
               lastLogin: now,
               updatedAt: now,
             }));
@@ -2711,6 +2718,27 @@ class DatabaseService {
       if (res.ok) {
         const data = await parseApiJson(res);
         if (data?.config) {
+          const serverHasPassword = Boolean(data.config.hasPassword);
+          if (!serverHasPassword && auth.currentUser) {
+            try {
+              const snap = await getDoc(doc(db, 'smtp_configs', targetOwnerId));
+              if (snap.exists()) {
+                const fsData = snap.data() as Record<string, any>;
+                if (fsData?.hasPassword && !fsData?.passEncrypted) {
+                  await updateDoc(
+                    doc(db, 'users', targetOwnerId),
+                    cleanForFirestore({
+                      smtpConfigured: false,
+                      smtpEmail: '',
+                      updatedAt: new Date().toISOString(),
+                    })
+                  ).catch(() => {});
+                }
+              }
+            } catch {
+              // ignore diagnostic fallback
+            }
+          }
           return {
             host: data.config.host || 'smtp.gmail.com',
             port: Number(data.config.port) || 587,
@@ -2719,7 +2747,7 @@ class DatabaseService {
             fromName: data.config.fromName || 'Event Notifications',
             fromEmail: data.config.fromEmail || data.config.user || '',
             enabled: data.config.enabled ?? true,
-            hasPassword: Boolean(data.config.hasPassword),
+            hasPassword: serverHasPassword,
             updatedAt: data.config.updatedAt,
           };
         }
@@ -2731,7 +2759,10 @@ class DatabaseService {
     return { ...DEFAULT_SMTP_SETTINGS };
   }
 
-  async saveSMTPSettings(settings: SMTPSettings, ownerId?: string): Promise<SMTPSettings> {
+  async saveSMTPSettings(
+    settings: SMTPSettings,
+    ownerId?: string
+  ): Promise<SMTPSettings & { firestorePersisted?: boolean }> {
     const targetOwnerId = ownerId || auth.currentUser?.uid || 'admin-1';
     const headers = await getAuthHeaders();
     const isGmailHost = /gmail\.com|googlemail\.com/i.test(settings.host || '');
@@ -2763,29 +2794,17 @@ class DatabaseService {
       throw new Error(data?.error || data?.message || 'Failed to save encrypted SMTP settings.');
     }
 
-    const now = new Date().toISOString();
+    const now = data?.config?.updatedAt || new Date().toISOString();
     const isConfigured = Boolean(
       data?.configured ?? (data.config.enabled !== false && data.config.user && data.config.hasPassword)
     );
+    let firestorePersisted = Boolean(data?.firestorePersisted);
 
-    // Mirror non-secret metadata in Firestore smtp_configs/{ownerId} & users/{ownerId} for live Universal Admin sync
+    // If server could not write to Firestore directly (e.g. Starter Tier without forwarded token),
+    // write the FULL valid document (including encrypted passEncrypted ciphertext) via Firebase Client SDK.
+    // Never write smtp_configs without passEncrypted.
     if (auth.currentUser) {
-      await Promise.allSettled([
-        setDoc(
-          doc(db, 'smtp_configs', targetOwnerId),
-          cleanForFirestore({
-            ownerId: targetOwnerId,
-            host: data.config.host,
-            port: data.config.port,
-            user: data.config.user,
-            fromName: data.config.fromName,
-            fromEmail: data.config.fromEmail,
-            enabled: data.config.enabled,
-            hasPassword: Boolean(data.config.hasPassword),
-            updatedAt: now,
-          }),
-          { merge: true }
-        ),
+      const tasks: Promise<any>[] = [
         updateDoc(
           doc(db, 'users', targetOwnerId),
           cleanForFirestore({
@@ -2793,8 +2812,35 @@ class DatabaseService {
             smtpEmail: isConfigured ? data.config.user : '',
             updatedAt: now,
           })
-        ),
-      ]);
+        ).catch(() => {}),
+      ];
+
+      if (!firestorePersisted && typeof data?.passEncrypted === 'string' && data.passEncrypted) {
+        tasks.push(
+          setDoc(
+            doc(db, 'smtp_configs', targetOwnerId),
+            cleanForFirestore({
+              ownerId: targetOwnerId,
+              host: data.config.host,
+              port: data.config.port,
+              user: data.config.user,
+              passEncrypted: data.passEncrypted,
+              fromName: data.config.fromName,
+              fromEmail: data.config.fromEmail,
+              enabled: data.config.enabled,
+              hasPassword: Boolean(data.config.hasPassword),
+              updatedAt: now,
+            }),
+            { merge: true }
+          )
+            .then(() => {
+              firestorePersisted = true;
+            })
+            .catch(() => {})
+        );
+      }
+
+      await Promise.allSettled(tasks);
     }
 
     return {
@@ -2807,6 +2853,7 @@ class DatabaseService {
       enabled: data.config.enabled,
       hasPassword: Boolean(data.config.hasPassword),
       updatedAt: now,
+      firestorePersisted,
     };
   }
 

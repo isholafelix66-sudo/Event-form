@@ -203,6 +203,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
   isUniversalAdmin = false,
 }) => {
   const { showToast } = useToast();
+  const smtpOwnerId = isUniversalAdmin ? 'admin-1' : ownerId;
   const [forms, setForms] = useState<EventForm[]>([]);
   const [responses, setResponses] = useState<FormResponse[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLog[]>([]);
@@ -397,10 +398,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         try {
           const authHeaders = await getAuthHeaders();
           const resolvedAutoOwner = isUniversalAdmin
-            ? targetForm.ownerId || ownerId || 'admin-1'
+            ? targetForm.ownerId || smtpOwnerId || 'admin-1'
             : ownerId || targetForm.ownerId || 'admin-1';
           const canUseComposerCredentials =
-            !isUniversalAdmin || !ownerId || resolvedAutoOwner === ownerId;
+            !isUniversalAdmin || resolvedAutoOwner === smtpOwnerId;
 
           const res = await fetch('/api/send-email', {
             method: 'POST',
@@ -590,7 +591,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
     Promise.all([
       dbService.getEmailLogs(ownerId),
-      dbService.getSMTPSettings(ownerId),
+      dbService.getSMTPSettings(smtpOwnerId),
     ]).then(([l, smtp]) => {
       setEmailLogs(l);
       setSmtpSettings(smtp);
@@ -605,7 +606,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
       unsubForms();
       unsubResponses();
     };
-  }, [initialFormId, initialTemplate, ownerId, isUniversalAdmin]);
+  }, [initialFormId, initialTemplate, ownerId, smtpOwnerId, isUniversalAdmin]);
 
   const calculateTargetCount = (): number => {
     if (recipientAudience === 'all') {
@@ -810,10 +811,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         try {
           const authHeaders = await getAuthHeaders();
           const resolvedOwner = isUniversalAdmin
-            ? respForm?.ownerId || ownerId
+            ? respForm?.ownerId || smtpOwnerId || 'admin-1'
             : ownerId || respForm?.ownerId;
           const canUseComposerCredentials =
-            !isUniversalAdmin || !ownerId || !resolvedOwner || resolvedOwner === ownerId;
+            !isUniversalAdmin || resolvedOwner === smtpOwnerId;
 
           const res = await fetch('/api/send-email', {
             method: 'POST',
@@ -956,8 +957,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         throw new Error('Please enter a Sender Email Address or Account Email to receive test messages.');
       }
 
-      const targetForm = forms.find((f) => f.id === selectedFormId);
-      const resolvedOwner = ownerId || targetForm?.ownerId || 'admin-1';
+      const resolvedOwner = smtpOwnerId || ownerId || 'admin-1';
       const data = await dbService.testSMTPConnection(
         {
           ...smtpSettings,
@@ -995,7 +995,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     setSmtpSaving(true);
     setSmtpFeedback(null);
     try {
-      const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
+      const saved = await dbService.saveSMTPSettings(smtpSettings, smtpOwnerId);
       setSmtpSettings(saved);
       if (saved.enabled !== false && saved.user && (saved.pass || saved.hasPassword)) {
         setVerificationStatus('verified');
@@ -1023,7 +1023,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     setSmtpRemoving(true);
     setSmtpFeedback(null);
     try {
-      const reset = await dbService.removeSMTPSettings(ownerId);
+      const reset = await dbService.removeSMTPSettings(smtpOwnerId);
       setSmtpSettings(reset);
       setVerificationStatus('unverified');
       setSmtpSaved(false);

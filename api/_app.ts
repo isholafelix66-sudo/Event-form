@@ -423,11 +423,86 @@ async function writeSmtpViaCallerToken(record: StoredSmtpRecord, firebaseIdToken
           updatedAt: { stringValue: record.updatedAt },
         },
       }),
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(4500),
     });
+    if (!resp.ok) {
+      const errSnippet = await resp.text().catch(() => '');
+      console.warn(
+        `[SMTP Firestore REST] Write failed (${resp.status}) for owner=${record.ownerId}: ${errSnippet.slice(0, 180)}`
+      );
+    }
     return resp.ok;
-  } catch {
+  } catch (err: any) {
+    console.warn(`[SMTP Firestore REST] Write error for owner=${record.ownerId}:`, err?.message || err);
     return false;
+  }
+}
+
+async function mirrorEmailLogToFirestore(log: Record<string, any>, firebaseIdToken?: string): Promise<void> {
+  if (!log?.id || !log?.ownerId || !log?.subject || !log?.status || !log?.timestamp) return;
+  const cleanPayload: Record<string, any> = {
+    id: String(log.id),
+    ownerId: String(log.ownerId),
+    subject: String(log.subject).slice(0, 400),
+    status: String(log.status),
+    timestamp: String(log.timestamp).slice(0, 64),
+  };
+  if (typeof log.recipientsCount === 'number') cleanPayload.recipientsCount = log.recipientsCount;
+  if (typeof log.successCount === 'number') cleanPayload.successCount = log.successCount;
+  if (typeof log.failedCount === 'number') cleanPayload.failedCount = log.failedCount;
+  if (typeof log.formId === 'string' && log.formId) cleanPayload.formId = log.formId.slice(0, 128);
+  if (typeof log.formTitle === 'string' && log.formTitle) cleanPayload.formTitle = log.formTitle.slice(0, 300);
+  if (typeof log.recipientType === 'string' && ['all', 'form_specific', 'unattended', 'single'].includes(log.recipientType)) {
+    cleanPayload.recipientType = log.recipientType;
+  }
+  if (typeof log.recipientEmail === 'string') cleanPayload.recipientEmail = log.recipientEmail.slice(0, 254);
+  if (Array.isArray(log.acceptedRecipients)) cleanPayload.acceptedRecipients = log.acceptedRecipients.slice(0, 50).map(String);
+  if (Array.isArray(log.rejectedRecipients)) cleanPayload.rejectedRecipients = log.rejectedRecipients.slice(0, 50).map(String);
+  if (typeof log.messageId === 'string' && log.messageId) cleanPayload.messageId = log.messageId.slice(0, 256);
+  if (typeof log.smtpResponse === 'string' && log.smtpResponse) cleanPayload.smtpResponse = log.smtpResponse.slice(0, 500);
+  if (typeof log.errorMessage === 'string' && log.errorMessage) cleanPayload.errorMessage = log.errorMessage.slice(0, 1000);
+  if (typeof log.acceptanceNote === 'string' && log.acceptanceNote) cleanPayload.acceptanceNote = log.acceptanceNote.slice(0, 300);
+  if (typeof log.queueId === 'string' && log.queueId) cleanPayload.queueId = log.queueId.slice(0, 128);
+  if (typeof log.attempts === 'number') cleanPayload.attempts = log.attempts;
+  if (typeof log.sentAt === 'string' && log.sentAt) cleanPayload.sentAt = log.sentAt.slice(0, 64);
+  if (typeof log.updatedAt === 'string' && log.updatedAt) cleanPayload.updatedAt = log.updatedAt.slice(0, 64);
+  if (typeof log.sender === 'string' && log.sender) cleanPayload.sender = log.sender.slice(0, 254);
+
+  let synced = false;
+  const { adminDb } = await getAdminServices();
+  if (adminDb) {
+    try {
+      await adminDb.collection('email_logs').doc(cleanPayload.id).set(cleanPayload, { merge: true });
+      synced = true;
+    } catch {
+      // Fallback to caller REST token below
+    }
+  }
+
+  if (!synced && firebaseIdToken) {
+    try {
+      const toFsVal = (v: any): Record<string, any> => {
+        if (typeof v === 'number') return { integerValue: String(Math.round(v)) };
+        if (typeof v === 'boolean') return { booleanValue: v };
+        if (Array.isArray(v)) return { arrayValue: { values: v.map((item) => ({ stringValue: String(item) })) } };
+        return { stringValue: String(v) };
+      };
+      const fields: Record<string, any> = {};
+      for (const [k, v] of Object.entries(cleanPayload)) {
+        fields[k] = toFsVal(v);
+      }
+      await fetch(getFirestoreDocUrl('email_logs', cleanPayload.id), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${firebaseIdToken}`,
+        },
+        body: JSON.stringify({ fields }),
+        signal: AbortSignal.timeout(3500),
+      });
+    } catch {
+      // Non-blocking audit mirror
+    }
   }
 }
 
@@ -513,7 +588,11 @@ function wasSmtpRemovedAfter(ownerId: string, recordUpdatedAt?: string): boolean
   return new Date(removedAt).getTime() >= new Date(recordUpdatedAt).getTime();
 }
 
-async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Promise<StoredSmtpRecord | null> {
+async function getOwnerSmtpRecord(
+  ownerId: string,
+  firebaseIdToken?: string,
+  fallbackAdminUid?: string
+): Promise<StoredSmtpRecord | null> {
   const cleanOwnerId = (ownerId || 'admin-1').trim();
   const storeRecord = serverStore.platformData.smtpConfigs?.[cleanOwnerId] as StoredSmtpRecord | undefined;
   const cached = storeRecord || memorySmtpVault.get(cleanOwnerId);
@@ -523,54 +602,66 @@ async function getOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Pr
     return cached;
   }
 
+  const candidateIds =
+    cleanOwnerId === 'admin-1' && fallbackAdminUid && fallbackAdminUid !== 'admin-1'
+      ? ['admin-1', fallbackAdminUid]
+      : [cleanOwnerId];
+
   const { adminDb } = await getAdminServices();
   if (adminDb) {
-    try {
-      const snap = await adminDb.collection('smtp_configs').doc(cleanOwnerId).get();
-      if (snap.exists) {
-        const data = snap.data() as StoredSmtpRecord;
-        const record: StoredSmtpRecord = {
-          ownerId: cleanOwnerId,
-          host: data.host || 'smtp.gmail.com',
-          port: Number(data.port) || 587,
-          user: (data.user || '').trim(),
-          passEncrypted: data.passEncrypted || cached?.passEncrypted || '',
-          fromName: data.fromName || 'Event Notifications',
-          fromEmail: (data.fromEmail || data.user || '').trim(),
-          enabled: data.enabled ?? true,
-          updatedAt: data.updatedAt || new Date().toISOString(),
-        };
-        if ((record.passEncrypted || record.user) && !wasSmtpRemovedAfter(cleanOwnerId, record.updatedAt)) {
-          serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
-          serverStore.platformData.smtpConfigs[cleanOwnerId] = record;
-          serverStore.persistPlatformData();
-          memorySmtpVault.set(cleanOwnerId, record);
-          persistVaultToDisk();
-          return record;
+    for (const candidateId of candidateIds) {
+      try {
+        const snap = await adminDb.collection('smtp_configs').doc(candidateId).get();
+        if (snap.exists) {
+          const data = snap.data() as StoredSmtpRecord;
+          const record: StoredSmtpRecord = {
+            ownerId: cleanOwnerId,
+            host: data.host || 'smtp.gmail.com',
+            port: Number(data.port) || 587,
+            user: (data.user || '').trim(),
+            passEncrypted: data.passEncrypted || cached?.passEncrypted || '',
+            fromName: data.fromName || 'Event Notifications',
+            fromEmail: (data.fromEmail || data.user || '').trim(),
+            enabled: data.enabled ?? true,
+            updatedAt: data.updatedAt || new Date().toISOString(),
+          };
+          if (record.passEncrypted && !wasSmtpRemovedAfter(cleanOwnerId, record.updatedAt)) {
+            serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
+            serverStore.platformData.smtpConfigs[cleanOwnerId] = record;
+            serverStore.persistPlatformData();
+            memorySmtpVault.set(cleanOwnerId, record);
+            persistVaultToDisk();
+            return record;
+          }
         }
+      } catch {
+        // IAM may restrict server Firestore on Starter Tier; fall back to caller token / encrypted server store
       }
-    } catch {
-      // IAM may restrict server Firestore on Starter Tier; fall back to caller token / encrypted server store
     }
   }
 
   if (firebaseIdToken) {
-    const restRecord = await readSmtpViaCallerToken(cleanOwnerId, firebaseIdToken);
-    if (
-      restRecord &&
-      (restRecord.passEncrypted || restRecord.user) &&
-      !wasSmtpRemovedAfter(cleanOwnerId, restRecord.updatedAt)
-    ) {
-      const mergedRest: StoredSmtpRecord = {
-        ...restRecord,
-        passEncrypted: restRecord.passEncrypted || cached?.passEncrypted || '',
-      };
-      serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
-      serverStore.platformData.smtpConfigs[cleanOwnerId] = mergedRest;
-      serverStore.persistPlatformData();
-      memorySmtpVault.set(cleanOwnerId, mergedRest);
-      persistVaultToDisk();
-      return mergedRest;
+    for (const candidateId of candidateIds) {
+      const restRecord = await readSmtpViaCallerToken(candidateId, firebaseIdToken);
+      if (
+        restRecord &&
+        (restRecord.passEncrypted || restRecord.user) &&
+        !wasSmtpRemovedAfter(cleanOwnerId, restRecord.updatedAt)
+      ) {
+        const mergedRest: StoredSmtpRecord = {
+          ...restRecord,
+          ownerId: cleanOwnerId,
+          passEncrypted: restRecord.passEncrypted || cached?.passEncrypted || '',
+        };
+        if (mergedRest.passEncrypted) {
+          serverStore.platformData.smtpConfigs = serverStore.platformData.smtpConfigs || {};
+          serverStore.platformData.smtpConfigs[cleanOwnerId] = mergedRest;
+          serverStore.persistPlatformData();
+          memorySmtpVault.set(cleanOwnerId, mergedRest);
+          persistVaultToDisk();
+          return mergedRest;
+        }
+      }
     }
   }
 
@@ -608,10 +699,11 @@ async function saveOwnerSmtpRecord(
     fromEmail?: string;
     enabled?: boolean;
   },
-  firebaseIdToken?: string
-): Promise<StoredSmtpRecord> {
+  firebaseIdToken?: string,
+  fallbackAdminUid?: string
+): Promise<StoredSmtpRecord & { firestorePersisted?: boolean }> {
   const cleanOwnerId = ownerId.trim();
-  const existing = await getOwnerSmtpRecord(cleanOwnerId, firebaseIdToken);
+  const existing = await getOwnerSmtpRecord(cleanOwnerId, firebaseIdToken, fallbackAdminUid);
   const resolvedHost = String(input.host || existing?.host || 'smtp.gmail.com').trim() || 'smtp.gmail.com';
   const rawIncomingPass = typeof input.pass === 'string' ? input.pass : '';
   const normalizedIncomingPass = normalizeSmtpPassword(resolvedHost, rawIncomingPass);
@@ -620,6 +712,10 @@ async function saveOwnerSmtpRecord(
   const passEncrypted = shouldKeepExistingPass
     ? existing?.passEncrypted || ''
     : encryptSecret(normalizedIncomingPass);
+
+  if (!passEncrypted) {
+    throw new Error('Please enter your Gmail App Password or SMTP password before saving.');
+  }
 
   const parsedPort = Number(input.port ?? existing?.port ?? 587);
   const resolvedPort = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
@@ -666,7 +762,13 @@ async function saveOwnerSmtpRecord(
   const { adminDb } = await getAdminServices();
   if (adminDb) {
     try {
-      await adminDb.collection('smtp_configs').doc(cleanOwnerId).set(record, { merge: true });
+      await adminDb.collection('smtp_configs').doc(cleanOwnerId).set(
+        {
+          ...record,
+          hasPassword: Boolean(record.passEncrypted),
+        },
+        { merge: true }
+      );
       savedToFirestore = true;
     } catch {
       // Safe fallback below
@@ -674,10 +776,10 @@ async function saveOwnerSmtpRecord(
   }
 
   if (!savedToFirestore && firebaseIdToken) {
-    await writeSmtpViaCallerToken(record, firebaseIdToken);
+    savedToFirestore = await writeSmtpViaCallerToken(record, firebaseIdToken);
   }
 
-  return record;
+  return Object.assign(record, { firestorePersisted: savedToFirestore });
 }
 
 async function removeOwnerSmtpRecord(ownerId: string, firebaseIdToken?: string): Promise<void> {
@@ -871,16 +973,48 @@ interface VerifiedCaller {
   email: string;
   isUniversalAdmin: boolean;
   firebaseIdToken?: string;
+  firebaseUid?: string;
+}
+
+async function resolveVerifiedFirebaseHeader(req: express.Request): Promise<{
+  token: string;
+  decoded: NonNullable<Awaited<ReturnType<typeof verifyIdTokenWithFallback>>>;
+} | null> {
+  const explicitFbHeader = req.headers['x-firebase-id-token'];
+  const candidates: string[] = [];
+  if (typeof explicitFbHeader === 'string' && explicitFbHeader.trim()) {
+    candidates.push(explicitFbHeader.trim());
+  }
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const bearerToken = authHeader.slice(7).trim();
+    if (bearerToken && !verifyUserSessionToken(bearerToken)) {
+      candidates.push(bearerToken);
+    }
+  }
+  for (const candidate of candidates) {
+    const decoded = await verifyIdTokenWithFallback(candidate);
+    if (decoded) {
+      return { token: candidate, decoded };
+    }
+  }
+  return null;
 }
 
 async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null> {
   const cookies = parseCookies(req);
   const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
   if (verifyAdminSessionToken(explicitAdminHeader)) {
+    const fb = await resolveVerifiedFirebaseHeader(req);
+    const fbIsUniversalAdmin =
+      Boolean(fb) &&
+      (fb!.decoded.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
+      fb!.decoded.email_verified === true;
     return {
       uid: 'admin-1',
       email: UNIVERSAL_ADMIN_EMAIL,
       isUniversalAdmin: true,
+      ...(fbIsUniversalAdmin ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
     };
   }
 
@@ -893,10 +1027,13 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
       if (verifiedUser) {
         const stored = serverStore.platformData.users[verifiedUser.uid];
         if (stored?.status === 'suspended') return null;
+        const fb = await resolveVerifiedFirebaseHeader(req);
+        const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedUser.uid;
         return {
           uid: verifiedUser.uid,
           email: verifiedUser.email,
           isUniversalAdmin: false,
+          ...(matchesFb ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
         };
       }
       // Check Firebase / Google ID token (Admin SDK + pure-Node RSA fallback)
@@ -910,6 +1047,7 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
           email: decoded.email || '',
           isUniversalAdmin,
           firebaseIdToken: token,
+          firebaseUid: decoded.uid,
         };
       }
       // Do not fall back to a stale admin cookie if an explicit Bearer header was invalid
@@ -919,10 +1057,16 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
 
   const adminCookie = cookies['ef_admin_session'];
   if (verifyAdminSessionToken(adminCookie)) {
+    const fb = await resolveVerifiedFirebaseHeader(req);
+    const fbIsUniversalAdmin =
+      Boolean(fb) &&
+      (fb!.decoded.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
+      fb!.decoded.email_verified === true;
     return {
       uid: 'admin-1',
       email: UNIVERSAL_ADMIN_EMAIL,
       isUniversalAdmin: true,
+      ...(fbIsUniversalAdmin ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
     };
   }
 
@@ -932,10 +1076,13 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
     if (verifiedCookieUser) {
       const stored = serverStore.platformData.users[verifiedCookieUser.uid];
       if (stored?.status === 'suspended') return null;
+      const fb = await resolveVerifiedFirebaseHeader(req);
+      const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedCookieUser.uid;
       return {
         uid: verifiedCookieUser.uid,
         email: verifiedCookieUser.email,
         isUniversalAdmin: false,
+        ...(matchesFb ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
       };
     }
   }
@@ -1906,9 +2053,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     let emailVerified = false;
     let authProvider: 'google' | 'email' = req.body?.provider === 'google' ? 'google' : 'email';
 
+    let verifiedFirebaseIdToken = '';
+    const explicitFbHeader = typeof req.headers['x-firebase-id-token'] === 'string' ? req.headers['x-firebase-id-token'].trim() : '';
+
     // 1. Prefer verified Firebase / Google ID Token
-    if (bearer) {
-      const decoded = await verifyIdTokenWithFallback(bearer);
+    const firebaseCandidate = explicitFbHeader || bearer;
+    if (firebaseCandidate) {
+      const decoded = await verifyIdTokenWithFallback(firebaseCandidate);
       if (decoded) {
         verifiedUid = decoded.uid;
         verifiedEmail = (decoded.email || '').toLowerCase();
@@ -1917,6 +2068,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         emailVerified = Boolean(decoded.email_verified);
         const signInProv = decoded.firebase?.sign_in_provider || '';
         authProvider = signInProv.includes('google') ? 'google' : authProvider;
+        verifiedFirebaseIdToken = firebaseCandidate;
       }
     }
 
@@ -1993,8 +2145,16 @@ If the question is outside this knowledge base, respond politely and include [FA
     const userToken = signUserSessionToken({ uid: synced.uid, email: synced.email, role: synced.role });
     setPartitionedCookie(res, 'ef_user_session', userToken, 24 * 60 * 60);
 
-    const smtp = await getOwnerSmtpRecord(synced.uid);
+    const smtp = await getOwnerSmtpRecord(synced.uid, verifiedFirebaseIdToken || undefined);
+    if (synced.role === 'universal_admin' && verifiedFirebaseIdToken) {
+      await getOwnerSmtpRecord('admin-1', verifiedFirebaseIdToken, verifiedUid).catch(() => null);
+    }
     const smtpActive = isSmtpRecordActive(smtp);
+    if (serverStore.platformData.users[synced.uid]) {
+      serverStore.platformData.users[synced.uid].smtpConfigured = smtpActive;
+      serverStore.platformData.users[synced.uid].smtpEmail = smtpActive ? smtp?.user || '' : '';
+      serverStore.persistPlatformData();
+    }
     return res.status(200).json({
       success: true,
       userToken,
@@ -2015,7 +2175,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(200).json({ success: true, authenticated: false });
     }
     const userToken = signUserSessionToken({ uid: stored.uid, email: stored.email, role: stored.role });
-    const smtp = await getOwnerSmtpRecord(stored.uid);
+    const smtp = await getOwnerSmtpRecord(stored.uid, caller.firebaseIdToken);
     const smtpActive = isSmtpRecordActive(smtp);
     return res.status(200).json({
       success: true,
@@ -2607,7 +2767,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   // 4. Universal Admin Overall Manager & User Management APIs
-  async function buildMergedAdminOverview() {
+  async function buildMergedAdminOverview(callerFirebaseIdToken?: string, callerFirebaseUid?: string) {
     const userMap = new Map<string, any>();
     const formMap = new Map<string, any>();
     const responseMap = new Map<string, any>();
@@ -2691,7 +2851,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     // Strip any password/PIN hashes and attach live authoritative SMTP status (never stale)
     const usersSanitized = await Promise.all(
       Array.from(userMap.values()).map(async (u: any) => {
-        const smtp = await getOwnerSmtpRecord(u.uid);
+        const isUniversalUser =
+          u.uid === 'admin-1' || (u.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+        const smtp = await getOwnerSmtpRecord(
+          u.uid,
+          callerFirebaseIdToken,
+          isUniversalUser ? callerFirebaseUid || 'admin-1' : undefined
+        );
         const configured = isSmtpRecordActive(smtp);
         const { passwordHash: _ph, lockPinHash: _lph, ...safe } = u;
         return {
@@ -2732,7 +2898,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!caller?.isUniversalAdmin) {
       return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
     }
-    const overview = await buildMergedAdminOverview();
+    const overview = await buildMergedAdminOverview(caller.firebaseIdToken, caller.firebaseUid);
     return res.status(200).json({
       success: true,
       ...overview,
@@ -2744,7 +2910,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!caller?.isUniversalAdmin) {
       return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
     }
-    const overview = await buildMergedAdminOverview();
+    const overview = await buildMergedAdminOverview(caller.firebaseIdToken, caller.firebaseUid);
     return res.status(200).json({
       success: true,
       iamAvailable: overview.iamAvailable,
@@ -2997,17 +3163,18 @@ If the question is outside this knowledge base, respond politely and include [FA
 
   function createOwnerTransporter(creds: { host: string; port: number; user: string; pass: string; heloDomain?: string }) {
     const userDomain = (extractCleanEmail(creds.user).split('@')[1] || '').toLowerCase();
-    const heloName = (creds.heloDomain || userDomain || 'mail.forgexnetwork.com').replace(/[^a-z0-9.-]/gi, '');
+    const candidateHelo = (creds.heloDomain || userDomain || '').replace(/[^a-z0-9.-]/gi, '').toLowerCase();
+    const useCustomHelo = Boolean(candidateHelo && !STRICT_WEBMAIL_DOMAINS.has(candidateHelo) && candidateHelo !== 'localhost');
     return nodemailer.createTransport({
       host: creds.host,
       port: creds.port,
       secure: creds.port === 465,
-      name: heloName || 'mail.forgexnetwork.com',
+      name: useCustomHelo ? candidateHelo : 'eventform.forgexnetwork.com',
       auth: { user: creds.user, pass: creds.pass },
       tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
-      connectionTimeout: 6500,
-      greetingTimeout: 6500,
-      socketTimeout: 9000,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
     });
   }
 
@@ -3113,7 +3280,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       providedText && providedText !== 'Thank you for registering.'
         ? providedText
         : htmlToPlainText(rawHtml) || 'Event notification update.';
-    const messageDomain = aligned.senderDomain || 'forgexnetwork.com';
+    const messageDomain = aligned.senderDomain || 'eventform.forgexnetwork.com';
     const outgoingMessageId = `<ef-${Date.now()}.${crypto.randomBytes(6).toString('hex')}@${messageDomain}>`;
 
     try {
@@ -3137,7 +3304,7 @@ If the question is outside this knowledge base, respond politely and include [FA
               }
             : undefined,
         }),
-        10000
+        16000
       );
 
       const acceptedRecipients = normalizeAddressList((info as any)?.accepted);
@@ -3200,6 +3367,12 @@ If the question is outside this knowledge base, respond politely and include [FA
         error: formatSmtpFailureMessage(error),
         transientFailure: isTransientSmtpError(error),
       };
+    } finally {
+      try {
+        transporter.close();
+      } catch {
+        // ignore socket close cleanup error
+      }
     }
   }
 
@@ -3251,7 +3424,11 @@ If the question is outside this knowledge base, respond politely and include [FA
     return merged;
   }
 
-  function syncQueueItemToEmailLog(q: ServerQueuedEmail, senderEmail: string) {
+  function syncQueueItemToEmailLog(
+    q: ServerQueuedEmail,
+    senderEmail: string,
+    firebaseIdToken?: string
+  ) {
     const logId = q.logId || `log-${q.id}`;
     q.logId = logId;
     const recipientCount = q.recipients?.length || parseRecipientList(q.to).length || 1;
@@ -3268,7 +3445,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         ? q.rejectedRecipients?.length || 0
         : 0;
 
-    return upsertServerEmailLog({
+    const merged = upsertServerEmailLog({
       id: logId,
       ownerId: q.ownerId,
       subject: q.subject,
@@ -3292,13 +3469,20 @@ If the question is outside this knowledge base, respond politely and include [FA
       timestamp: q.createdAt,
       sender: q.fromEmail || senderEmail || '',
     });
+
+    if (q.status === 'SENT' || q.status === 'PARTIALLY SENT' || q.status === 'FAILED') {
+      void mirrorEmailLogToFirestore(merged, firebaseIdToken);
+    }
+
+    return merged;
   }
 
   async function processQueuedEmailById(
     queueId: string,
     inlineCreds?: { host?: string; port?: number; user?: string; pass?: string; fromEmail?: string; fromName?: string },
     firebaseIdToken?: string,
-    allowBackgroundRetry: boolean = true
+    allowBackgroundRetry: boolean = true,
+    fallbackAdminUid?: string
   ): Promise<{ queueItem: ServerQueuedEmail; emailLog: Record<string, any>; result?: VerifiedSmtpSendResult }> {
     serverStore.platformData.emailQueue = serverStore.platformData.emailQueue || {};
     const item = serverStore.platformData.emailQueue[queueId];
@@ -3313,11 +3497,11 @@ If the question is outside this knowledge base, respond politely and include [FA
         throw new Error('Queued email item no longer exists.');
       }
       if (current.status === 'SENT' || current.status === 'PARTIALLY SENT') {
-        const log = syncQueueItemToEmailLog(current, current.fromEmail || '');
+        const log = syncQueueItemToEmailLog(current, current.fromEmail || '', firebaseIdToken);
         return { queueItem: current, emailLog: log };
       }
 
-      const ownerRecord = await getOwnerSmtpRecord(current.ownerId, firebaseIdToken);
+      const ownerRecord = await getOwnerSmtpRecord(current.ownerId, firebaseIdToken, fallbackAdminUid);
       const host = String(inlineCreds?.host || ownerRecord?.host || 'smtp.gmail.com').trim();
       const parsedPort = Number(inlineCreds?.port || ownerRecord?.port || 587);
       const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
@@ -3336,15 +3520,20 @@ If the question is outside this knowledge base, respond politely and include [FA
       current.fromEmail = fromEmail || user;
       current.fromName = fromName;
       serverStore.persistPlatformData();
-      syncQueueItemToEmailLog(current, fromEmail || user);
+      syncQueueItemToEmailLog(current, fromEmail || user, firebaseIdToken);
 
-      if (!user || !pass || ownerRecord?.enabled === false) {
+      const disabledWithoutInlinePass = !inlinePassNormalized && ownerRecord?.enabled === false;
+      if (!user || !pass || disabledWithoutInlinePass) {
         current.status = 'FAILED';
-        current.error = 'This account has not configured active outgoing SMTP credentials.';
+        current.error = disabledWithoutInlinePass
+          ? 'SMTP delivery is disabled for this account.'
+          : user && !pass
+          ? 'SMTP password / App Password was not found on this deployment. Open Email Settings and re-save your App Password.'
+          : 'This account has not configured active outgoing SMTP credentials.';
         current.rejectedRecipients = current.recipients || parseRecipientList(current.to);
         current.updatedAt = new Date().toISOString();
         serverStore.persistPlatformData();
-        const log = syncQueueItemToEmailLog(current, fromEmail || user);
+        const log = syncQueueItemToEmailLog(current, fromEmail || user, firebaseIdToken);
         return {
           queueItem: current,
           emailLog: log,
@@ -3360,7 +3549,13 @@ If the question is outside this knowledge base, respond politely and include [FA
 
       const sendResult = await sendWithVerifiedOwnerSmtp(
         { host, port, user, pass, fromEmail: fromEmail || user, fromName },
-        { to: current.recipients && current.recipients.length > 0 ? current.recipients : current.to, subject: current.subject, text: current.text, html: current.html }
+        {
+          to: current.recipients && current.recipients.length > 0 ? current.recipients : current.to,
+          subject: current.subject,
+          text: current.text,
+          html: current.html,
+          isTransactional: current.isTransactional,
+        }
       );
 
       current.messageId = sendResult.messageId;
@@ -3390,7 +3585,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
 
       serverStore.persistPlatformData();
-      const emailLog = syncQueueItemToEmailLog(current, fromEmail || user);
+      const emailLog = syncQueueItemToEmailLog(current, fromEmail || user, firebaseIdToken);
 
       serverStore.recordActivity({
         ownerId: current.ownerId,
@@ -3457,7 +3652,11 @@ If the question is outside this knowledge base, respond politely and include [FA
         return res.status(403).json({ success: false, error: 'Cross-account SMTP access is forbidden.' });
       }
 
-      const record = await getOwnerSmtpRecord(requestedOwnerId, caller.firebaseIdToken);
+      const record = await getOwnerSmtpRecord(
+        requestedOwnerId,
+        caller.firebaseIdToken,
+        caller.isUniversalAdmin ? caller.firebaseUid : undefined
+      );
       return res.status(200).json({
         success: true,
         ownerId: requestedOwnerId,
@@ -3490,17 +3689,27 @@ If the question is outside this knowledge base, respond politely and include [FA
         return res.status(400).json({ success: false, error: 'Please enter a valid Gmail or SMTP account email address.' });
       }
 
-      const saved = await saveOwnerSmtpRecord(targetOwnerId, body, caller.firebaseIdToken);
+      const saved = await saveOwnerSmtpRecord(
+        targetOwnerId,
+        body,
+        caller.firebaseIdToken,
+        caller.isUniversalAdmin ? caller.firebaseUid : undefined
+      );
+      const firestorePersisted = Boolean((saved as any).firestorePersisted);
       return res.status(200).json({
         success: true,
         message: 'SMTP configuration encrypted and saved securely.',
         configured: isSmtpRecordActive(saved),
+        firestorePersisted,
+        ...(!firestorePersisted && saved.passEncrypted ? { passEncrypted: saved.passEncrypted } : {}),
         config: toPublicSmtpConfig(saved),
       });
     } catch (error: any) {
-      return res.status(500).json({
+      const msg = error?.message || 'Unable to save SMTP configuration.';
+      const statusCode = msg.includes('App Password') ? 400 : 500;
+      return res.status(statusCode).json({
         success: false,
-        error: error?.message || 'Unable to save SMTP configuration.',
+        error: msg,
       });
     }
   });
@@ -3568,14 +3777,26 @@ If the question is outside this knowledge base, respond politely and include [FA
       if (!caller.isUniversalAdmin && targetOwnerId !== caller.uid) {
         return res.status(403).json({ success: false, error: 'Forbidden.' });
       }
-      const saved = await saveOwnerSmtpRecord(targetOwnerId, req.body || {}, caller.firebaseIdToken);
-      return res.status(200).json({ success: true, configured: isSmtpRecordActive(saved), config: toPublicSmtpConfig(saved) });
+      const saved = await saveOwnerSmtpRecord(
+        targetOwnerId,
+        req.body || {},
+        caller.firebaseIdToken,
+        caller.isUniversalAdmin ? caller.firebaseUid : undefined
+      );
+      const firestorePersisted = Boolean((saved as any).firestorePersisted);
+      return res.status(200).json({
+        success: true,
+        configured: isSmtpRecordActive(saved),
+        firestorePersisted,
+        config: toPublicSmtpConfig(saved),
+      });
     } catch (error: any) {
       return res.status(500).json({ success: false, error: error?.message || 'Unable to save SMTP configuration.' });
     }
   });
 
   app.post('/api/smtp/test', async (req, res) => {
+    let verifyTransporter: any = null;
     try {
       const caller = await verifyCaller(req);
       if (!caller) {
@@ -3587,7 +3808,11 @@ If the question is outside this knowledge base, respond politely and include [FA
         return res.status(403).json({ success: false, error: 'Cross-account SMTP test is forbidden.' });
       }
 
-      const existing = await getOwnerSmtpRecord(targetOwnerId, caller.firebaseIdToken);
+      const existing = await getOwnerSmtpRecord(
+        targetOwnerId,
+        caller.firebaseIdToken,
+        caller.isUniversalAdmin ? caller.firebaseUid : undefined
+      );
       const host = String(req.body?.host || existing?.host || 'smtp.gmail.com').trim();
       const parsedPort = Number(req.body?.port ?? existing?.port ?? 587);
       const port = Number.isFinite(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 587;
@@ -3607,8 +3832,14 @@ If the question is outside this knowledge base, respond politely and include [FA
 
       // Uses the exact same transporter builder as transactional & batch emails
       const alignedPreview = resolveAlignedSender({ host, user, fromEmail: fromEmail || user, fromName });
-      const transporter = createOwnerTransporter({ host, port, user, pass: rawPass, heloDomain: alignedPreview.senderDomain });
-      await withSmtpTimeout(transporter.verify(), 8500);
+      verifyTransporter = createOwnerTransporter({ host, port, user, pass: rawPass, heloDomain: alignedPreview.senderDomain });
+      await withSmtpTimeout(verifyTransporter.verify(), 10000);
+      try {
+        verifyTransporter.close();
+      } catch {
+        // ignore close error
+      }
+      verifyTransporter = null;
 
       let sendResult: VerifiedSmtpSendResult | null = null;
       if (req.body?.sendTestEmail !== false && recipient) {
@@ -3673,6 +3904,14 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     } catch (error: any) {
       return res.status(500).json({ success: false, status: 'FAILED', error: formatSmtpFailureMessage(error) });
+    } finally {
+      if (verifyTransporter) {
+        try {
+          verifyTransporter.close();
+        } catch {
+          // ignore close error
+        }
+      }
     }
   });
 
@@ -3855,7 +4094,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       const now = new Date().toISOString();
       const queueId = `eq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
       const logId = `log-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-      const ownerSmtp = await getOwnerSmtpRecord(resolvedOwnerId, caller?.firebaseIdToken);
+      const ownerSmtp = await getOwnerSmtpRecord(
+        resolvedOwnerId,
+        caller?.firebaseIdToken,
+        caller?.isUniversalAdmin ? caller.firebaseUid : undefined
+      );
 
       const cleanHtml = String(html || `<p>${text || 'Thank you for registering.'}</p>`);
       const providedPlainText = typeof text === 'string' ? text.trim() : '';
@@ -3885,15 +4128,26 @@ If the question is outside this knowledge base, respond politely and include [FA
         createdAt: now,
         updatedAt: now,
         idempotencyKey,
+        isTransactional: Boolean(isRegistrationConfirmation || recipients.length === 1),
       };
 
       serverStore.platformData.emailQueue[queueId] = queueItem;
       serverStore.persistPlatformData();
-      const initialLog = syncQueueItemToEmailLog(queueItem, ownerSmtp?.fromEmail || ownerSmtp?.user || '');
+      const initialLog = syncQueueItemToEmailLog(
+        queueItem,
+        ownerSmtp?.fromEmail || ownerSmtp?.user || '',
+        caller?.firebaseIdToken
+      );
 
       if (queueOnly === true) {
         setTimeout(() => {
-          void processQueuedEmailById(queueId, undefined, caller?.firebaseIdToken, true).catch(() => {});
+          void processQueuedEmailById(
+            queueId,
+            undefined,
+            caller?.firebaseIdToken,
+            true,
+            caller?.isUniversalAdmin ? caller.firebaseUid : undefined
+          ).catch(() => {});
         }, 10);
         return res.status(202).json({
           success: true,
@@ -3920,7 +4174,8 @@ If the question is outside this knowledge base, respond politely and include [FA
         queueId,
         inlineCreds,
         caller?.firebaseIdToken,
-        Boolean(allowBackgroundRetry)
+        Boolean(allowBackgroundRetry),
+        caller?.isUniversalAdmin ? caller.firebaseUid : undefined
       );
 
       if (finalItem.status === 'SENT' || finalItem.status === 'PARTIALLY SENT') {

@@ -773,6 +773,9 @@ function AppContent() {
   useEffect(() => {
     if (!isDashboardAuthorized) return;
 
+    // Warm server SMTP cache from Firestore on dashboard boot so fresh deployments have credentials ready
+    dbService.getSMTPSettings(isUniversalAdmin ? 'admin-1' : workspaceOwnerId).catch(() => {});
+
     const unsubForms = dbService.subscribeForms((forms) => {
       setFormsList(forms.map((f) => ({ id: f.id, slug: f.slug, title: f.title })));
     }, workspaceOwnerId);

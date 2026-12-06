@@ -95,6 +95,7 @@ export interface ServerQueuedEmail {
   idempotencyKey?: string;
   logId?: string;
   retryAfter?: number;
+  isTransactional?: boolean;
 }
 
 export interface AdminAuthPersistedState {

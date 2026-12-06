@@ -159,8 +159,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   }, [userProfile]);
 
+  const smtpOwnerId = isUniversalAdmin ? 'admin-1' : ownerId;
+
   useEffect(() => {
-    dbService.getSMTPSettings(ownerId).then((settings) => {
+    dbService.getSMTPSettings(smtpOwnerId).then((settings) => {
       setSmtpSettings(settings);
       if (settings.user && (settings.pass || settings.hasPassword)) {
         setVerificationStatus('verified');
@@ -168,7 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setVerificationStatus('unverified');
       }
     });
-  }, [ownerId]);
+  }, [smtpOwnerId]);
 
   useEffect(() => {
     if (isUniversalAdmin) {
@@ -398,15 +400,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSmtpSaving(true);
     setSmtpStatus(null);
     try {
-      const saved = await dbService.saveSMTPSettings(smtpSettings, ownerId);
+      const saved = await dbService.saveSMTPSettings(smtpSettings, smtpOwnerId);
       setSmtpSettings(saved);
       if (saved.user && (saved.pass || saved.hasPassword)) {
         setVerificationStatus('verified');
       }
-      setSmtpStatus({
-        type: 'success',
-        text: 'Email delivery credentials encrypted and saved securely!',
-      });
+      if (saved.firestorePersisted === false && !isUniversalAdmin) {
+        setSmtpStatus({
+          type: 'error',
+          text: 'Saved for this active session, but Firestore cloud sync could not verify persistence across future deployments. Please sign in again and save once more.',
+        });
+      } else {
+        setSmtpStatus({
+          type: 'success',
+          text: 'Email delivery credentials encrypted and saved securely!',
+        });
+      }
       showToast('Email delivery settings saved successfully!', 'success');
     } catch (err: any) {
       setVerificationStatus('failed');
@@ -436,7 +445,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
 
     try {
-      const data = await dbService.testSMTPConnection(smtpSettings, recipient, ownerId);
+      const data = await dbService.testSMTPConnection(smtpSettings, recipient, smtpOwnerId);
       if (!data.success) {
         throw new Error(data.error || data.message || 'SMTP Connection Test Failed.');
       }
