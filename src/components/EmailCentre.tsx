@@ -24,7 +24,6 @@ import {
   Zap,
   RefreshCw,
   Trash2,
-  Download,
 } from 'lucide-react';
 
 const SMTP_ACCEPTANCE_NOTE =
@@ -929,7 +928,9 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }
       }
 
-      const refreshedLogs = await dbService.getEmailLogs(ownerId).catch(() => null);
+      const refreshedLogs = await dbService
+        .getEmailLogs(isUniversalAdmin ? undefined : ownerId)
+        .catch(() => null);
       if (refreshedLogs) setEmailLogs(refreshedLogs);
 
       if (failedCount === 0 && (successCount > 0 || queuedCount > 0 || skippedDuplicateCount > 0)) {
@@ -968,10 +969,12 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     try {
       const res = await dbService.retryFailedEmails({
         retryAllFailed: true,
-        ownerId,
+        ownerId: isUniversalAdmin ? undefined : ownerId,
       });
 
-      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      const refreshed = await dbService
+        .getEmailLogs(isUniversalAdmin ? undefined : ownerId)
+        .catch(() => []);
       setEmailLogs(refreshed);
 
       if (res.succeededCount > 0 && res.failedCount === 0) {
@@ -999,7 +1002,9 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         queueId: log.queueId,
         ownerId: log.ownerId || ownerId,
       });
-      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      const refreshed = await dbService
+        .getEmailLogs(isUniversalAdmin ? undefined : ownerId)
+        .catch(() => []);
       setEmailLogs(refreshed);
 
       if (res?.succeededCount > 0) {
@@ -1019,9 +1024,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     try {
       await dbService.dismissFailedNotifications({
         dismissAllFailed: true,
-        ownerId,
+        ownerId: isUniversalAdmin ? undefined : ownerId,
       });
-      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      const refreshed = await dbService
+        .getEmailLogs(isUniversalAdmin ? undefined : ownerId)
+        .catch(() => []);
       setEmailLogs(refreshed);
       showToast('Failed transmission notifications cleared.', 'success');
     } catch {
@@ -1035,9 +1042,11 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     try {
       await dbService.dismissFailedNotifications({
         logId,
-        ownerId,
+        ownerId: isUniversalAdmin ? undefined : ownerId,
       });
-      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      const refreshed = await dbService
+        .getEmailLogs(isUniversalAdmin ? undefined : ownerId)
+        .catch(() => []);
       setEmailLogs(refreshed);
       showToast('Notification dismissed.', 'success');
     } catch {
@@ -1045,32 +1054,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     }
   };
 
-  const handleDownloadLogsReport = () => {
-    if (emailLogs.length === 0) {
-      showToast('No logs available to export.', 'info');
-      return;
-    }
-    const headers = ['Timestamp', 'Subject', 'Recipient', 'Sender', 'Status', 'Event', 'SMTP Response', 'Error'];
-    const rows = emailLogs.map((l) => [
-      `"${new Date(l.sentAt || l.timestamp).toISOString()}"`,
-      `"${String(l.subject || '').replace(/"/g, '""')}"`,
-      `"${String(l.recipientEmail || '').replace(/"/g, '""')}"`,
-      `"${String(l.sender || '').replace(/"/g, '""')}"`,
-      `"${String(l.status || '').replace(/"/g, '""')}"`,
-      `"${String(l.formTitle || 'Global').replace(/"/g, '""')}"`,
-      `"${String(l.smtpResponse || '').replace(/"/g, '""')}"`,
-      `"${String(l.errorMessage || '').replace(/"/g, '""')}"`,
-    ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `email_delivery_report_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('Delivery report downloaded successfully.', 'success');
-  };
+
 
   const handleSendTestEmail = async () => {
     setTestEmailSending(true);
@@ -1830,18 +1814,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <p className="text-xs text-gray-500 mt-0.5">
                   Verified SMTP acceptance, pending/retrying queue entries, rejected recipients, and failure diagnostics. Accepted emails indicate server handoff; inbox placement depends on the recipient provider.
                 </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleDownloadLogsReport}
-                  className="px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                  title="Download email logs report as CSV to mobile or desktop"
-                >
-                  <Download className="w-3.5 h-3.5 text-gray-600" />
-                  <span className="hidden sm:inline">Download</span> Report
-                </button>
+              </div>              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1930,14 +1903,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   >
                     Cancel / Dismiss
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadLogsReport}
-                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-gray-700" />
-                    Download to Mobile
-                  </button>
+
                 </div>
               </div>
             )}

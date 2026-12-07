@@ -1309,6 +1309,13 @@ function parseDocumentTextLocally(rawText: string) {
 }
 
 const ipMap: Record<string, { count: number; resetTime: number }> = {};
+setInterval(() => {
+  const now = Date.now();
+  for (const k of Object.keys(ipMap)) {
+    if (now > ipMap[k].resetTime) delete ipMap[k];
+  }
+}, 300000);
+
 function adminRateLimit(req: express.Request, res: express.Response, next: express.NextFunction) {
   const ip = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
@@ -1317,7 +1324,7 @@ function adminRateLimit(req: express.Request, res: express.Response, next: expre
   } else {
     ipMap[ip].count++;
   }
-  if (ipMap[ip].count > 40) {
+  if (ipMap[ip].count > 120) {
     return res.status(429).json({ success: false, message: 'Rate limit exceeded. Please try again in a minute.' });
   }
   next();
@@ -1481,6 +1488,10 @@ export function createApiApp(): express.Express {
   });
 
   app.use(express.json({ limit: '5mb' }));
+
+  app.get(['/api/health', '/health'], (_req, res) => {
+    return res.status(200).json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
+  });
 
   // 1. Private-Link Event Help Desk AI Endpoint
   app.post('/api/helpdesk/chat', async (req, res) => {
@@ -2617,7 +2628,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   // 3.6 Real Website Visit & Workspace Cross-Tenant Sync Endpoints (Zero demo data)
-  app.post('/api/analytics/visit', adminRateLimit, async (req, res) => {
+  app.post('/api/analytics/visit', async (req, res) => {
     try {
       const caller = await verifyCaller(req);
       const pathStr = typeof req.body?.path === 'string' ? req.body.path.trim().slice(0, 200) : '/';
@@ -4351,12 +4362,35 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
     const effectiveOwner = caller.isUniversalAdmin ? requestedOwner : caller.uid;
-    if (!caller.isUniversalAdmin && requestedOwner && requestedOwner !== caller.uid) {
+    if (
+      !caller.isUniversalAdmin &&
+      requestedOwner &&
+      requestedOwner !== caller.uid &&
+      requestedOwner !== caller.firebaseUid
+    ) {
       return res.status(403).json({ success: false, error: 'Cross-account email log access is forbidden.' });
     }
     const allLogs = Object.values(serverStore.platformData.emailLogs || {}) as Array<Record<string, any>>;
+    const callerEmailLower = (caller.email || '').trim().toLowerCase();
     const filtered = allLogs
-      .filter((l) => l && (!effectiveOwner || l.ownerId === effectiveOwner))
+      .filter((l) => {
+        if (!l) return false;
+        if (!effectiveOwner) return true;
+        if (l.ownerId === effectiveOwner) return true;
+        if (!caller.isUniversalAdmin) {
+          if (caller.firebaseUid && l.ownerId === caller.firebaseUid) return true;
+          const form = l.formId ? serverStore.platformData.forms?.[String(l.formId)] : undefined;
+          if (
+            form &&
+            (form.ownerId === caller.uid ||
+              (caller.firebaseUid && form.ownerId === caller.firebaseUid) ||
+              (callerEmailLower && String(form.ownerEmail || '').toLowerCase() === callerEmailLower))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      })
       .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
     return res.status(200).json({ success: true, logs: filtered });
   });

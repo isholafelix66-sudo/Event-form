@@ -25,8 +25,11 @@ import {
   Megaphone,
   User as UserIcon,
   Trash2,
+  Smartphone,
+  Download,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface NavbarProps {
   activeTab: string;
@@ -74,7 +77,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [readIds, setReadIds] = useState<string[]>([]);
   const [publicFormsExpanded, setPublicFormsExpanded] = useState(false);
   const [rolesExpanded, setRolesExpanded] = useState(false);
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const { isInstalled, isInstallable, isIOS, isEmbedded, promptInstall } = usePWAInstall();
   const notifRef = useRef<HTMLDivElement>(null);
+
+  const handleInstallClick = async () => {
+    const outcome = await promptInstall();
+    if (outcome === 'unavailable') {
+      setShowInstallModal(true);
+    }
+  };
 
   const allNavItems = [
     { id: 'overview', label: 'Overview', icon: Sparkles, roles: ['super_admin', 'admin'], universalOnly: false },
@@ -444,6 +456,26 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* Drawer Scrollable Links */}
               <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                {/* Download to Phone Mobile Action */}
+                {!isInstalled && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void handleInstallClick();
+                      }}
+                      className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#C0FD02]/15 hover:bg-[#C0FD02]/25 text-[#C0FD02] border border-[#C0FD02]/35 text-xs font-black transition cursor-pointer shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Smartphone className="w-4 h-4 text-[#C0FD02]" />
+                        <span>{isInstallable ? 'Install App on Phone' : 'Download App to Phone'}</span>
+                      </div>
+                      <Download className="w-3.5 h-3.5 text-[#C0FD02]" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Main Workspace Links */}
                 <div>
                   <div className="px-2 mb-2 text-[10px] font-extrabold uppercase tracking-wider text-[#E8E8E8]/55">
@@ -698,6 +730,66 @@ export const Navbar: React.FC<NavbarProps> = ({
           </>
         )}
       </AnimatePresence>
+
+      {/* PWA Install Instructions Modal */}
+      {showInstallModal && (
+        <div className="fixed inset-0 z-50 bg-[#0A140F]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0F1B15] text-[#E8E8E8] border border-[#C0FD02]/30 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between border-b border-white/10 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-white flex items-center gap-2">
+                  <Smartphone className="w-5 h-5 text-[#C0FD02]" />
+                  Download App to Your Phone
+                </h3>
+                <p className="text-xs text-[#E8E8E8]/70 mt-1">
+                  Install this event management portal as a native app on your phone for instant home screen access.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowInstallModal(false)}
+                className="p-2 bg-white/5 hover:bg-white/10 text-[#E8E8E8] rounded-xl cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs text-[#E8E8E8]/90">
+              {isEmbedded && (
+                <div className="p-3.5 bg-[#C0FD02]/10 rounded-2xl border border-[#C0FD02]/30 space-y-1.5">
+                  <div className="font-extrabold text-[#C0FD02]">Open in Standalone Browser Tab First</div>
+                  <p className="leading-relaxed text-zinc-200">
+                    Browsers disable one-tap PWA install inside embedded preview frames. Open this app directly in Chrome or Safari on your phone to trigger the native install dialog.
+                  </p>
+                </div>
+              )}
+
+              <div className={`p-3.5 bg-black/40 rounded-2xl border space-y-2 ${!isIOS ? 'border-[#C0FD02]/30' : 'border-white/10'}`}>
+                <div className="font-extrabold text-[#C0FD02]">For Android (Chrome / Edge / Samsung Internet):</div>
+                <p className="leading-relaxed text-zinc-300">
+                  Tap the browser menu (three dots <span className="font-bold">⋮</span>) at the top right, then select <span className="text-white font-bold">"Install app"</span> or <span className="text-white font-bold">"Add to Home Screen"</span>.
+                </p>
+              </div>
+
+              <div className={`p-3.5 bg-black/40 rounded-2xl border space-y-2 ${isIOS ? 'border-[#C0FD02]/30' : 'border-white/10'}`}>
+                <div className="font-extrabold text-[#C0FD02]">For iPhone & iPad (Safari):</div>
+                <p className="leading-relaxed text-zinc-300">
+                  Tap the Share button <span className="font-bold">⎋</span> at the bottom of Safari, scroll down, and tap <span className="text-white font-bold">"Add to Home Screen"</span>.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowInstallModal(false)}
+                className="px-5 py-2.5 bg-[#C0FD02] hover:bg-[#B4F71E] text-[#0A140F] font-black rounded-xl text-xs cursor-pointer"
+              >
+                Got It
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

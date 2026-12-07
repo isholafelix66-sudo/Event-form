@@ -3356,6 +3356,43 @@ class DatabaseService {
 
     void refreshLogs();
 
+    const mergeLogs = (incoming: EmailLog[]) => {
+      const merged = new Map<string, EmailLog>();
+      const rankStatus = (status?: string) => {
+        const s = String(status || '').toUpperCase();
+        if (s === 'SENT' || s === 'PARTIALLY SENT') return 4;
+        if (s === 'FAILED') return 3;
+        if (s === 'PROCESSING') return 2;
+        if (s === 'PENDING' || s === 'QUEUED') return 1;
+        return 0;
+      };
+      const addOne = (log: EmailLog) => {
+        if (!log?.id) return;
+        if (ownerId && ownerId !== 'admin-1' && log.ownerId && log.ownerId !== ownerId) {
+          return;
+        }
+        const prev = merged.get(log.id);
+        if (!prev) {
+          merged.set(log.id, log);
+          return;
+        }
+        const prevMs = new Date(prev.updatedAt || prev.sentAt || prev.timestamp || 0).getTime();
+        const nextMs = new Date(log.updatedAt || log.sentAt || log.timestamp || 0).getTime();
+        if (nextMs > prevMs || (nextMs === prevMs && rankStatus(log.status) >= rankStatus(prev.status))) {
+          merged.set(log.id, { ...prev, ...log });
+        }
+      };
+
+      this.getScopedEmailLogs(ownerId).forEach(addOne);
+      incoming.forEach(addOne);
+
+      const list = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+      );
+      this.setScopedEmailLogs(list, ownerId);
+      if (!isDisposed) callback(list);
+    };
+
     const attach = () => {
       cleanupSnapshot();
       if (isDisposed || !auth.currentUser) return;
@@ -3366,10 +3403,8 @@ class DatabaseService {
         activeUnsub = onSnapshot(
           q,
           (snap) => {
-            const list = snap.docs.map((d) => d.data() as EmailLog);
-            list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-            this.setScopedEmailLogs(list, ownerId);
-            if (!isDisposed) callback(list);
+            mergeLogs(snap.docs.map((d) => d.data() as EmailLog));
+            void refreshLogs();
           },
           () => {
             void refreshLogs();

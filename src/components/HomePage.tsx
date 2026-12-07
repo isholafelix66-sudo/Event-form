@@ -30,6 +30,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { dbService } from '../services/db';
 import { useToast } from '../context/ToastContext';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 const WalkthroughVideoPlayer = lazy(() =>
   import('./WalkthroughVideoPlayer').then((m) => ({ default: m.WalkthroughVideoPlayer }))
@@ -137,12 +138,20 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenPortal,
 }) => {
   const { showToast } = useToast();
-  const [activeModal, setActiveModal] = useState<'terms' | 'privacy' | 'support' | null>(null);
+  const [activeModal, setActiveModal] = useState<'terms' | 'privacy' | 'support' | 'install' | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroShowcaseMode, setHeroShowcaseMode] = useState<'composed' | 'desk' | 'laptop' | 'phone'>('composed');
   const [activeSmtpStep, setActiveSmtpStep] = useState<string | null>(null);
   const [imgErrors, setImgErrors] = useState<{ desk?: boolean; laptop?: boolean; phone?: boolean }>({});
   const manualShowcasePauseUntilRef = useRef<number>(0);
+  const { isInstalled, isInstallable, isIOS, isEmbedded, promptInstall } = usePWAInstall();
+
+  const handleInstallAppClick = async () => {
+    const outcome = await promptInstall();
+    if (outcome === 'unavailable') {
+      setActiveModal('install');
+    }
+  };
 
   const heroRef = useRef<HTMLElement | null>(null);
   const { scrollYProgress } = useScroll();
@@ -448,7 +457,20 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </button>
               </div>
 
-              <div className="pt-2 border-t border-white/10">
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                {!isInstalled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void handleInstallAppClick();
+                    }}
+                    className="w-full py-2.5 px-4 rounded-full bg-[#A3E635]/15 hover:bg-[#A3E635]/25 border border-[#A3E635]/35 text-[#A3E635] text-xs font-extrabold transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                    <span>{isInstallable ? 'Install App on Phone' : 'Download to Phone'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -612,6 +634,19 @@ export const HomePage: React.FC<HomePageProps> = ({
                   >
                     Lookup Attendee Pass →
                   </button>
+                  {!isInstalled && (
+                    <>
+                      <span className="text-zinc-700">·</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleInstallAppClick()}
+                        className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-[#A3E635] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Smartphone className="w-3.5 h-3.5 text-[#A3E635]" />
+                        <span>{isInstallable ? 'Install App' : 'Download to Phone'}</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </motion.div>
 
@@ -1252,6 +1287,18 @@ export const HomePage: React.FC<HomePageProps> = ({
                     Create Account →
                   </button>
                 </li>
+                {!isInstalled && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => void handleInstallAppClick()}
+                      className="inline-flex items-center gap-1.5 hover:text-[#A3E635] transition-colors cursor-pointer text-left text-zinc-300 font-medium"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />
+                      <span>{isInstallable ? 'Install App' : 'Download App to Phone'}</span>
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
           </div>
@@ -1582,6 +1629,74 @@ export const HomePage: React.FC<HomePageProps> = ({
                   className="px-5 py-2 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-xl text-xs font-extrabold transition shadow-lg shadow-lime-400/20 cursor-pointer"
                 >
                   I Understand &amp; Close
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+        {activeModal === 'install' && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050706]/85 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+              className="bg-[#0D110E] border border-lime-400/25 rounded-2xl max-w-md w-full p-6 shadow-2xl shadow-black/90 space-y-5"
+            >
+              <div className="flex items-start justify-between border-b border-white/10 pb-4 gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-lime-400/15 text-[#A3E635] border border-lime-400/30 flex items-center justify-center shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-white tracking-tight">
+                      Download EventForm to Phone
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Install as a standalone app for quick mobile access
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 flex items-center justify-center transition cursor-pointer shrink-0"
+                  aria-label="Close install instructions"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs text-zinc-300">
+                {isEmbedded && (
+                  <div className="p-3.5 rounded-xl bg-lime-400/10 border border-lime-400/30 space-y-1">
+                    <div className="font-bold text-[#A3E635]">Open in Browser Tab First</div>
+                    <p className="text-[11px] leading-relaxed text-zinc-200">
+                      Browsers disable one-tap PWA install inside embedded preview frames. Open this URL directly in Chrome or Safari on your phone for instant one-tap install.
+                    </p>
+                  </div>
+                )}
+                <div className={`p-3.5 rounded-xl bg-[#050706] border space-y-1 ${!isIOS ? 'border-lime-400/35' : 'border-white/10'}`}>
+                  <div className="font-bold text-[#A3E635]">Android (Chrome / Edge / Samsung Internet)</div>
+                  <p className="text-[11px] leading-relaxed text-zinc-400">
+                    Open the browser menu (<span className="text-white font-semibold">⋮</span>) and tap <span className="text-white font-semibold">Install app</span> or <span className="text-white font-semibold">Add to Home screen</span>.
+                  </p>
+                </div>
+                <div className={`p-3.5 rounded-xl bg-[#050706] border space-y-1 ${isIOS ? 'border-lime-400/35' : 'border-white/10'}`}>
+                  <div className="font-bold text-[#A3E635]">iPhone &amp; iPad (Safari)</div>
+                  <p className="text-[11px] leading-relaxed text-zinc-400">
+                    Tap the Safari <span className="text-white font-semibold">Share (⎋)</span> button, scroll down, and tap <span className="text-white font-semibold">Add to Home Screen</span>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="px-5 py-2 bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] rounded-xl text-xs font-extrabold transition cursor-pointer"
+                >
+                  Got It
                 </button>
               </div>
             </motion.div>

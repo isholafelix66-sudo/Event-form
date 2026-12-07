@@ -376,37 +376,72 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               }),
             });
             const emailData = await emailRes.json().catch(() => ({}));
-            if (emailData?.logId) {
-              const serverStatus = emailData.status || (emailRes.ok ? 'SENT' : 'FAILED');
-              await dbService.addEmailLog({
-                id: emailData.logId,
-                ownerId: form.ownerId || 'admin-1',
-                subject: `Registration Confirmation: ${form.title}`,
-                recipientsCount: 1,
-                successCount: serverStatus === 'SENT' ? 1 : 0,
-                failedCount: serverStatus === 'FAILED' ? 1 : 0,
-                formId: form.id,
-                formTitle: form.title,
-                status: serverStatus,
-                recipientType: 'single',
-                recipientEmail: res.response.email,
-                acceptedRecipients: emailData.accepted || [res.response.email],
-                rejectedRecipients: emailData.rejected || [],
-                messageId: emailData.messageId,
-                smtpResponse: emailData.smtpResponse,
-                errorMessage: emailData.error,
-                queueId: emailData.queueId,
-                sentAt: emailData.sentAt,
-                sender: form.ownerEmail || 'Event Organizer SMTP',
-              }, form.ownerId || 'admin-1').catch(() => {});
-            }
+            const resolvedStatus =
+              emailData?.status || (emailRes.ok ? 'SENT' : 'FAILED');
+            await dbService
+              .addEmailLog(
+                {
+                  id: emailData?.logId || `log-reg-${res.response.id}`,
+                  ownerId: form.ownerId || 'admin-1',
+                  subject: `Registration Confirmation: ${form.title}`,
+                  recipientsCount: 1,
+                  successCount: resolvedStatus === 'SENT' ? 1 : 0,
+                  failedCount: resolvedStatus === 'FAILED' ? 1 : 0,
+                  formId: form.id,
+                  formTitle: form.title,
+                  status: resolvedStatus,
+                  recipientType: 'single',
+                  recipientEmail: res.response.email,
+                  acceptedRecipients:
+                    emailData?.accepted ||
+                    (resolvedStatus === 'SENT' ? [res.response.email] : []),
+                  rejectedRecipients:
+                    emailData?.rejected ||
+                    (resolvedStatus === 'FAILED' ? [res.response.email] : []),
+                  messageId: emailData?.messageId,
+                  smtpResponse: emailData?.smtpResponse,
+                  errorMessage:
+                    emailData?.error ||
+                    (!emailRes.ok
+                      ? `Confirmation dispatch failed (HTTP ${emailRes.status})`
+                      : undefined),
+                  queueId: emailData?.queueId,
+                  sentAt: emailData?.sentAt,
+                  sender: form.ownerEmail || 'Event Organizer SMTP',
+                },
+                form.ownerId || 'admin-1'
+              )
+              .catch(() => {});
             if (!emailRes.ok || emailData?.status === 'FAILED') {
               console.warn(
                 'Confirmation email failed (recorded as FAILED for organizer):',
                 emailData?.error || emailRes.status
               );
             }
-          } catch (emailErr) {
+          } catch (emailErr: any) {
+            await dbService
+              .addEmailLog(
+                {
+                  id: `log-reg-${res.response.id}`,
+                  ownerId: form.ownerId || 'admin-1',
+                  subject: `Registration Confirmation: ${form.title}`,
+                  recipientsCount: 1,
+                  successCount: 0,
+                  failedCount: 1,
+                  formId: form.id,
+                  formTitle: form.title,
+                  status: 'FAILED',
+                  recipientType: 'single',
+                  recipientEmail: res.response.email,
+                  acceptedRecipients: [],
+                  rejectedRecipients: [res.response.email],
+                  errorMessage:
+                    emailErr?.message || 'Unable to reach email delivery service.',
+                  sender: form.ownerEmail || 'Event Organizer SMTP',
+                },
+                form.ownerId || 'admin-1'
+              )
+              .catch(() => {});
             console.warn('Automated pass email notice:', emailErr);
           }
         }

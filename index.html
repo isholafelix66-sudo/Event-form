@@ -9,7 +9,30 @@
     <meta property="og:description" content="EventForm powered by Forgex Network: a secure multi-user form builder and event registration platform with QR check-in, attendee analytics, and isolated email delivery." />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#0A140F" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="EventForm" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        if (typeof window === 'undefined') return;
+        window.__efDeferredInstallPrompt = null;
+        window.__efAppInstalled = false;
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault();
+          window.__efDeferredInstallPrompt = e;
+          window.dispatchEvent(new CustomEvent('ef:install-available'));
+        });
+        window.addEventListener('appinstalled', function () {
+          window.__efDeferredInstallPrompt = null;
+          window.__efAppInstalled = true;
+          window.dispatchEvent(new CustomEvent('ef:app-installed'));
+        });
+      })();
+    </script>
     <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
     <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
