@@ -405,34 +405,25 @@ export const PublicForm: React.FC<PublicFormProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Ultra-fast shimmer skeleton loading state (sole loader for public form details)
+  // Clean, unified loading screen for public event registration
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F6F8F3] py-7 px-4 font-sans text-[#141B16]">
-        <div className="max-w-2xl mx-auto">
-          <div className="flex items-center justify-center mb-5">
-            <div className="inline-flex items-center gap-2.5 px-4.5 py-2 rounded-full bg-white border border-[#DDE6D5] shadow-xs">
-              <div className="w-3.5 h-3.5 border-2 border-lime-200 border-t-lime-800 rounded-full animate-spin" />
-              <span className="font-display text-[13px] font-bold tracking-tight text-[#1F2D21]">
-                Loading Form Details
-              </span>
-            </div>
+      <div className="min-h-screen bg-[#F6F8F3] py-12 px-4 font-sans text-[#141B16] flex flex-col justify-center items-center">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-[#DDE6D5] p-8 shadow-xs text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-lime-50 text-lime-700 border border-lime-200/80 flex items-center justify-center mx-auto shadow-2xs">
+            <div className="w-5 h-5 border-2 border-lime-700 border-t-transparent rounded-full animate-spin" />
           </div>
-          <div className="bg-white rounded-3xl border border-[#E3EAD9] shadow-xs overflow-hidden mb-4">
-            <div className="ef-form-shimmer h-44 w-full" />
-            <div className="p-7 space-y-3">
-              <div className="ef-form-shimmer w-32 h-5 rounded-full" />
-              <div className="ef-form-shimmer w-3/4 h-7 rounded-xl" />
-              <div className="ef-form-shimmer w-11/12 h-3.5 rounded-lg" />
-              <div className="ef-form-shimmer w-3/5 h-3.5 rounded-lg" />
-            </div>
+          <div>
+            <h3 className="text-base font-black text-gray-900 tracking-tight">
+              Loading Event Registration
+            </h3>
+            <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+              Preparing delegate pass form and event details...
+            </p>
           </div>
-          {[1, 2].map((i) => (
-            <div key={i} className="bg-white rounded-3xl p-6 border border-[#E6ECE0] space-y-3 mb-3">
-              <div className="ef-form-shimmer w-2/5 h-4 rounded-lg" />
-              <div className="ef-form-shimmer w-full h-11 rounded-2xl" />
-            </div>
-          ))}
+          <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
+            <div className="h-full bg-lime-500 rounded-full animate-pulse w-3/4 mx-auto" />
+          </div>
         </div>
       </div>
     );

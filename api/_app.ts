@@ -215,6 +215,14 @@ const HMAC_SECRET = process.env.SESSION_SECRET
 
 const serverStore = new ServerStoreManager(AES_KEY);
 
+const CANDIDATE_AES_KEYS: Buffer[] = [
+  AES_KEY,
+  crypto.createHash('sha256').update('k7pQ2mX9vR4tL8nB3sW6yH1cf5dG0zJk').digest(),
+  crypto.createHash('sha256').update('deft-return-cnn32:eventform:forgex-network-v1').digest(),
+  crypto.createHash('sha256').update('Discovery609:forgex-network-v1').digest(),
+  crypto.createHash('sha256').update('ai-studio-eventform-a39c7398-20ae-44ba-997a-20337fc5d068:forgex-network-v1').digest(),
+];
+
 export function encryptSecret(plainText: string): string {
   if (!plainText) return '';
   const iv = crypto.randomBytes(12);
@@ -228,17 +236,21 @@ export function decryptSecret(cipherText: string): string {
   if (!cipherText || !cipherText.includes(':')) return '';
   const parts = cipherText.split(':');
   if (parts.length !== 3) return '';
-  try {
-    const iv = Buffer.from(parts[0], 'hex');
-    const authTag = Buffer.from(parts[1], 'hex');
-    const encrypted = Buffer.from(parts[2], 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', AES_KEY, iv);
-    decipher.setAuthTag(authTag);
-    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-    return decrypted.toString('utf8');
-  } catch {
-    return '';
+  const iv = Buffer.from(parts[0], 'hex');
+  const authTag = Buffer.from(parts[1], 'hex');
+  const encrypted = Buffer.from(parts[2], 'hex');
+
+  for (const k of CANDIDATE_AES_KEYS) {
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', k, iv);
+      decipher.setAuthTag(authTag);
+      const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+      return decrypted.toString('utf8');
+    } catch {
+      // try next key candidate
+    }
   }
+  return '';
 }
 
 interface StoredSmtpRecord {
@@ -537,6 +549,25 @@ async function syncUserSmtpMetadataEverywhere(
     serverStore.platformData.users[cleanOwnerId].smtpEmail = smtpEmail;
     serverStore.platformData.users[cleanOwnerId].updatedAt = updatedAt;
     serverStore.persistPlatformData();
+  } else if (cleanOwnerId !== 'admin-1' && smtpEmail) {
+    serverStore.upsertUser({
+      uid: cleanOwnerId,
+      email: smtpEmail.toLowerCase(),
+      displayName: smtpEmail.split('@')[0],
+      organizationName: 'Event Organizer',
+      status: 'active',
+      role: 'user',
+      authProvider: 'email',
+      emailVerified: true,
+      hasPassword: false,
+      credentialLabel: 'Configured SMTP Account',
+      smtpConfigured,
+      smtpEmail,
+      loginCount: 1,
+      createdAt: updatedAt,
+      lastLogin: updatedAt,
+      updatedAt,
+    });
   }
 
   let fsSynced = false;
@@ -2848,6 +2879,28 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
     }
 
+    // Ensure any user with configured SMTP is included in userMap
+    for (const [smtpUid, cfg] of Object.entries(serverStore.platformData.smtpConfigs || {})) {
+      if (!userMap.has(smtpUid) && cfg && cfg.user) {
+        userMap.set(smtpUid, {
+          uid: smtpUid,
+          email: cfg.user.toLowerCase(),
+          displayName: cfg.user.split('@')[0],
+          organizationName: 'Event Organizer',
+          status: 'active',
+          role: 'user',
+          authProvider: 'email',
+          emailVerified: true,
+          hasPassword: false,
+          credentialLabel: 'Configured SMTP Account',
+          smtpConfigured: isSmtpRecordActive(cfg),
+          smtpEmail: cfg.user,
+          createdAt: cfg.updatedAt || new Date().toISOString(),
+          updatedAt: cfg.updatedAt || new Date().toISOString(),
+        });
+      }
+    }
+
     // Strip any password/PIN hashes and attach live authoritative SMTP status (never stale)
     const usersSanitized = await Promise.all(
       Array.from(userMap.values()).map(async (u: any) => {
@@ -2858,7 +2911,11 @@ If the question is outside this knowledge base, respond politely and include [FA
           callerFirebaseIdToken,
           isUniversalUser ? callerFirebaseUid || 'admin-1' : undefined
         );
-        const configured = isSmtpRecordActive(smtp);
+        const configured = Boolean(
+          (smtp && isSmtpRecordActive(smtp)) ||
+          (!wasSmtpRemovedAfter(u.uid, u.updatedAt) && u.smtpConfigured && u.smtpEmail)
+        );
+        const resolvedSmtpEmail = configured ? (smtp?.user || u.smtpEmail || '') : '';
         const { passwordHash: _ph, lockPinHash: _lph, ...safe } = u;
         return {
           ...safe,
@@ -2869,7 +2926,7 @@ If the question is outside this knowledge base, respond politely and include [FA
             safe.credentialLabel ||
             (safe.authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Credential'),
           smtpConfigured: configured,
-          smtpEmail: configured ? (smtp?.user || '') : '',
+          smtpEmail: resolvedSmtpEmail,
           lockEnabled: Boolean(safe.lockEnabled || _lph),
           loginCount: Number(safe.loginCount) || (safe.lastLogin ? 1 : 0),
         };
@@ -4302,6 +4359,300 @@ If the question is outside this knowledge base, respond politely and include [FA
       serverStore.persistPlatformData();
     }
     return res.status(200).json({ success: true });
+  });
+
+  app.post('/api/email/retry', async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to retry emails.' });
+      }
+
+      const { logId, queueId, logIds, retryAllFailed, ownerId: bodyOwnerId } = req.body || {};
+      const targetOwnerId = caller.isUniversalAdmin ? String(bodyOwnerId || '').trim() : caller.uid;
+
+      const allLogs = Object.values(serverStore.platformData.emailLogs || {}) as Array<Record<string, any>>;
+      const allQueueItems = Object.values(serverStore.platformData.emailQueue || {}) as Array<ServerQueuedEmail>;
+
+      let targets: Array<{ log?: Record<string, any>; queueItem?: ServerQueuedEmail }> = [];
+
+      if (retryAllFailed) {
+        const failedLogs = allLogs.filter(
+          (l) =>
+            l &&
+            String(l.status || '').toUpperCase() === 'FAILED' &&
+            (!targetOwnerId || l.ownerId === targetOwnerId)
+        );
+        targets = failedLogs.map((l) => ({
+          log: l,
+          queueItem: serverStore.platformData.emailQueue?.[l.queueId || ''] || allQueueItems.find((q) => q.logId === l.id || q.id === l.queueId),
+        }));
+      } else if (Array.isArray(logIds) && logIds.length > 0) {
+        const idSet = new Set(logIds);
+        const matched = allLogs.filter((l) => l && idSet.has(l.id) && (!targetOwnerId || l.ownerId === targetOwnerId));
+        targets = matched.map((l) => ({
+          log: l,
+          queueItem: serverStore.platformData.emailQueue?.[l.queueId || ''] || allQueueItems.find((q) => q.logId === l.id || q.id === l.queueId),
+        }));
+      } else if (logId) {
+        const l = serverStore.platformData.emailLogs?.[logId] || allLogs.find((item) => item.id === logId);
+        if (l) {
+          if (!caller.isUniversalAdmin && l.ownerId !== caller.uid) {
+            return res.status(403).json({ success: false, error: 'Cross-account email retry is forbidden.' });
+          }
+          targets.push({
+            log: l,
+            queueItem: serverStore.platformData.emailQueue?.[l.queueId || ''] || allQueueItems.find((q) => q.logId === l.id || q.id === l.queueId),
+          });
+        }
+      } else if (queueId) {
+        const q = serverStore.platformData.emailQueue?.[queueId];
+        if (q) {
+          if (!caller.isUniversalAdmin && q.ownerId !== caller.uid) {
+            return res.status(403).json({ success: false, error: 'Cross-account email retry is forbidden.' });
+          }
+          targets.push({
+            log: serverStore.platformData.emailLogs?.[q.logId || ''] || allLogs.find((l) => l.id === q.logId),
+            queueItem: q,
+          });
+        }
+      }
+
+      if (targets.length === 0) {
+        return res.status(404).json({ success: false, error: 'No matching email items found for retry.' });
+      }
+
+      let succeededCount = 0;
+      let failedCount = 0;
+      const results: Array<{ id: string; status: string; recipient: string; error?: string; messageId?: string }> = [];
+
+      for (const target of targets) {
+        const targetOwner = target.queueItem?.ownerId || target.log?.ownerId || targetOwnerId || caller.uid;
+        let qItem = target.queueItem;
+        const log = target.log;
+
+        // If queue item is not in memory/store, reconstruct it with full original registration details
+        if (!qItem && log) {
+          const generatedQId = `eq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+          const recipientEmail = log.recipientEmail || '';
+          const recipientList = parseRecipientList(recipientEmail);
+
+          // Find original registration response if applicable
+          let fullHtml = '';
+          let fullText = '';
+          if (log.formId && recipientEmail) {
+            const formObj = serverStore.platformData.forms?.[log.formId];
+            const responses = Object.values(serverStore.platformData.responses || {}) as Array<Record<string, any>>;
+            const matchingResp = responses.find(
+              (r) =>
+                r.formId === log.formId &&
+                ((r.email && r.email.toLowerCase() === recipientEmail.toLowerCase()) ||
+                  (log.id && log.id.includes(r.id)))
+            );
+
+            if (matchingResp) {
+              fullHtml = `
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+                  <tr>
+                    <td align="center">
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+                        <tr>
+                          <td style="padding:22px 24px;border-bottom:3px solid #65a30d;background-color:#f8faf6;">
+                            <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4d7c0f;">Event Registration Confirmation</p>
+                            <h2 style="margin:0;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">${formObj?.title || log.formTitle || 'Event Registration'}</h2>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding:24px;">
+                            <p style="margin:0 0 12px 0;font-size:14px;color:#1e293b;">Hello <strong>${matchingResp.fullName || 'Attendee'}</strong>,</p>
+                            <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">
+                              Thank you for registering for ${formObj?.title || log.formTitle || 'this event'}. Your registration pass is confirmed and active. Please present your reference code below at the check-in desk when you arrive.
+                            </p>
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f7fee7;border:1px solid #d9f99d;border-radius:10px;margin:0 0 18px 0;">
+                              <tr>
+                                <td align="center" style="padding:16px;">
+                                  <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#4d7c0f;">Registration Reference Code</p>
+                                  <p style="margin:0;font-size:22px;font-family:monospace;font-weight:700;color:#365314;letter-spacing:2px;">${matchingResp.reference || 'ACTIVE'}</p>
+                                </td>
+                              </tr>
+                            </table>
+                            ${formObj?.eventDate ? `<p style="margin:0 0 6px 0;font-size:13px;color:#334155;"><strong>Date &amp; Time:</strong> ${formObj.eventDate}</p>` : ''}
+                            ${formObj?.eventLocation ? `<p style="margin:0 0 16px 0;font-size:13px;color:#334155;"><strong>Venue:</strong> ${formObj.eventLocation}</p>` : ''}
+                            <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 14px 0;" />
+                            <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
+                              You received this transactional confirmation because you registered for ${formObj?.title || log.formTitle || 'this event'}.
+                            </p>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+              `;
+              fullText = `Hello ${matchingResp.fullName || 'Attendee'},\n\nYour registration pass for ${formObj?.title || log.formTitle} is confirmed.\nReference Code: ${matchingResp.reference}\n${formObj?.eventDate ? `Date: ${formObj.eventDate}\n` : ''}${formObj?.eventLocation ? `Venue: ${formObj.eventLocation}\n` : ''}`;
+            }
+          }
+
+          if (!fullHtml) {
+            fullHtml = `
+              <div style="font-family:sans-serif;padding:24px;color:#1e293b;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;max-width:580px;">
+                <h2 style="color:#0f172a;margin-top:0;">${log.subject}</h2>
+                <p style="font-size:14px;line-height:1.6;">${log.formTitle ? `Event: ${log.formTitle}` : 'Notification from event organizer.'}</p>
+                <hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;" />
+                <p style="font-size:12px;color:#64748b;margin:0;">Transactional event notification for: ${recipientEmail}</p>
+              </div>
+            `;
+            fullText = `${log.subject}\n\n${log.formTitle ? `Event: ${log.formTitle}\n` : ''}Transactional notification for ${recipientEmail}`;
+          }
+
+          qItem = {
+            id: generatedQId,
+            logId: log.id,
+            ownerId: targetOwner,
+            to: recipientEmail,
+            recipients: recipientList,
+            subject: log.subject,
+            html: fullHtml,
+            text: fullText,
+            formId: log.formId,
+            formTitle: log.formTitle,
+            status: 'PENDING',
+            attempts: 0,
+            maxAttempts: 3,
+            createdAt: log.timestamp || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            isTransactional: true,
+          };
+          serverStore.platformData.emailQueue = serverStore.platformData.emailQueue || {};
+          serverStore.platformData.emailQueue[generatedQId] = qItem;
+        }
+
+        if (!qItem) continue;
+
+        // Reset queue item status and clear temporary error before retry
+        qItem.status = 'PENDING';
+        qItem.attempts = 0;
+        qItem.error = undefined;
+        qItem.rejectedRecipients = [];
+        qItem.retryAfter = undefined;
+        qItem.updatedAt = new Date().toISOString();
+        serverStore.platformData.emailQueue = serverStore.platformData.emailQueue || {};
+        serverStore.platformData.emailQueue[qItem.id] = qItem;
+
+        try {
+          const { queueItem: outcomeItem, result } = await processQueuedEmailById(
+            qItem.id,
+            undefined,
+            caller?.firebaseIdToken,
+            false,
+            caller?.isUniversalAdmin ? caller.firebaseUid : undefined
+          );
+
+          if (outcomeItem.status === 'SENT' || outcomeItem.status === 'PARTIALLY SENT') {
+            succeededCount++;
+            results.push({
+              id: outcomeItem.id,
+              status: outcomeItem.status,
+              recipient: outcomeItem.to,
+              messageId: outcomeItem.messageId,
+            });
+          } else {
+            failedCount++;
+            results.push({
+              id: outcomeItem.id,
+              status: 'FAILED',
+              recipient: outcomeItem.to,
+              error: outcomeItem.error || result?.error || 'Delivery failed',
+            });
+          }
+        } catch (err: any) {
+          failedCount++;
+          results.push({
+            id: qItem.id,
+            status: 'FAILED',
+            recipient: qItem.to,
+            error: formatSmtpFailureMessage(err),
+          });
+        }
+      }
+
+      serverStore.persistPlatformData();
+
+      return res.status(200).json({
+        success: succeededCount > 0 || failedCount === 0,
+        retriedCount: targets.length,
+        succeededCount,
+        failedCount,
+        results,
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to process email retry.',
+      });
+    }
+  });
+
+  app.post('/api/email/dismiss', async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      if (!caller) {
+        return res.status(401).json({ success: false, error: 'Authentication required to dismiss notifications.' });
+      }
+
+      const { logId, logIds, dismissAllFailed, ownerId: bodyOwnerId } = req.body || {};
+      const targetOwnerId = caller.isUniversalAdmin ? String(bodyOwnerId || '').trim() : caller.uid;
+
+      let dismissedCount = 0;
+      const logs = serverStore.platformData.emailLogs || {};
+      const queue = serverStore.platformData.emailQueue || {};
+
+      if (dismissAllFailed) {
+        for (const [id, l] of Object.entries(logs)) {
+          if (
+            l &&
+            String(l.status || '').toUpperCase() === 'FAILED' &&
+            (!targetOwnerId || l.ownerId === targetOwnerId)
+          ) {
+            delete logs[id];
+            if (l.queueId && queue[l.queueId]) {
+              delete queue[l.queueId];
+            }
+            dismissedCount++;
+          }
+        }
+      } else if (Array.isArray(logIds) && logIds.length > 0) {
+        const idSet = new Set(logIds);
+        for (const id of idSet) {
+          const l = logs[id];
+          if (l && (!targetOwnerId || l.ownerId === targetOwnerId)) {
+            delete logs[id];
+            if (l.queueId && queue[l.queueId]) {
+              delete queue[l.queueId];
+            }
+            dismissedCount++;
+          }
+        }
+      } else if (logId) {
+        const l = logs[logId];
+        if (l && (!targetOwnerId || l.ownerId === targetOwnerId)) {
+          delete logs[logId];
+          if (l.queueId && queue[l.queueId]) {
+            delete queue[l.queueId];
+          }
+          dismissedCount++;
+        }
+      }
+
+      serverStore.persistPlatformData();
+
+      return res.status(200).json({ success: true, dismissedCount });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to dismiss notifications.',
+      });
+    }
   });
 
   // 7. Global Platform Notifications & Per-User Read Status

@@ -2598,7 +2598,7 @@ class DatabaseService {
     };
     const mergeLog = (incoming: EmailLog) => {
       if (!incoming?.id) return;
-      if (ownerId && ownerId !== 'admin-1' && incoming.ownerId && incoming.ownerId !== ownerId && incoming.ownerId !== 'admin-1') {
+      if (ownerId && ownerId !== 'admin-1' && incoming.ownerId && incoming.ownerId !== ownerId) {
         return;
       }
       const prev = merged.get(incoming.id);
@@ -2630,8 +2630,12 @@ class DatabaseService {
     }
 
     try {
-      const snap = await getDocs(collection(db, 'email_logs'));
-      snap.docs.forEach((d) => mergeLog(d.data() as EmailLog));
+      if (auth.currentUser) {
+        const snap = ownerId
+          ? await getDocs(query(collection(db, 'email_logs'), where('ownerId', '==', ownerId)))
+          : await getDocs(collection(db, 'email_logs'));
+        snap.docs.forEach((d) => mergeLog(d.data() as EmailLog));
+      }
     } catch {
       // ignore if Firestore blocked or offline
     }
@@ -2677,7 +2681,73 @@ class DatabaseService {
     } catch (e) {
       console.warn('Firestore email log write:', e);
     }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eventform:email-logs-updated'));
+    }
+
     return newLog;
+  }
+
+  async retryFailedEmails(options?: {
+    logId?: string;
+    queueId?: string;
+    logIds?: string[];
+    retryAllFailed?: boolean;
+    ownerId?: string;
+  }): Promise<{ success: boolean; retriedCount: number; succeededCount: number; failedCount: number; results?: any[] }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/email/retry', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(options || {}),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok) {
+      throw new Error(data?.error || 'Failed to retry email delivery.');
+    }
+    await this.getEmailLogs(options?.ownerId).catch(() => []);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eventform:email-logs-updated'));
+    }
+    return data;
+  }
+
+  async dismissFailedNotifications(options?: {
+    logId?: string;
+    queueId?: string;
+    logIds?: string[];
+    dismissAllFailed?: boolean;
+    ownerId?: string;
+  }): Promise<{ success: boolean; dismissedCount: number }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/email/dismiss', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(options || {}),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok) {
+      throw new Error(data?.error || 'Failed to dismiss notifications.');
+    }
+    const current = this.getScopedEmailLogs(options?.ownerId);
+    if (options?.dismissAllFailed) {
+      this.setScopedEmailLogs(
+        current.filter((l) => String(l.status || '').toUpperCase() !== 'FAILED'),
+        options?.ownerId
+      );
+    } else if (options?.logId) {
+      this.setScopedEmailLogs(
+        current.filter((l) => l.id !== options.logId),
+        options?.ownerId
+      );
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('eventform:email-logs-updated'));
+    }
+    return data;
   }
 
   async clearEmailLogs(ownerId?: string): Promise<void> {
@@ -3274,6 +3344,18 @@ class DatabaseService {
       }
     };
 
+    const refreshLogs = async () => {
+      if (isDisposed) return;
+      try {
+        const fresh = await this.getEmailLogs(ownerId);
+        if (!isDisposed) callback(fresh);
+      } catch {
+        // non-blocking
+      }
+    };
+
+    void refreshLogs();
+
     const attach = () => {
       cleanupSnapshot();
       if (isDisposed || !auth.currentUser) return;
@@ -3290,7 +3372,7 @@ class DatabaseService {
             if (!isDisposed) callback(list);
           },
           () => {
-            if (!isDisposed) callback(this.getScopedEmailLogs(ownerId));
+            void refreshLogs();
           }
         );
       } catch {
@@ -3301,8 +3383,25 @@ class DatabaseService {
     attach();
     this.authRefreshListeners.add(attach);
 
+    const pollTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void refreshLogs();
+      }
+    }, 3000);
+
+    const handleLogEvent = () => {
+      void refreshLogs();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('eventform:email-logs-updated', handleLogEvent);
+    }
+
     return () => {
       isDisposed = true;
+      clearInterval(pollTimer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('eventform:email-logs-updated', handleLogEvent);
+      }
       this.authRefreshListeners.delete(attach);
       cleanupSnapshot();
     };

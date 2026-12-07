@@ -24,6 +24,7 @@ import {
   Zap,
   RefreshCw,
   Trash2,
+  Download,
 } from 'lucide-react';
 
 const SMTP_ACCEPTANCE_NOTE =
@@ -951,6 +952,8 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
     }
   };
 
+  const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
+
   const handleRetryFailedEmails = async () => {
     const failedLogs = emailLogs.filter((l) => normalizeEmailStatus(l.status) === 'FAILED');
     if (failedLogs.length === 0) {
@@ -960,77 +963,113 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
     setAutoSending(true);
     setStatusMessage(null);
-    showToast(`Retrying ${failedLogs.length} failed email(s)...`, 'info');
+    showToast(`Retrying ${failedLogs.length} failed email(s) with complete original details...`, 'info');
 
-    let successCount = 0;
-    let failedCount = 0;
+    try {
+      const res = await dbService.retryFailedEmails({
+        retryAllFailed: true,
+        ownerId,
+      });
 
-    for (const log of failedLogs) {
-      const recipient = log.recipientEmail;
-      if (!recipient) continue;
+      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      setEmailLogs(refreshed);
 
-      try {
-        const authHeaders = await getAuthHeaders();
-        const resolvedOwner = log.ownerId || ownerId || smtpOwnerId || 'admin-1';
-        const res = await fetch('/api/send-email', {
-          method: 'POST',
-          headers: authHeaders,
-          credentials: 'include',
-          body: JSON.stringify({
-            formId: log.formId || selectedFormId || undefined,
-            formTitle: log.formTitle || 'Event Notification',
-            ownerId: resolvedOwner,
-            recipientType: 'single',
-            allowBackgroundRetry: true,
-            ...(smtpSettings.user
-              ? {
-                  host: smtpSettings.host,
-                  port: smtpSettings.port,
-                  user: smtpSettings.user,
-                  ...(smtpSettings.pass ? { pass: smtpSettings.pass } : {}),
-                  fromEmail: smtpSettings.fromEmail,
-                  fromName: smtpSettings.fromName,
-                }
-              : {}),
-            to: recipient,
-            subject: log.subject || 'Event Registration Notification',
-            text: `Retrying delivery for: ${log.subject}`,
-            html: `<div style="font-family:sans-serif;padding:20px;"><h2>${log.subject}</h2><p>This is a retried delivery of your previous event notification.</p></div>`,
-          }),
-        });
-
-        const data = await parseApiJson(res);
-        if ((res.ok || res.status === 202) && data?.success) {
-          successCount++;
-          await dbService.addEmailLog(
-            {
-              ...log,
-              status: 'SENT',
-              sentAt: new Date().toISOString(),
-              errorMessage: undefined,
-              smtpResponse: data.smtpResponse || 'Retried successfully and accepted by SMTP server.',
-            },
-            resolvedOwner
-          );
-        } else {
-          failedCount++;
-        }
-      } catch {
-        failedCount++;
+      if (res.succeededCount > 0 && res.failedCount === 0) {
+        showToast(`Successfully retried and delivered ${res.succeededCount} failed email(s)!`, 'success');
+      } else if (res.succeededCount > 0) {
+        showToast(`Retried: ${res.succeededCount} succeeded, ${res.failedCount} still failed.`, 'info');
+      } else {
+        const firstErr = res.results?.find((r: any) => r.error)?.error || 'SMTP delivery rejected.';
+        showToast(`Retry attempt failed: ${firstErr}`, 'error');
       }
+    } catch (err: any) {
+      showToast(err?.message || 'Retry attempt failed. Please check your SMTP credentials in Settings.', 'error');
+    } finally {
+      setAutoSending(false);
     }
+  };
 
-    setAutoSending(false);
-    const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
-    setEmailLogs(refreshed);
+  const handleRetrySingleEmail = async (log: EmailLog) => {
+    if (!log?.id) return;
+    setRetryingLogId(log.id);
+    try {
+      showToast(`Retrying email to ${log.recipientEmail || 'recipient'}...`, 'info');
+      const res = await dbService.retryFailedEmails({
+        logId: log.id,
+        queueId: log.queueId,
+        ownerId: log.ownerId || ownerId,
+      });
+      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      setEmailLogs(refreshed);
 
-    if (successCount > 0 && failedCount === 0) {
-      showToast(`Successfully retried and delivered ${successCount} failed email(s)!`, 'success');
-    } else if (successCount > 0) {
-      showToast(`Retried batch: ${successCount} succeeded, ${failedCount} still failed.`, 'info');
-    } else {
-      showToast('Retry attempt failed. Please check your SMTP credentials in Settings.', 'error');
+      if (res?.succeededCount > 0) {
+        showToast('Email successfully delivered and accepted by SMTP server!', 'success');
+      } else {
+        const errDetail = res?.results?.[0]?.error || 'Delivery rejected by SMTP server.';
+        showToast(`Retry failed: ${errDetail}`, 'error');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to retry email delivery.', 'error');
+    } finally {
+      setRetryingLogId(null);
     }
+  };
+
+  const handleDismissFailedEmails = async () => {
+    try {
+      await dbService.dismissFailedNotifications({
+        dismissAllFailed: true,
+        ownerId,
+      });
+      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      setEmailLogs(refreshed);
+      showToast('Failed transmission notifications cleared.', 'success');
+    } catch {
+      const remaining = emailLogs.filter((l) => normalizeEmailStatus(l.status) !== 'FAILED');
+      setEmailLogs(remaining);
+      showToast('Failed transmission notifications cleared.', 'success');
+    }
+  };
+
+  const handleDismissSingleEmail = async (logId: string) => {
+    try {
+      await dbService.dismissFailedNotifications({
+        logId,
+        ownerId,
+      });
+      const refreshed = await dbService.getEmailLogs(ownerId).catch(() => []);
+      setEmailLogs(refreshed);
+      showToast('Notification dismissed.', 'success');
+    } catch {
+      setEmailLogs((prev) => prev.filter((l) => l.id !== logId));
+    }
+  };
+
+  const handleDownloadLogsReport = () => {
+    if (emailLogs.length === 0) {
+      showToast('No logs available to export.', 'info');
+      return;
+    }
+    const headers = ['Timestamp', 'Subject', 'Recipient', 'Sender', 'Status', 'Event', 'SMTP Response', 'Error'];
+    const rows = emailLogs.map((l) => [
+      `"${new Date(l.sentAt || l.timestamp).toISOString()}"`,
+      `"${String(l.subject || '').replace(/"/g, '""')}"`,
+      `"${String(l.recipientEmail || '').replace(/"/g, '""')}"`,
+      `"${String(l.sender || '').replace(/"/g, '""')}"`,
+      `"${String(l.status || '').replace(/"/g, '""')}"`,
+      `"${String(l.formTitle || 'Global').replace(/"/g, '""')}"`,
+      `"${String(l.smtpResponse || '').replace(/"/g, '""')}"`,
+      `"${String(l.errorMessage || '').replace(/"/g, '""')}"`,
+    ]);
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `email_delivery_report_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Delivery report downloaded successfully.', 'success');
   };
 
   const handleSendTestEmail = async () => {
@@ -1796,6 +1835,15 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  onClick={handleDownloadLogsReport}
+                  className="px-3 py-1.5 bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  title="Download email logs report as CSV to mobile or desktop"
+                >
+                  <Download className="w-3.5 h-3.5 text-gray-600" />
+                  <span className="hidden sm:inline">Download</span> Report
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     dbService.getEmailLogs(ownerId).then((logs) => setEmailLogs(logs)).catch(() => {});
                   }}
@@ -1877,14 +1925,18 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      const remaining = emailLogs.filter((l) => normalizeEmailStatus(l.status) !== 'FAILED');
-                      setEmailLogs(remaining);
-                      showToast('Failed transmission notifications cleared.', 'success');
-                    }}
+                    onClick={handleDismissFailedEmails}
                     className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
                   >
                     Cancel / Dismiss
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadLogsReport}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-gray-700" />
+                    Download to Mobile
                   </button>
                 </div>
               </div>
@@ -1900,122 +1952,269 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                     : 'No email transmissions recorded yet.'}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-gray-50 text-gray-500 uppercase font-semibold text-[10px] border-b border-gray-100">
-                      <tr>
-                        <th className="px-4 py-3">Timestamp</th>
-                        <th className="px-4 py-3">Subject / Recipient</th>
-                        <th className="px-4 py-3">Target Event</th>
-                        <th className="px-4 py-3">Recipients</th>
-                        <th className="px-4 py-3">Delivery Status & SMTP Response</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {filteredLogs.map((log) => {
-                        const status = normalizeEmailStatus(log.status);
-                        return (
-                          <tr
-                            key={log.id}
-                            className={`hover:bg-lime-50/40 ${
-                              status === 'FAILED' ? 'bg-rose-50/30' : ''
-                            }`}
-                          >
-                            <td className="px-4 py-3 text-gray-500 whitespace-nowrap align-top">
-                              <div>{new Date(log.sentAt || log.timestamp).toLocaleString()}</div>
-                              {log.sender && (
-                                <div className="text-[10px] text-gray-400 font-mono truncate max-w-[170px]">
-                                  From: {log.sender}
+                <>
+                  {/* MOBILE CARDS VIEW (Clean responsive stacked cards on mobile) */}
+                  <div className="block sm:hidden divide-y divide-gray-100">
+                    {filteredLogs.map((log) => {
+                      const status = normalizeEmailStatus(log.status);
+                      const isRetrying = retryingLogId === log.id || autoSending;
+                      return (
+                        <div
+                          key={log.id}
+                          className={`p-4 space-y-2.5 ${
+                            status === 'FAILED' ? 'bg-rose-50/35' : 'hover:bg-gray-50/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-gray-500 font-medium">
+                              {new Date(log.sentAt || log.timestamp).toLocaleString()}
+                            </span>
+                            {status === 'FAILED' ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                                <AlertCircle className="w-3 h-3 text-rose-600" />
+                                FAILED
+                              </span>
+                            ) : status === 'PARTIALLY SENT' ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                <AlertCircle className="w-3 h-3 text-amber-600" />
+                                PARTIAL
+                              </span>
+                            ) : status === 'PENDING' || status === 'PROCESSING' ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                <Clock className="w-3 h-3 text-amber-600" />
+                                {status}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                SENT
+                              </span>
+                            )}
+                          </div>
+
+                          <div>
+                            <div className="font-bold text-gray-900 text-xs">{log.subject}</div>
+                            {log.recipientEmail && (
+                              <div className="text-[11px] text-gray-600 font-mono mt-0.5 break-all">
+                                To: {log.recipientEmail}
+                              </div>
+                            )}
+                            {log.sender && (
+                              <div className="text-[10px] text-gray-400 font-mono mt-0.5 truncate">
+                                From: {log.sender}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between text-[11px] text-gray-600 pt-1 border-t border-gray-100">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-100 rounded-md text-[10px] font-semibold text-gray-700">
+                              {log.formTitle || 'Global'}
+                            </span>
+                            <span className="text-[10px] font-medium text-lime-800">
+                              {log.recipientsCount || 1} recipient(s)
+                            </span>
+                          </div>
+
+                          {status === 'FAILED' && (
+                            <div className="bg-rose-100/70 border border-rose-200 rounded-xl p-2.5 space-y-1">
+                              {log.errorMessage && (
+                                <div className="text-[11px] text-rose-800 font-medium leading-snug">
+                                  <strong>Error:</strong> {log.errorMessage}
                                 </div>
                               )}
-                            </td>
-                            <td className="px-4 py-3 font-bold text-gray-900 max-w-xs align-top">
-                              <div className="truncate">{log.subject}</div>
-                              {log.recipientEmail && (
-                                <div className="text-[11px] text-gray-500 font-normal font-mono">
-                                  To: {log.recipientEmail}
+                              {log.smtpResponse && (
+                                <div className="text-[10px] text-rose-900/80 font-mono truncate">
+                                  SMTP: {log.smtpResponse}
                                 </div>
                               )}
-                              {log.messageId && (
-                                <div className="text-[10px] text-gray-400 font-mono truncate">
-                                  ID: {log.messageId}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-gray-700 align-top">{log.formTitle || 'Global'}</td>
-                            <td className="px-4 py-3 font-semibold text-lime-800 align-top">
-                              <div>{log.recipientsCount} recipient(s)</div>
-                              {log.rejectedRecipients && log.rejectedRecipients.length > 0 && (
-                                <div className="text-[10px] text-rose-600 font-normal font-mono">
-                                  Rejected: {log.rejectedRecipients.join(', ')}
-                                </div>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 align-top">
-                              {status === 'FAILED' ? (
-                                <div>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
-                                    <AlertCircle className="w-3 h-3 text-rose-600" />
-                                    FAILED
-                                  </span>
-                                  {log.errorMessage && (
-                                    <div className="text-[10px] text-rose-600 font-medium mt-1 max-w-xs leading-tight">
-                                      Error: {log.errorMessage}
-                                    </div>
+                              <div className="flex items-center gap-2 pt-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetrySingleEmail(log)}
+                                  disabled={isRetrying}
+                                  className="flex-1 py-1.5 px-3 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg font-black text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                                >
+                                  {isRetrying ? (
+                                    <>
+                                      <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                      Retrying...
+                                    </>
+                                  ) : (
+                                    <>⚡ Retry Email</>
                                   )}
-                                  {log.smtpResponse && (
-                                    <div className="text-[10px] text-gray-500 font-mono mt-0.5 max-w-xs truncate">
-                                      SMTP: {log.smtpResponse}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : status === 'PARTIALLY SENT' ? (
-                                <div>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
-                                    <AlertCircle className="w-3 h-3 text-amber-600" />
-                                    PARTIALLY SENT
-                                  </span>
-                                  {log.errorMessage && (
-                                    <div className="text-[10px] text-amber-800 font-medium mt-1 max-w-xs leading-tight">
-                                      {log.errorMessage}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : status === 'PENDING' || status === 'PROCESSING' ? (
-                                <div>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                                    <Clock className="w-3 h-3 text-amber-600" />
-                                    {status}
-                                  </span>
-                                  {log.errorMessage && (
-                                    <div className="text-[10px] text-amber-700 font-medium mt-1 max-w-xs leading-tight">
-                                      {log.errorMessage}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : (
-                                <div>
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                                    SENT
-                                  </span>
-                                  {log.smtpResponse && (
-                                    <div className="text-[10px] text-gray-500 font-mono mt-1 max-w-xs truncate">
-                                      SMTP: {log.smtpResponse}
-                                    </div>
-                                  )}
-                                  <div className="text-[10px] text-gray-400 mt-0.5 max-w-xs leading-tight">
-                                    {log.acceptanceNote || 'Accepted by SMTP server (inbox delivery depends on recipient provider)'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDismissSingleEmail(log.id)}
+                                  className="py-1.5 px-3 bg-white hover:bg-rose-50 text-rose-800 border border-rose-300 rounded-lg font-bold text-xs cursor-pointer"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {status === 'SENT' && log.smtpResponse && (
+                            <div className="text-[10px] text-gray-400 font-mono truncate">
+                              SMTP: {log.smtpResponse}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* DESKTOP TABLE VIEW */}
+                  <div className="hidden sm:block overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-gray-50 text-gray-500 uppercase font-semibold text-[10px] border-b border-gray-100">
+                        <tr>
+                          <th className="px-4 py-3">Timestamp</th>
+                          <th className="px-4 py-3">Subject / Recipient</th>
+                          <th className="px-4 py-3">Target Event</th>
+                          <th className="px-4 py-3">Recipients</th>
+                          <th className="px-4 py-3">Delivery Status & SMTP Response</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {filteredLogs.map((log) => {
+                          const status = normalizeEmailStatus(log.status);
+                          const isRetrying = retryingLogId === log.id || autoSending;
+                          return (
+                            <tr
+                              key={log.id}
+                              className={`hover:bg-lime-50/40 ${
+                                status === 'FAILED' ? 'bg-rose-50/30' : ''
+                              }`}
+                            >
+                              <td className="px-4 py-3 text-gray-500 whitespace-nowrap align-top">
+                                <div>{new Date(log.sentAt || log.timestamp).toLocaleString()}</div>
+                                {log.sender && (
+                                  <div className="text-[10px] text-gray-400 font-mono truncate max-w-[170px]">
+                                    From: {log.sender}
                                   </div>
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 font-bold text-gray-900 max-w-xs align-top">
+                                <div className="truncate">{log.subject}</div>
+                                {log.recipientEmail && (
+                                  <div className="text-[11px] text-gray-500 font-normal font-mono">
+                                    To: {log.recipientEmail}
+                                  </div>
+                                )}
+                                {log.messageId && (
+                                  <div className="text-[10px] text-gray-400 font-mono truncate">
+                                    ID: {log.messageId}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-gray-700 align-top">{log.formTitle || 'Global'}</td>
+                              <td className="px-4 py-3 font-semibold text-lime-800 align-top">
+                                <div>{log.recipientsCount} recipient(s)</div>
+                                {log.rejectedRecipients && log.rejectedRecipients.length > 0 && (
+                                  <div className="text-[10px] text-rose-600 font-normal font-mono">
+                                    Rejected: {log.rejectedRecipients.join(', ')}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 align-top">
+                                {status === 'FAILED' ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                                      <AlertCircle className="w-3 h-3 text-rose-600" />
+                                      FAILED
+                                    </span>
+                                    {log.errorMessage && (
+                                      <div className="text-[10px] text-rose-600 font-medium mt-1 max-w-xs leading-tight">
+                                        Error: {log.errorMessage}
+                                      </div>
+                                    )}
+                                    {log.smtpResponse && (
+                                      <div className="text-[10px] text-gray-500 font-mono mt-0.5 max-w-xs truncate">
+                                        SMTP: {log.smtpResponse}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : status === 'PARTIALLY SENT' ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                                      <AlertCircle className="w-3 h-3 text-amber-600" />
+                                      PARTIALLY SENT
+                                    </span>
+                                    {log.errorMessage && (
+                                      <div className="text-[10px] text-amber-800 font-medium mt-1 max-w-xs leading-tight">
+                                        {log.errorMessage}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : status === 'PENDING' || status === 'PROCESSING' ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                      <Clock className="w-3 h-3 text-amber-600" />
+                                      {status}
+                                    </span>
+                                    {log.errorMessage && (
+                                      <div className="text-[10px] text-amber-700 font-medium mt-1 max-w-xs leading-tight">
+                                        {log.errorMessage}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                      SENT
+                                    </span>
+                                    {log.smtpResponse && (
+                                      <div className="text-[10px] text-gray-500 font-mono mt-1 max-w-xs truncate">
+                                        SMTP: {log.smtpResponse}
+                                      </div>
+                                    )}
+                                    <div className="text-[10px] text-gray-400 mt-0.5 max-w-xs leading-tight">
+                                      {log.acceptanceNote || 'Accepted by SMTP server (inbox delivery depends on recipient provider)'}
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-right align-top whitespace-nowrap">
+                                {status === 'FAILED' ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRetrySingleEmail(log)}
+                                      disabled={isRetrying}
+                                      className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-[10px] rounded-lg shadow-2xs inline-flex items-center gap-1 cursor-pointer"
+                                      title="Retry delivering this email with complete details"
+                                    >
+                                      {isRetrying ? (
+                                        <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                      ) : (
+                                        '⚡ Retry'
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDismissSingleEmail(log.id)}
+                                      className="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-[10px] rounded-lg cursor-pointer"
+                                      title="Dismiss this notification"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                ) : status === 'SENT' ? (
+                                  <span className="text-[10px] text-emerald-700 font-medium">Delivered</span>
+                                ) : (
+                                  <span className="text-[10px] text-amber-700 font-medium">Queued</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>

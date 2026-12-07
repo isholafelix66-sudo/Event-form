@@ -201,9 +201,37 @@ export class ServerStoreManager {
   };
 
   private aesKey: Buffer;
+  private candidateKeys: Buffer[];
 
-  constructor(aesKey: Buffer) {
+  constructor(aesKey: Buffer, extraCandidateKeys?: Buffer[]) {
     this.aesKey = aesKey;
+    const keySet = new Set<string>();
+    const keys: Buffer[] = [aesKey];
+    keySet.add(aesKey.toString('hex'));
+
+    const addKeyMaterial = (material: string | Buffer | undefined | null) => {
+      if (!material) return;
+      const buf = Buffer.isBuffer(material)
+        ? material
+        : crypto.createHash('sha256').update(material).digest();
+      const hex = buf.toString('hex');
+      if (!keySet.has(hex)) {
+        keySet.add(hex);
+        keys.push(buf);
+      }
+    };
+
+    if (Array.isArray(extraCandidateKeys)) {
+      extraCandidateKeys.forEach(addKeyMaterial);
+    }
+
+    addKeyMaterial(process.env.SMTP_ENCRYPTION_KEY);
+    addKeyMaterial('k7pQ2mX9vR4tL8nB3sW6yH1cf5dG0zJk');
+    addKeyMaterial('deft-return-cnn32:eventform:forgex-network-v1');
+    addKeyMaterial('Discovery609:forgex-network-v1');
+    addKeyMaterial('ai-studio-eventform-a39c7398-20ae-44ba-997a-20337fc5d068:forgex-network-v1');
+
+    this.candidateKeys = keys;
     this.loadAdminAuthState();
     this.loadPlatformData();
   }
@@ -219,16 +247,21 @@ export class ServerStoreManager {
   private decryptBlob(blob: string): string | null {
     const parts = blob.split(':');
     if (parts.length !== 3) return null;
-    try {
-      const iv = Buffer.from(parts[0], 'hex');
-      const tag = Buffer.from(parts[1], 'hex');
-      const enc = Buffer.from(parts[2], 'hex');
-      const decipher = crypto.createDecipheriv('aes-256-gcm', this.aesKey, iv);
-      decipher.setAuthTag(tag);
-      return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
-    } catch {
-      return null;
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const enc = Buffer.from(parts[2], 'hex');
+
+    for (const key of this.candidateKeys) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(tag);
+        const dec = Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+        return dec;
+      } catch {
+        // try next candidate
+      }
     }
+    return null;
   }
 
   private loadAdminAuthState() {
