@@ -376,6 +376,30 @@ export const PublicForm: React.FC<PublicFormProps> = ({
               }),
             });
             const emailData = await emailRes.json().catch(() => ({}));
+            if (emailData?.logId) {
+              const serverStatus = emailData.status || (emailRes.ok ? 'SENT' : 'FAILED');
+              await dbService.addEmailLog({
+                id: emailData.logId,
+                ownerId: form.ownerId || 'admin-1',
+                subject: `Registration Confirmation: ${form.title}`,
+                recipientsCount: 1,
+                successCount: serverStatus === 'SENT' ? 1 : 0,
+                failedCount: serverStatus === 'FAILED' ? 1 : 0,
+                formId: form.id,
+                formTitle: form.title,
+                status: serverStatus,
+                recipientType: 'single',
+                recipientEmail: res.response.email,
+                acceptedRecipients: emailData.accepted || [res.response.email],
+                rejectedRecipients: emailData.rejected || [],
+                messageId: emailData.messageId,
+                smtpResponse: emailData.smtpResponse,
+                errorMessage: emailData.error,
+                queueId: emailData.queueId,
+                sentAt: emailData.sentAt,
+                sender: form.ownerEmail || 'Event Organizer SMTP',
+              }, form.ownerId || 'admin-1').catch(() => {});
+            }
             if (!emailRes.ok || emailData?.status === 'FAILED') {
               console.warn(
                 'Confirmation email failed (recorded as FAILED for organizer):',

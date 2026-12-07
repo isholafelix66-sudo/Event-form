@@ -511,7 +511,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
         }
       }
 
-      const refreshedLogs = await dbService.getEmailLogs(ownerId).catch(() => null);
+      const refreshedLogs = await dbService.getEmailLogs(isUniversalAdmin ? undefined : ownerId).catch(() => null);
       if (refreshedLogs) setEmailLogs(refreshedLogs);
 
       if (failedCount === 0 && (successCount > 0 || queuedCount > 0 || skippedDuplicateCount > 0)) {
@@ -592,10 +592,10 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
 
     const unsubLogs = dbService.subscribeEmailLogs((l) => {
       setEmailLogs(l);
-    }, ownerId);
+    }, isUniversalAdmin ? undefined : ownerId);
 
     Promise.all([
-      dbService.getEmailLogs(ownerId),
+      dbService.getEmailLogs(isUniversalAdmin ? undefined : ownerId),
       dbService.getSMTPSettings(smtpOwnerId),
     ]).then(([l, smtp]) => {
       setEmailLogs(l);
@@ -1845,7 +1845,7 @@ export const EmailCentre: React.FC<EmailCentreProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    dbService.getEmailLogs(ownerId).then((logs) => setEmailLogs(logs)).catch(() => {});
+                    dbService.getEmailLogs(isUniversalAdmin ? undefined : ownerId).then((logs) => setEmailLogs(logs)).catch(() => {});
                   }}
                   className="px-3 py-1.5 bg-lime-50 hover:bg-lime-100 text-lime-900 border border-lime-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >

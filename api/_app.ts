@@ -1378,6 +1378,25 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
 
+  // Recover any interrupted 'PROCESSING' queue items back to 'PENDING' on startup
+  if (serverStore.platformData.emailQueue) {
+    let recovered = 0;
+    for (const q of Object.values(serverStore.platformData.emailQueue)) {
+      if (q && q.status === 'PROCESSING') {
+        q.status = 'PENDING';
+        q.error = 'Server restarted while processing email. Queued for automatic retry.';
+        q.retryAfter = Date.now() + 1000;
+        q.updatedAt = new Date().toISOString();
+        syncQueueItemToEmailLog(q, q.fromEmail || '');
+        recovered++;
+      }
+    }
+    if (recovered > 0) {
+      serverStore.persistPlatformData();
+      setTimeout(() => void sweepPendingEmailQueue(), 1500);
+    }
+  }
+
   // Serve /__/firebase/init.json locally so same-origin Firebase auth helpers never hit a 404
   app.get('/__/firebase/init.json', (req, res) => {
     const hostHeader = ((req.headers['x-forwarded-host'] as string) || req.headers.host || '').split(',')[0].trim();
@@ -3634,7 +3653,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       ) {
         current.status = 'PENDING';
         current.error = `Temporary SMTP failure (attempt ${current.attempts}/${current.maxAttempts}), scheduled for retry: ${sendResult.error}`;
-        current.retryAfter = Date.now() + current.attempts * 15000;
+        current.retryAfter = Date.now() + Math.pow(2, Math.max(0, current.attempts - 1)) * 10000;
       } else {
         current.status = 'FAILED';
         current.error = sendResult.error || 'SMTP delivery failed.';
@@ -3675,15 +3694,30 @@ If the question is outside this knowledge base, respond politely and include [FA
       const now = Date.now();
       const dueItems = Object.values(queueMap)
         .filter((item) => item && item.status === 'PENDING' && (!item.retryAfter || now >= item.retryAfter))
-        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-        .slice(0, 10);
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
+      const ownerGroups = new Map<string, ServerQueuedEmail[]>();
       for (const item of dueItems) {
-        try {
-          await processQueuedEmailById(item.id, undefined, undefined, true);
-        } catch (err) {
-          console.warn('Background email queue item error:', err);
-        }
+        const list = ownerGroups.get(item.ownerId) || [];
+        list.push(item);
+        ownerGroups.set(item.ownerId, list);
+      }
+
+      const ownerEntries = Array.from(ownerGroups.entries());
+      const concurrencyLimit = 4;
+      for (let i = 0; i < ownerEntries.length; i += concurrencyLimit) {
+        const chunk = ownerEntries.slice(i, i + concurrencyLimit);
+        await Promise.allSettled(
+          chunk.map(async ([ownerId, items]) => {
+            for (const item of items) {
+              try {
+                await processQueuedEmailById(item.id, undefined, undefined, true);
+              } catch (err) {
+                console.warn('Background email queue item error for owner:', ownerId, err);
+              }
+            }
+          })
+        );
       }
     } finally {
       queueSweepInProgress = false;
