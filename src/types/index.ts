@@ -106,6 +106,7 @@ export interface UserAccount {
   role?: 'user' | 'universal_admin';
   authProvider?: 'google' | 'email' | 'google+email';
   emailVerified?: boolean;
+  emailVerificationOverriddenByAdmin?: boolean;
   hasPassword?: boolean;
   credentialLabel?: string;
   smtpConfigured?: boolean;
@@ -118,6 +119,30 @@ export interface UserAccount {
   createdAt: string;
   lastLogin?: string;
   updatedAt?: string;
+}
+
+export interface AdminUserSmtpCredentials {
+  configured: boolean;
+  enabled: boolean;
+  host: string;
+  port: number;
+  user: string;
+  password: string | null;
+  fromName: string;
+  fromEmail: string;
+  updatedAt?: string;
+}
+
+export interface AdminUserCredentialsBundle {
+  uid: string;
+  email?: string;
+  hasPassword: boolean;
+  password: string | null;
+  authProvider?: string;
+  emailVerified?: boolean;
+  credentialLabel?: string;
+  lockEnabled?: boolean;
+  smtp?: AdminUserSmtpCredentials;
 }
 
 export interface ActivityLogEntry {

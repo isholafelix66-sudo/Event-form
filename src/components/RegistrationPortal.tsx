@@ -170,7 +170,7 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
     if (!depToDelete) return;
     const id = depToDelete.id;
     setDepToDelete(null);
-    await dbService.deleteResponse(id);
+    await dbService.deleteResponse(id, undefined, { parentReference: mainRegistrant?.reference });
     setDependents((prev) => prev.filter((d) => d.id !== id));
     showToast('Additional attendee removed successfully.', 'info');
   };

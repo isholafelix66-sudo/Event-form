@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   ActivityLogEntry,
+  AdminUserCredentialsBundle,
   EventForm,
   FormResponse,
   GlobalNotification,
@@ -85,38 +86,59 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [notificationToDelete, setNotificationToDelete] = useState<GlobalNotification | null>(null);
 
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
+  const [selectedUserCreds, setSelectedUserCreds] = useState<AdminUserCredentialsBundle | null>(null);
   const [selectedUserPassword, setSelectedUserPassword] = useState<string | null>(null);
   const [selectedUserHasPassword, setSelectedUserHasPassword] = useState(false);
   const [loadingSelectedUserCreds, setLoadingSelectedUserCreds] = useState(false);
+  const [selectedUserCredsError, setSelectedUserCredsError] = useState<string | null>(null);
   const [showSelectedUserPassword, setShowSelectedUserPassword] = useState(false);
+  const [showSelectedSmtpPassword, setShowSelectedSmtpPassword] = useState(false);
   const [adminSetUserPassInput, setAdminSetUserPassInput] = useState('');
   const [savingUserPassByAdmin, setSavingUserPassByAdmin] = useState(false);
+  const [togglingVerifyUid, setTogglingVerifyUid] = useState<string | null>(null);
   const [expandedResponseId, setExpandedResponseId] = useState<string | null>(null);
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
+  const [formToDelete, setFormToDelete] = useState<EventForm | null>(null);
+  const [responseToDelete, setResponseToDelete] = useState<FormResponse | null>(null);
 
   useEffect(() => {
     if (!selectedUser) {
+      setSelectedUserCreds(null);
       setSelectedUserPassword(null);
       setSelectedUserHasPassword(false);
+      setSelectedUserCredsError(null);
       setShowSelectedUserPassword(false);
+      setShowSelectedSmtpPassword(false);
       setAdminSetUserPassInput('');
       return;
     }
     let cancelled = false;
     setLoadingSelectedUserCreds(true);
+    setSelectedUserCredsError(null);
     setShowSelectedUserPassword(false);
+    setShowSelectedSmtpPassword(false);
     setAdminSetUserPassInput('');
     dbService
       .getUserCredentialsForAdmin(selectedUser.uid, selectedUser.email)
       .then((creds) => {
         if (cancelled) return;
+        setSelectedUserCreds(creds);
         setSelectedUserPassword(creds.password);
         setSelectedUserHasPassword(Boolean(creds.hasPassword));
+        setSelectedUserCredsError(null);
       })
-      .catch(() => {
+      .catch((err: any) => {
         if (!cancelled) {
+          setSelectedUserCreds(null);
           setSelectedUserPassword(null);
           setSelectedUserHasPassword(Boolean(selectedUser.hasPassword));
+          if (err?.status === 401 || err?.status === 403) {
+            setSelectedUserCredsError(
+              'Universal Admin session is not verified. Please re-unlock Universal Admin App Lock to view credentials.'
+            );
+          } else {
+            setSelectedUserCredsError(err?.message || 'Unable to inspect user credential vault right now.');
+          }
         }
       })
       .finally(() => {
@@ -125,7 +147,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     return () => {
       cancelled = true;
     };
-  }, [selectedUser]);
+  }, [selectedUser?.uid, selectedUser?.email]);
 
   const loadAllData = async (silent = false) => {
     if (!silent) {
@@ -191,6 +213,31 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     }
   };
 
+  const handleToggleVerify = async (user: UserAccount) => {
+    const nextVerified = !user.emailVerified;
+    setTogglingVerifyUid(user.uid);
+    try {
+      await dbService.setUserVerificationByAdmin(user.uid, nextVerified, user.email, user.displayName);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === user.uid || (user.email && u.email?.toLowerCase() === user.email.toLowerCase())
+            ? { ...u, emailVerified: nextVerified, emailVerificationOverriddenByAdmin: true }
+            : u
+        )
+      );
+      setSelectedUser((prev) =>
+        prev && (prev.uid === user.uid || (user.email && prev.email?.toLowerCase() === user.email.toLowerCase()))
+          ? { ...prev, emailVerified: nextVerified, emailVerificationOverriddenByAdmin: true }
+          : prev
+      );
+      showToast(`${user.email} marked as ${nextVerified ? 'Verified' : 'Unverified'}.`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update account verification status.', 'error');
+    } finally {
+      setTogglingVerifyUid(null);
+    }
+  };
+
   const confirmDeleteUser = async () => {
     if (!userToDelete) return;
     if (
@@ -223,6 +270,33 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       showToast('Failed to remove user account', 'error');
     } finally {
       setUserToDelete(null);
+    }
+  };
+
+  const confirmDeleteForm = async () => {
+    if (!formToDelete) return;
+    const target = formToDelete;
+    setFormToDelete(null);
+    try {
+      await dbService.deleteForm(target.id, true, target.ownerId);
+      setForms((prev) => prev.filter((f) => f.id !== target.id));
+      setResponses((prev) => prev.filter((r) => r.formId !== target.id));
+      showToast(`Form "${target.title}" permanently deleted across platform.`, 'success');
+    } catch {
+      showToast('Failed to delete form.', 'error');
+    }
+  };
+
+  const confirmDeleteResponse = async () => {
+    if (!responseToDelete) return;
+    const target = responseToDelete;
+    setResponseToDelete(null);
+    try {
+      await dbService.deleteResponse(target.id, target.ownerId);
+      setResponses((prev) => prev.filter((r) => r.id !== target.id));
+      showToast(`Response ${target.reference} permanently deleted.`, 'success');
+    } catch {
+      showToast('Failed to delete response.', 'error');
     }
   };
 
@@ -798,7 +872,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <div className="px-5 py-3.5 bg-lime-50/70 border-b border-lime-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-lime-950">
             <span className="font-semibold flex items-center gap-1.5">
               <KeyRound className="w-4 h-4 text-lime-700" />
-              Sign-In Credential Security: Account credentials and access settings are encrypted at rest; only safe verification metadata is shown.
+              Universal Credential Vault: Inspect decrypted sign-in passwords, SMTP email credentials, verification status, and live workspace records per user.
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -918,7 +992,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                             }}
                             className="px-3 py-1.5 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
                           >
-                            <Eye className="w-3.5 h-3.5" /> Inspect
+                            <Eye className="w-3.5 h-3.5" /> Inspect & Creds
+                          </button>
+                          <button
+                            onClick={() => handleToggleVerify(u)}
+                            disabled={togglingVerifyUid === u.uid}
+                            className={`px-2.5 py-1.5 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1 border disabled:opacity-50 ${
+                              u.emailVerified
+                                ? 'bg-white hover:bg-amber-50 text-gray-700 border-gray-200'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                            }`}
+                            title={u.emailVerified ? 'Mark account unverified' : 'Verify user account'}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{u.emailVerified ? 'Unverify' : 'Verify'}</span>
                           </button>
                           {!isMaster && (
                             <>
@@ -981,7 +1068,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 {filteredForms.length > 0 ? (
                   filteredForms.map((f) => {
                     const formResponsesCount = responses.filter((r) => r.formId === f.id).length;
-                    const countToShow = Math.max(formResponsesCount, f.responseCount || 0);
+                    const countToShow = formResponsesCount;
                     return (
                       <tr key={f.id} className="hover:bg-lime-50/30 transition">
                         <td className="p-4">
@@ -1034,6 +1121,13 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                               <ExternalLink className="w-3.5 h-3.5" /> Open Live
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setFormToDelete(f)}
+                            className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
                         </td>
                       </tr>
                     );
@@ -1099,8 +1193,17 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
                   {isExpanded && (
                     <div className="px-4 pb-4 pt-3 border-t border-gray-200 bg-white space-y-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                        Submitted Answers & Pass Details
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                          Submitted Answers & Pass Details
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setResponseToDelete(r)}
+                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" /> Delete Response
+                        </button>
                       </div>
                       {r.phone && (
                         <div className="flex justify-between text-xs border-b border-gray-100 pb-1">
@@ -1483,9 +1586,26 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                     <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
                       Credential: {selectedUser.credentialLabel || 'Protected'}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
-                      Verified: {selectedUser.emailVerified ? 'Yes' : 'No'}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVerify(selectedUser)}
+                      disabled={togglingVerifyUid === selectedUser.uid}
+                      className={`px-2.5 py-0.5 rounded-md border text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50 ${
+                        selectedUser.emailVerified
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/25'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-300 hover:bg-amber-500/25'
+                      }`}
+                    >
+                      {selectedUser.emailVerified ? (
+                        <>
+                          <CheckCircle2 className="w-3 h-3" /> Verified (Click to Unverify)
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-3 h-3" /> Unverified (Click to Verify)
+                        </>
+                      )}
+                    </button>
                     <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-zinc-200 font-semibold">
                       Logins: {selectedUser.loginCount ?? 1}
                     </span>
@@ -1497,9 +1617,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                     <span>
                       {' '}
                       • SMTP:{' '}
-                      <strong className={selectedUser.smtpConfigured ? 'text-[#A3E635]' : 'text-amber-400'}>
-                        {selectedUser.smtpConfigured
-                          ? `Configured (${selectedUser.smtpEmail || 'Verified'})`
+                      <strong className={selectedUserCreds?.smtp?.configured || selectedUser.smtpConfigured ? 'text-[#A3E635]' : 'text-amber-400'}>
+                        {selectedUserCreds?.smtp?.configured || selectedUser.smtpConfigured
+                          ? `Configured (${selectedUserCreds?.smtp?.user || selectedUser.smtpEmail || 'Active'})`
                           : 'Not Configured'}
                       </strong>
                     </span>
@@ -1515,8 +1635,30 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               </button>
             </div>
 
-            {/* Universal Admin Credential & Sign-In Password Viewer */}
+            {/* Universal Admin Sign-In Credentials Vault */}
             <div className="p-4 rounded-2xl bg-[#050706] border border-lime-400/25 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2.5 border-b border-white/10">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 block">
+                    Sign-In Login Email
+                  </span>
+                  <span className="font-mono text-sm font-bold text-white select-all">
+                    {selectedUser.email}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(selectedUser.email);
+                    showToast('User email copied to clipboard', 'success');
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl text-xs font-bold cursor-pointer shrink-0 self-start sm:self-center"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Email
+                </button>
+              </div>
+
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400 block">
@@ -1524,6 +1666,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   </span>
                   {loadingSelectedUserCreds ? (
                     <span className="text-xs text-zinc-400">Loading credential vault...</span>
+                  ) : selectedUserCredsError ? (
+                    <span className="text-xs text-rose-300 font-semibold mt-1 block">
+                      {selectedUserCredsError}
+                    </span>
                   ) : selectedUserPassword ? (
                     <div className="flex items-center gap-2 mt-1">
                       <span className="font-mono text-sm font-black text-[#A3E635] tracking-wider select-all">
@@ -1588,6 +1734,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                       await dbService.setUserPasswordByAdmin(selectedUser.uid, nextPass, selectedUser.email);
                       setSelectedUserPassword(nextPass);
                       setSelectedUserHasPassword(true);
+                      setSelectedUserCredsError(null);
                       setShowSelectedUserPassword(true);
                       setAdminSetUserPassInput('');
                       showToast(`Updated password for ${selectedUser.email}`, 'success');
@@ -1602,6 +1749,132 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                   {savingUserPassByAdmin ? 'Saving...' : 'Save User Password'}
                 </button>
               </div>
+            </div>
+
+            {/* Universal Admin SMTP Email Credentials Vault */}
+            <div className="p-4 rounded-2xl bg-[#050706] border border-lime-400/25 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#A3E635]" />
+                  <span className="text-xs font-black uppercase tracking-wider text-white">
+                    SMTP Email Credentials Vault
+                  </span>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                    selectedUserCreds?.smtp?.configured
+                      ? 'bg-[#A3E635]/15 text-[#A3E635] border border-[#A3E635]/35'
+                      : selectedUserCreds?.smtp?.user
+                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                      : 'bg-white/5 text-zinc-400 border border-white/10'
+                  }`}
+                >
+                  {selectedUserCreds?.smtp?.configured
+                    ? 'Configured & Active'
+                    : selectedUserCreds?.smtp?.user
+                    ? 'Saved (Disabled)'
+                    : 'Not Configured'}
+                </span>
+              </div>
+
+              {loadingSelectedUserCreds ? (
+                <p className="text-xs text-zinc-400">Loading SMTP credential vault...</p>
+              ) : selectedUserCredsError ? (
+                <p className="text-xs text-rose-300 font-semibold">{selectedUserCredsError}</p>
+              ) : selectedUserCreds?.smtp &&
+                (selectedUserCreds.smtp.user || selectedUserCreds.smtp.host || selectedUserCreds.smtp.password) ? (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold block">
+                        SMTP Host & Port
+                      </span>
+                      <span className="font-mono text-white font-semibold select-all">
+                        {selectedUserCreds.smtp.host || 'smtp.gmail.com'}:{selectedUserCreds.smtp.port || 587}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold block">
+                        From Display & Reply Email
+                      </span>
+                      <span className="text-white font-semibold block truncate">
+                        {selectedUserCreds.smtp.fromName || 'Event Notifications'}
+                      </span>
+                      <span className="font-mono text-[11px] text-zinc-300 block truncate select-all">
+                        {selectedUserCreds.smtp.fromEmail || selectedUserCreds.smtp.user || 'Not set'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold block">
+                        SMTP Username / Email
+                      </span>
+                      <span className="font-mono text-white font-bold select-all break-all">
+                        {selectedUserCreds.smtp.user || 'Not set'}
+                      </span>
+                    </div>
+                    {selectedUserCreds.smtp.user && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(selectedUserCreds.smtp!.user);
+                          showToast('SMTP username copied to clipboard', 'success');
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl text-xs font-bold cursor-pointer shrink-0 self-start sm:self-center"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy User
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-white/5 border border-lime-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400 font-bold block">
+                        SMTP App Password / Password
+                      </span>
+                      {selectedUserCreds.smtp.password ? (
+                        <span className="font-mono text-sm font-black text-[#A3E635] tracking-wider select-all break-all">
+                          {showSelectedSmtpPassword
+                            ? selectedUserCreds.smtp.password
+                            : '•'.repeat(Math.min(16, Math.max(8, selectedUserCreds.smtp.password.length)))}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-amber-300 font-semibold">No SMTP password stored.</span>
+                      )}
+                    </div>
+                    {selectedUserCreds.smtp.password && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowSelectedSmtpPassword((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          {showSelectedSmtpPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {showSelectedSmtpPassword ? 'Hide' : 'Reveal'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(selectedUserCreds.smtp!.password!);
+                            showToast('SMTP password copied to clipboard', 'success');
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] rounded-xl text-xs font-extrabold cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-400">
+                  This user has not saved custom SMTP credentials in Email Settings yet.
+                </p>
+              )}
             </div>
 
             {/* User Forms Section */}
@@ -1752,6 +2025,72 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 Yes, Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Form Confirmation Modal */}
+      {formToDelete && (
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Delete Form Permanently?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                This will permanently remove <strong className="text-[#A3E635]">"{formToDelete.title}"</strong> and all associated registration responses across every view.
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setFormToDelete(null)}
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteForm}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Yes, Delete Form
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Response Confirmation Modal */}
+      {responseToDelete && (
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1.5">
+              <h3 className="text-lg font-black text-white">Delete Response Permanently?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Are you sure you want to delete registration <strong className="text-[#A3E635]">{responseToDelete.reference}</strong> ({responseToDelete.fullName})?
+              </p>
+            </div>
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setResponseToDelete(null)}
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteResponse}
+                className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Yes, Delete Response
               </button>
             </div>
           </div>

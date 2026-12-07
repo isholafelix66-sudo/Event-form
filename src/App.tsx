@@ -484,33 +484,38 @@ function AppContent() {
         }
 
         if (res.ok && data?.authenticated) {
+          if (data.adminToken) {
+            setAdminMemoryToken(data.adminToken);
+          }
           setAdminAppLockUnlockedSession(true);
           updateAdminUnlocked(true);
           if (isUniversalAdminRef.current) {
             setShowAdminLockModal(false);
             setCurrentRole('super_admin');
-            dbService.restoreWorshipEncounterData().catch(() => {});
-            dbService.syncWorkspaceSnapshot().catch(() => {});
+            dbService.syncTombstonesFromServer(true).then(() => dbService.getAdminOverview()).catch(() => {});
           }
-        } else if (isAdminAppLockUnlockedSession()) {
+        } else if (res.ok) {
+          // Server explicitly reported not authenticated — require App Lock so a real adminToken is issued
+          setAdminMemoryToken(null);
+          setAdminAppLockUnlockedSession(false);
+          updateAdminUnlocked(false);
+        } else if (isAdminAppLockUnlockedSession() && getAdminMemoryToken()) {
           updateAdminUnlocked(true);
           if (isUniversalAdminRef.current) {
             setShowAdminLockModal(false);
             setCurrentRole('super_admin');
-            dbService.restoreWorshipEncounterData().catch(() => {});
-            dbService.syncWorkspaceSnapshot().catch(() => {});
+            dbService.syncTombstonesFromServer(true).then(() => dbService.getAdminOverview()).catch(() => {});
           }
         } else {
           updateAdminUnlocked(false);
         }
       } catch {
-        if (isAdminAppLockUnlockedSession()) {
+        if (isAdminAppLockUnlockedSession() && getAdminMemoryToken()) {
           updateAdminUnlocked(true);
           if (isUniversalAdminRef.current) {
             setShowAdminLockModal(false);
             setCurrentRole('super_admin');
-            dbService.restoreWorshipEncounterData().catch(() => {});
-            dbService.syncWorkspaceSnapshot().catch(() => {});
+            dbService.syncTombstonesFromServer(true).then(() => dbService.getAdminOverview()).catch(() => {});
           }
         } else {
           updateAdminUnlocked(false);
@@ -535,6 +540,7 @@ function AppContent() {
             displayName: user.displayName || user.email?.split('@')[0] || 'Workspace User',
             status: 'active',
             role: 'user',
+            emailVerified: true,
             createdAt: new Date().toISOString(),
           });
         }
@@ -886,8 +892,7 @@ function AppContent() {
     updateAdminUnlocked(true);
     setShowAdminLockModal(false);
     setCurrentRole('super_admin');
-    dbService.restoreWorshipEncounterData().catch(() => {});
-    dbService.syncWorkspaceSnapshot().catch(() => {});
+    dbService.syncTombstonesFromServer(true).then(() => dbService.getAdminOverview()).catch(() => {});
     if (window.location.hash.toLowerCase() === '#users') {
       setCurrentTab('users');
     } else {

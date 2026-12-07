@@ -12,6 +12,7 @@ export interface ServerUserRecord {
   role: 'user' | 'universal_admin';
   authProvider: 'google' | 'email' | 'google+email';
   emailVerified: boolean;
+  emailVerificationOverriddenByAdmin?: boolean;
   passwordHash?: string; // scrypt$<salt>$<hash> - server only, never exposed
   passwordEncrypted?: string; // AES-256-GCM encrypted credential - server only, never exposed
   hasPassword: boolean;
@@ -126,6 +127,9 @@ export interface PlatformStoreData {
   smtpRemovedAt?: Record<string, string>;
   emailQueue?: Record<string, ServerQueuedEmail>;
   emailLogs?: Record<string, any>;
+  deletedFormIds?: Record<string, string>;
+  deletedResponseIds?: Record<string, string>;
+  deletedUserIds?: Record<string, string>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -198,6 +202,9 @@ export class ServerStoreManager {
     smtpRemovedAt: {},
     emailQueue: {},
     emailLogs: {},
+    deletedFormIds: {},
+    deletedResponseIds: {},
+    deletedUserIds: {},
   };
 
   private aesKey: Buffer;
@@ -358,6 +365,18 @@ export class ServerStoreManager {
                 parsed.emailLogs && typeof parsed.emailLogs === 'object'
                   ? parsed.emailLogs
                   : {},
+              deletedFormIds:
+                parsed.deletedFormIds && typeof parsed.deletedFormIds === 'object'
+                  ? parsed.deletedFormIds
+                  : {},
+              deletedResponseIds:
+                parsed.deletedResponseIds && typeof parsed.deletedResponseIds === 'object'
+                  ? parsed.deletedResponseIds
+                  : {},
+              deletedUserIds:
+                parsed.deletedUserIds && typeof parsed.deletedUserIds === 'object'
+                  ? parsed.deletedUserIds
+                  : {},
             };
           }
           break;
@@ -390,6 +409,62 @@ export class ServerStoreManager {
     return null;
   }
 
+  public recordDeletedForm(formId: string, persist = false): void {
+    const clean = String(formId || '').trim();
+    if (!clean) return;
+    this.platformData.deletedFormIds = this.platformData.deletedFormIds || {};
+    this.platformData.deletedFormIds[clean] = new Date().toISOString();
+    if (persist) this.persistPlatformData();
+  }
+
+  public recordDeletedResponse(responseId: string, persist = false): void {
+    const clean = String(responseId || '').trim();
+    if (!clean) return;
+    this.platformData.deletedResponseIds = this.platformData.deletedResponseIds || {};
+    this.platformData.deletedResponseIds[clean] = new Date().toISOString();
+    if (persist) this.persistPlatformData();
+  }
+
+  public recordDeletedUser(uid: string, email?: string, persist = false): void {
+    this.platformData.deletedUserIds = this.platformData.deletedUserIds || {};
+    const now = new Date().toISOString();
+    if (uid && uid.trim()) {
+      this.platformData.deletedUserIds[uid.trim()] = now;
+    }
+    if (email && email.trim()) {
+      this.platformData.deletedUserIds[`email:${email.trim().toLowerCase()}`] = now;
+    }
+    if (persist) this.persistPlatformData();
+  }
+
+  public clearDeletedUser(uid: string, email?: string): void {
+    if (!this.platformData.deletedUserIds) return;
+    if (uid && uid.trim()) {
+      delete this.platformData.deletedUserIds[uid.trim()];
+    }
+    if (email && email.trim()) {
+      delete this.platformData.deletedUserIds[`email:${email.trim().toLowerCase()}`];
+    }
+  }
+
+  public isUserTombstoned(uid?: string, email?: string, recordCreatedAt?: string): boolean {
+    const map = this.platformData.deletedUserIds;
+    if (!map) return false;
+    const keys: string[] = [];
+    if (uid && uid.trim()) keys.push(uid.trim());
+    if (email && email.trim()) keys.push(`email:${email.trim().toLowerCase()}`);
+    const recordMs = recordCreatedAt ? new Date(recordCreatedAt).getTime() : 0;
+    for (const key of keys) {
+      const deletedAt = map[key];
+      if (!deletedAt) continue;
+      const deletedMs = new Date(deletedAt).getTime();
+      if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public upsertUser(record: ServerUserRecord): ServerUserRecord {
     const existingByUid = this.platformData.users[record.uid];
     const existingByEmail = this.findUserByEmail(record.email);
@@ -400,13 +475,24 @@ export class ServerStoreManager {
         ? 'google+email'
         : record.authProvider;
 
+    const hasAdminOverride =
+      record.emailVerificationOverriddenByAdmin !== undefined
+        ? record.emailVerificationOverriddenByAdmin
+        : base?.emailVerificationOverriddenByAdmin;
+    const resolvedVerified = hasAdminOverride
+      ? record.emailVerificationOverriddenByAdmin
+        ? Boolean(record.emailVerified)
+        : Boolean(base?.emailVerified)
+      : true;
+
     const merged: ServerUserRecord = {
       ...(base || {}),
       ...record,
       uid: existingByUid?.uid || record.uid,
       email: record.email.trim().toLowerCase(),
       authProvider: mergedProvider,
-      emailVerified: Boolean(base?.emailVerified || record.emailVerified),
+      emailVerified: resolvedVerified,
+      ...(hasAdminOverride !== undefined ? { emailVerificationOverriddenByAdmin: Boolean(hasAdminOverride) } : {}),
       passwordHash: record.passwordHash || base?.passwordHash,
       passwordEncrypted: record.passwordEncrypted !== undefined ? record.passwordEncrypted : base?.passwordEncrypted,
       hasPassword: Boolean(record.passwordHash || base?.passwordHash || base?.hasPassword || record.hasPassword),
@@ -424,7 +510,7 @@ export class ServerStoreManager {
       updatedAt: new Date().toISOString(),
     };
 
-    // Keep unified uid key if an email previously had a provisional uid and migrate SMTP metadata safely
+    // Keep unified uid key if an email previously had a provisional uid and migrate workspace data safely
     if (existingByEmail && existingByEmail.uid !== merged.uid) {
       const oldUid = existingByEmail.uid;
       if (this.platformData.smtpConfigs?.[oldUid] && !this.platformData.smtpConfigs?.[merged.uid]) {
@@ -434,8 +520,36 @@ export class ServerStoreManager {
         };
         delete this.platformData.smtpConfigs[oldUid];
       }
+      if (this.platformData.smtpRemovedAt?.[oldUid] && !this.platformData.smtpRemovedAt?.[merged.uid]) {
+        this.platformData.smtpRemovedAt[merged.uid] = this.platformData.smtpRemovedAt[oldUid];
+        delete this.platformData.smtpRemovedAt[oldUid];
+      }
+      for (const f of Object.values(this.platformData.forms || {})) {
+        if (f && f.ownerId === oldUid) {
+          f.ownerId = merged.uid;
+          if (merged.email) f.ownerEmail = merged.email;
+        }
+      }
+      for (const r of Object.values(this.platformData.responses || {})) {
+        if (r && r.ownerId === oldUid) {
+          r.ownerId = merged.uid;
+          if (merged.email) r.ownerEmail = merged.email;
+        }
+      }
+      for (const l of Object.values(this.platformData.emailLogs || {})) {
+        if (l && l.ownerId === oldUid) {
+          l.ownerId = merged.uid;
+        }
+      }
+      for (const q of Object.values(this.platformData.emailQueue || {})) {
+        if (q && q.ownerId === oldUid) {
+          q.ownerId = merged.uid;
+        }
+      }
       delete this.platformData.users[oldUid];
     }
+
+    this.clearDeletedUser(merged.uid, merged.email);
     this.platformData.users[merged.uid] = merged;
     this.persistPlatformData();
     return merged;

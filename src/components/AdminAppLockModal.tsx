@@ -90,7 +90,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 
     const localValid = await verifyAdminAppLockLocal(cleanedPass);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
 
     try {
       const res = await fetch('/api/admin/login', {
@@ -115,21 +115,17 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         return;
       }
 
-      if (localValid) {
-        completeUnlock();
-        return;
-      }
-
       triggerPasscodeError(
         (okJson && typeof data.message === 'string' && data.message) ||
           'Incorrect passcode. Please try again.'
       );
     } catch {
       clearTimeout(timeoutId);
-      if (localValid) {
+      if (localValid && typeof navigator !== 'undefined' && !navigator.onLine) {
         completeUnlock();
+        showToast('Unlocked offline; credential vault requires server connection.', 'info');
       } else {
-        triggerPasscodeError('Incorrect passcode. Please try again.');
+        triggerPasscodeError('Unable to verify admin passcode with server. Please retry.');
       }
     } finally {
       setIsSubmitting(false);

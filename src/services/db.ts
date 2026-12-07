@@ -27,6 +27,7 @@ import {
   WebsiteVisitEntry,
   GlobalNotification,
   GlobalNotificationType,
+  AdminUserCredentialsBundle,
 } from '../types';
 
 const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
@@ -39,26 +40,67 @@ const SESSION_USER_LOCKED_PREFIX = 'eventform_user_locked_';
 const SESSION_USER_ACTIVITY_PREFIX = 'eventform_user_last_activity_';
 const LOCAL_GLOBAL_NOTIFICATIONS_KEY = 'eventform_global_notifications_v1';
 const LOCAL_READ_NOTIFS_PREFIX = 'eventform_read_notifs_';
+const LOCAL_TOMBSTONES_KEY = 'eventform_deleted_tombstones_v1';
+const SESSION_ADMIN_TOKEN_KEY = 'ef_admin_session_token';
+const SESSION_USER_TOKEN_KEY = 'ef_user_session_token';
 
 export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 
-// Ephemeral in-memory session tokens (never persisted to localStorage or sessionStorage)
+// Tab-scoped session tokens (preserved across page reloads inside the current browser tab, scrubbed on logout/lock)
 let adminMemoryToken: string | null = null;
 let userMemoryToken: string | null = null;
 
 export function setAdminMemoryToken(token: string | null): void {
   adminMemoryToken = token ? token.trim() : null;
+  try {
+    if (adminMemoryToken) {
+      sessionStorage.setItem(SESSION_ADMIN_TOKEN_KEY, adminMemoryToken);
+    } else {
+      sessionStorage.removeItem(SESSION_ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getAdminMemoryToken(): string | null {
+  if (!adminMemoryToken && typeof window !== 'undefined') {
+    try {
+      const stored = sessionStorage.getItem(SESSION_ADMIN_TOKEN_KEY);
+      if (stored && stored.trim()) {
+        adminMemoryToken = stored.trim();
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
   return adminMemoryToken;
 }
 
 export function setUserMemoryToken(token: string | null): void {
   userMemoryToken = token ? token.trim() : null;
+  try {
+    if (userMemoryToken) {
+      sessionStorage.setItem(SESSION_USER_TOKEN_KEY, userMemoryToken);
+    } else {
+      sessionStorage.removeItem(SESSION_USER_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function getUserMemoryToken(): string | null {
+  if (!userMemoryToken && typeof window !== 'undefined') {
+    try {
+      const stored = sessionStorage.getItem(SESSION_USER_TOKEN_KEY);
+      if (stored && stored.trim()) {
+        userMemoryToken = stored.trim();
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
   return userMemoryToken;
 }
 
@@ -219,22 +261,25 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
     'X-Requested-With': 'EventForm-Client',
   };
   try {
+    const activeUserTok = getUserMemoryToken();
     if (auth.currentUser) {
       const token = await auth.currentUser.getIdToken();
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
         headers['X-Firebase-Id-Token'] = token;
       }
-    } else if (userMemoryToken) {
-      headers['Authorization'] = `Bearer ${userMemoryToken}`;
+    } else if (activeUserTok) {
+      headers['Authorization'] = `Bearer ${activeUserTok}`;
     }
   } catch {
-    if (userMemoryToken) {
-      headers['Authorization'] = `Bearer ${userMemoryToken}`;
+    const activeUserTok = getUserMemoryToken();
+    if (activeUserTok) {
+      headers['Authorization'] = `Bearer ${activeUserTok}`;
     }
   }
-  if (adminMemoryToken) {
-    headers['x-admin-token'] = adminMemoryToken;
+  const activeAdminTok = getAdminMemoryToken();
+  if (activeAdminTok) {
+    headers['x-admin-token'] = activeAdminTok;
   }
   return headers;
 }
@@ -275,8 +320,13 @@ class DatabaseService {
   private readNotifCallbacks = new Map<string, Set<(readIds: Set<string>) => void>>();
   private responsesPermissionDenied = false;
   private permissionDeniedListeners = new Set<(denied: boolean) => void>();
+  private deletedFormIds = new Set<string>();
+  private deletedResponseIds = new Set<string>();
+  private deletedUserKeys = new Set<string>();
+  private lastTombstoneSyncTs = 0;
 
   constructor() {
+    this.loadTombstones();
     this.initQueue();
     this.scrubFakeSeedWorshipData();
     if (typeof window !== 'undefined') {
@@ -288,6 +338,140 @@ class DatabaseService {
       } catch {
         // ignore if auth unavailable
       }
+    }
+  }
+
+  private loadTombstones() {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(LOCAL_TOMBSTONES_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.formIds)) {
+        parsed.formIds.forEach((id: any) => typeof id === 'string' && this.deletedFormIds.add(id));
+      }
+      if (Array.isArray(parsed?.responseIds)) {
+        parsed.responseIds.forEach((id: any) => typeof id === 'string' && this.deletedResponseIds.add(id));
+      }
+      if (Array.isArray(parsed?.userKeys)) {
+        parsed.userKeys.forEach((id: any) => typeof id === 'string' && this.deletedUserKeys.add(id));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private persistTombstones() {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(
+        LOCAL_TOMBSTONES_KEY,
+        JSON.stringify({
+          formIds: Array.from(this.deletedFormIds).slice(-1500),
+          responseIds: Array.from(this.deletedResponseIds).slice(-3000),
+          userKeys: Array.from(this.deletedUserKeys).slice(-500),
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  private pruneAllLocalCachesByTombstones() {
+    if (typeof window === 'undefined') return;
+    // Purge in-memory scopes
+    for (const [scope, list] of this.formsByScope.entries()) {
+      const next = list.filter((f) => f?.id && !this.deletedFormIds.has(f.id));
+      this.formsByScope.set(scope, next);
+    }
+    for (const [scope, list] of this.responsesByScope.entries()) {
+      const next = list.filter(
+        (r) => r?.id && !this.deletedResponseIds.has(r.id) && !(r.formId && this.deletedFormIds.has(r.formId))
+      );
+      this.responsesByScope.set(scope, next);
+    }
+    // Purge all localStorage form/response scope keys across current session
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith(LOCAL_FORMS_PREFIX) || k.startsWith(LOCAL_RESPONSES_PREFIX))) {
+          keys.push(k);
+        }
+      }
+      for (const key of keys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) continue;
+        if (key.startsWith(LOCAL_FORMS_PREFIX)) {
+          const filtered = arr.filter((f: any) => f?.id && !this.deletedFormIds.has(f.id));
+          if (filtered.length !== arr.length) {
+            localStorage.setItem(key, JSON.stringify(filtered));
+          }
+        } else if (key.startsWith(LOCAL_RESPONSES_PREFIX)) {
+          const filtered = arr.filter(
+            (r: any) => r?.id && !this.deletedResponseIds.has(r.id) && !(r.formId && this.deletedFormIds.has(r.formId))
+          );
+          if (filtered.length !== arr.length) {
+            localStorage.setItem(key, JSON.stringify(filtered));
+          }
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private recordTombstones(input: { formIds?: string[]; responseIds?: string[]; userKeys?: string[] }) {
+    let added = false;
+    if (Array.isArray(input.formIds)) {
+      for (const id of input.formIds) {
+        if (id && !this.deletedFormIds.has(id)) {
+          this.deletedFormIds.add(id);
+          added = true;
+        }
+      }
+    }
+    if (Array.isArray(input.responseIds)) {
+      for (const id of input.responseIds) {
+        if (id && !this.deletedResponseIds.has(id)) {
+          this.deletedResponseIds.add(id);
+          added = true;
+        }
+      }
+    }
+    if (Array.isArray(input.userKeys)) {
+      for (const key of input.userKeys) {
+        if (key && !this.deletedUserKeys.has(key)) {
+          this.deletedUserKeys.add(key);
+          added = true;
+        }
+      }
+    }
+    if (added) {
+      this.persistTombstones();
+    }
+    this.pruneAllLocalCachesByTombstones();
+  }
+
+  async syncTombstonesFromServer(force = false): Promise<void> {
+    const now = Date.now();
+    if (!force && now - this.lastTombstoneSyncTs < 2500) return;
+    try {
+      const headers = await getAuthHeaders();
+      if (!headers['Authorization'] && !headers['x-admin-token']) return;
+      this.lastTombstoneSyncTs = now;
+      const res = await fetch('/api/workspace/tombstones', { headers, credentials: 'include' });
+      if (!res.ok) return;
+      const data = await res.json();
+      this.recordTombstones({
+        formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+        responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
+        userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+      });
+    } catch {
+      // non-blocking
     }
   }
 
@@ -662,16 +846,28 @@ class DatabaseService {
     try {
       const headers = await getAuthHeaders();
       if (!headers['Authorization'] && !headers['x-admin-token']) return;
-      const forms = this.getScopedForms(ownerId);
-      const responses = this.getScopedResponses(ownerId);
+      await this.syncTombstonesFromServer(false);
+      const forms = this.getScopedForms(ownerId).filter((f) => f?.id && !this.deletedFormIds.has(f.id));
+      const responses = this.getScopedResponses(ownerId).filter(
+        (r) => r?.id && !this.deletedResponseIds.has(r.id) && !(r.formId && this.deletedFormIds.has(r.formId))
+      );
       if (forms.length === 0 && responses.length === 0) return;
 
-      await fetch('/api/workspace/sync-snapshot', {
+      const res = await fetch('/api/workspace/sync-snapshot', {
         method: 'POST',
         headers,
         credentials: 'include',
         body: JSON.stringify({ forms, responses }),
       });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data?.deletedFormIds || data?.deletedResponseIds) {
+          this.recordTombstones({
+            formIds: Array.isArray(data.deletedFormIds) ? data.deletedFormIds : [],
+            responseIds: Array.isArray(data.deletedResponseIds) ? data.deletedResponseIds : [],
+          });
+        }
+      }
     } catch {
       // non-blocking snapshot mirror
     }
@@ -735,8 +931,11 @@ class DatabaseService {
     }
 
     const inFlight = this.pendingUserSync.get(firebaseUser.uid);
-    if (inFlight && !displayNameOverride?.trim() && !options?.isLoginEvent && !options?.syncCredential) {
-      return inFlight;
+    if (inFlight) {
+      if (!displayNameOverride?.trim() && !options?.isLoginEvent && !options?.syncCredential) {
+        return inFlight;
+      }
+      await inFlight.catch(() => {});
     }
 
     const runSync = async (): Promise<UserAccount> => {
@@ -747,7 +946,6 @@ class DatabaseService {
       const hasEmailPass = providers.some((p: string) => p.includes('password')) || options?.provider === 'email';
       const authProvider: 'google' | 'email' | 'google+email' =
         hasGoogle && hasEmailPass ? 'google+email' : hasGoogle ? 'google' : 'email';
-      const emailVerified = Boolean(firebaseUser?.emailVerified);
       const hasPassword = Boolean(hasEmailPass || firebaseUser?.hasPassword);
       const credentialLabel =
         authProvider === 'google+email'
@@ -762,6 +960,10 @@ class DatabaseService {
         isLoginEvent: options?.isLoginEvent,
         syncCredential: options?.syncCredential,
       });
+      const emailVerified =
+        serverSynced?.emailVerificationOverriddenByAdmin
+          ? Boolean(serverSynced.emailVerified)
+          : Boolean(serverSynced?.emailVerified ?? true);
 
       const ref = doc(db, 'users', firebaseUser.uid);
       const now = new Date().toISOString();
@@ -800,8 +1002,10 @@ class DatabaseService {
               ? effectiveOverride
               : existing.organizationName,
           authProvider: mergedProvider,
-          emailVerified: Boolean(existing.emailVerified || emailVerified),
-          hasPassword: Boolean(existing.hasPassword || hasPassword),
+          emailVerified: serverSynced?.emailVerificationOverriddenByAdmin
+            ? Boolean(serverSynced.emailVerified)
+            : Boolean(existing.emailVerified || emailVerified || true),
+          hasPassword: Boolean(existing.hasPassword || hasPassword || serverSynced?.hasPassword),
           credentialLabel: serverSynced?.credentialLabel || credentialLabel,
           lastLogin: now,
           updatedAt: now,
@@ -843,7 +1047,9 @@ class DatabaseService {
         status: serverSynced?.status || 'active',
         role: isUniversal ? 'universal_admin' : 'user',
         authProvider: serverSynced?.authProvider || authProvider,
-        emailVerified: Boolean(serverSynced?.emailVerified || emailVerified),
+        emailVerified: serverSynced?.emailVerificationOverriddenByAdmin
+          ? Boolean(serverSynced.emailVerified)
+          : Boolean(serverSynced?.emailVerified ?? true),
         hasPassword: Boolean(serverSynced?.hasPassword || hasPassword),
         credentialLabel: serverSynced?.credentialLabel || credentialLabel,
         loginCount: serverSynced?.loginCount || 1,
@@ -1022,6 +1228,7 @@ class DatabaseService {
     let activities: ActivityLogEntry[] = [];
     let visits: WebsiteVisitEntry[] = [];
     let iamAvailable = false;
+    let serverOverviewSucceeded = false;
 
     // 1. Fetch unified cross-tenant snapshot from Universal Admin backend
     try {
@@ -1029,21 +1236,40 @@ class DatabaseService {
       const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
+        serverOverviewSucceeded = true;
         iamAvailable = Boolean(data?.iamAvailable);
+        this.recordTombstones({
+          formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+          responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
+          userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+        });
+
         if (Array.isArray(data?.users)) {
           data.users.forEach((u: UserAccount) => {
             const key = (u.email || u.uid || '').toLowerCase();
-            if (key) userMap.set(key, u);
+            if (key && !this.deletedUserKeys.has(u.uid) && !this.deletedUserKeys.has(`email:${key}`)) {
+              userMap.set(key, u);
+            }
           });
         }
         if (Array.isArray(data?.forms)) {
           data.forms.forEach((f: EventForm) => {
-            if (f?.id) formMap.set(f.id, f);
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+              formMap.set(f.id, f);
+            }
           });
         }
         if (Array.isArray(data?.responses)) {
           data.responses.forEach((r: FormResponse) => {
-            if (r?.id) responseMap.set(r.id, r);
+            if (
+              r?.id &&
+              !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
+              !FAKE_SEED_FORM_IDS.has(r.formId) &&
+              !this.deletedResponseIds.has(r.id) &&
+              !this.deletedFormIds.has(r.formId)
+            ) {
+              responseMap.set(r.id, r);
+            }
           });
         }
         if (Array.isArray(data?.activities)) {
@@ -1057,7 +1283,7 @@ class DatabaseService {
       // fall through to Firestore + local merge
     }
 
-    // 2. Merge Firestore records when available (strictly respecting timestamps and removals)
+    // 2. Merge Firestore records when available (strictly respecting timestamps and tombstones)
     try {
       const [usersSnap, smtpSnap] = await Promise.all([
         getDocs(collection(db, 'users')),
@@ -1081,6 +1307,9 @@ class DatabaseService {
         const data = d.data() as UserAccount;
         const uid = data.uid || d.id;
         const key = (data.email || uid).toLowerCase();
+        if (this.deletedUserKeys.has(uid) || this.deletedUserKeys.has(`email:${key}`)) {
+          return;
+        }
         const prev = userMap.get(key);
         const prevMs = prev?.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
         const dataMs = data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
@@ -1111,6 +1340,10 @@ class DatabaseService {
           }
         }
 
+        const resolvedVerified = prev?.emailVerificationOverriddenByAdmin
+          ? Boolean(prev.emailVerified)
+          : Boolean(prev?.emailVerified ?? data.emailVerified ?? true);
+
         userMap.set(key, {
           ...prev,
           ...data,
@@ -1119,7 +1352,8 @@ class DatabaseService {
           displayName: data.displayName || prev?.displayName || 'Workspace User',
           status: data.status || prev?.status || 'active',
           authProvider: prev?.authProvider || data.authProvider || 'email',
-          emailVerified: Boolean(prev?.emailVerified || data.emailVerified),
+          emailVerified: resolvedVerified,
+          emailVerificationOverriddenByAdmin: prev?.emailVerificationOverriddenByAdmin,
           hasPassword: Boolean(prev?.hasPassword || data.hasPassword),
           credentialLabel: prev?.credentialLabel || data.credentialLabel,
           smtpConfigured: resolvedSmtpConfigured,
@@ -1134,24 +1368,35 @@ class DatabaseService {
       // ignore if Firebase IAM / client session not linked
     }
 
-    try {
-      const realForms = await this.getForms(undefined);
-      realForms.forEach((f) => {
-        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) formMap.set(f.id, f);
-      });
-    } catch {
-      // ignore
-    }
+    // Only query Firestore forms/responses additionally when server overview wasn't authoritative or to pick up uncached Firestore items (never tombstoned items)
+    if (!serverOverviewSucceeded || auth.currentUser) {
+      try {
+        const realForms = await this.getForms(undefined);
+        realForms.forEach((f) => {
+          if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+            formMap.set(f.id, f);
+          }
+        });
+      } catch {
+        // ignore
+      }
 
-    try {
-      const realResponses = await this.getResponses(undefined, undefined);
-      realResponses.forEach((r) => {
-        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
-          responseMap.set(r.id, r);
-        }
-      });
-    } catch {
-      // ignore
+      try {
+        const realResponses = await this.getResponses(undefined, undefined);
+        realResponses.forEach((r) => {
+          if (
+            r?.id &&
+            !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
+            !FAKE_SEED_FORM_IDS.has(r.formId) &&
+            !this.deletedResponseIds.has(r.id) &&
+            !this.deletedFormIds.has(r.formId)
+          ) {
+            responseMap.set(r.id, r);
+          }
+        });
+      } catch {
+        // ignore
+      }
     }
 
     // Ensure Universal Admin account metadata appears cleanly
@@ -1171,16 +1416,25 @@ class DatabaseService {
       });
     }
 
-    const allForms = Array.from(formMap.values()).sort(
-      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-    );
-    const allResponses = Array.from(responseMap.values()).sort(
-      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-    );
+    const allResponses = Array.from(responseMap.values())
+      .filter((r) => r?.id && !this.deletedResponseIds.has(r.id) && !this.deletedFormIds.has(r.formId))
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    const liveCountsByForm = new Map<string, number>();
+    allResponses.forEach((r) => {
+      if (r.formId) liveCountsByForm.set(r.formId, (liveCountsByForm.get(r.formId) || 0) + 1);
+    });
+
+    const allForms = Array.from(formMap.values())
+      .filter((f) => f?.id && !this.deletedFormIds.has(f.id))
+      .map((f) => ({ ...f, responseCount: liveCountsByForm.get(f.id) ?? 0 }))
+      .sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
+      );
 
     allForms.forEach((f) => {
       const email = (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).toLowerCase();
-      if (!userMap.has(email)) {
+      if (!userMap.has(email) && !this.deletedUserKeys.has(`email:${email}`)) {
         userMap.set(email, {
           uid: f.ownerId || `user-${email}`,
           email: f.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
@@ -1188,7 +1442,7 @@ class DatabaseService {
           status: 'active',
           role: email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
           authProvider: 'email',
-          emailVerified: false,
+          emailVerified: true,
           hasPassword: true,
           credentialLabel: 'Creator Workspace Account',
           createdAt: f.createdAt || new Date().toISOString(),
@@ -1284,12 +1538,15 @@ class DatabaseService {
   }
 
   async deleteUserAccountWorkspace(user: UserAccount): Promise<void> {
-    // 1. Delete via server API (clears SMTP vault + Auth + Firestore if IAM permits)
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    // 1. Delete via server API (clears SMTP vault + forms/responses + tombstones + Auth/Firestore if IAM permits)
     try {
       const headers = await getAuthHeaders();
-      await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}`, {
+      const qs = cleanEmail ? `?email=${encodeURIComponent(cleanEmail)}` : '';
+      await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}${qs}`, {
         method: 'DELETE',
         headers,
+        credentials: 'include',
       });
     } catch {
       // continue with client SDK cleanup
@@ -1298,11 +1555,15 @@ class DatabaseService {
     // 2. Delete user forms, responses, and settings via client SDK
     const allForms = await this.getForms();
     const userForms = allForms.filter(
-      (f) => f.ownerId === user.uid || (user.email && f.ownerEmail?.toLowerCase() === user.email.toLowerCase())
+      (f) => f.ownerId === user.uid || (cleanEmail && f.ownerEmail?.toLowerCase() === cleanEmail)
     );
     for (const f of userForms) {
-      await this.deleteForm(f.id, true);
+      await this.deleteForm(f.id, true, user.uid);
     }
+
+    this.recordTombstones({
+      userKeys: [user.uid, ...(cleanEmail ? [`email:${cleanEmail}`] : [])],
+    });
 
     const allLogs = await this.getEmailLogs();
     const userLogs = allLogs.filter((l) => l.ownerId === user.uid);
@@ -1310,6 +1571,7 @@ class DatabaseService {
       await deleteDoc(doc(db, 'email_logs', log.id)).catch(() => {});
     }
 
+    await deleteDoc(doc(db, 'smtp_configs', user.uid)).catch(() => {});
     await deleteDoc(doc(db, 'settings', `site_${user.uid}`)).catch(() => {});
     await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
   }
@@ -1634,17 +1896,27 @@ class DatabaseService {
 
   async getForms(ownerId?: string): Promise<EventForm[]> {
     const mergedMap = new Map<string, EventForm>();
+    await this.syncTombstonesFromServer(false);
+    let serverOverviewSucceeded = false;
 
     // In Universal Admin scope (!ownerId), merge cross-tenant server forms too
-    if (!ownerId && adminMemoryToken) {
+    if (!ownerId && getAdminMemoryToken()) {
       try {
         const headers = await getAuthHeaders();
         const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
         if (res.ok) {
           const data = await res.json();
+          serverOverviewSucceeded = true;
+          this.recordTombstones({
+            formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+            responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
+            userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+          });
           if (Array.isArray(data?.forms)) {
             data.forms.forEach((f: EventForm) => {
-              if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+              if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+                mergedMap.set(f.id, f);
+              }
             });
           }
         }
@@ -1662,7 +1934,9 @@ class DatabaseService {
           const snap = await getDocs(q);
           snap.docs.forEach((d) => {
             const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+              mergedMap.set(f.id, f);
+            }
           });
           fullQuerySucceeded = true;
         } catch (err) {
@@ -1675,7 +1949,9 @@ class DatabaseService {
           const snap = await getDocs(collection(db, 'forms'));
           snap.docs.forEach((d) => {
             const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+              mergedMap.set(f.id, f);
+            }
           });
           fullQuerySucceeded = true;
         } catch (err) {
@@ -1690,19 +1966,21 @@ class DatabaseService {
           const pubSnap = await getDocs(pubQ);
           pubSnap.docs.forEach((d) => {
             const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+              mergedMap.set(f.id, f);
+            }
           });
         } catch (err) {
           console.warn('Published forms query notice:', err);
         }
 
-        // Explicitly verify real Worship Encounter 2026 (event-5917) is included
-        if (!mergedMap.has(REAL_WORSHIP_ENCOUNTER_FORM_ID)) {
+        // Explicitly verify real Worship Encounter 2026 (event-5917) is included if not deleted
+        if (!mergedMap.has(REAL_WORSHIP_ENCOUNTER_FORM_ID) && !this.deletedFormIds.has(REAL_WORSHIP_ENCOUNTER_FORM_ID)) {
           try {
             const weSnap = await getDoc(doc(db, 'forms', REAL_WORSHIP_ENCOUNTER_FORM_ID));
             if (weSnap.exists()) {
               const weForm = weSnap.data() as EventForm;
-              if (weForm?.id && !FAKE_SEED_FORM_IDS.has(weForm.id)) {
+              if (weForm?.id && !FAKE_SEED_FORM_IDS.has(weForm.id) && !this.deletedFormIds.has(weForm.id)) {
                 mergedMap.set(weForm.id, weForm);
               }
             }
@@ -1713,11 +1991,13 @@ class DatabaseService {
       }
     }
 
-    this.getScopedForms(ownerId).forEach((f) => {
-      if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !mergedMap.has(f.id)) {
-        mergedMap.set(f.id, f);
-      }
-    });
+    if (!serverOverviewSucceeded) {
+      this.getScopedForms(ownerId).forEach((f) => {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id) && !mergedMap.has(f.id)) {
+          mergedMap.set(f.id, f);
+        }
+      });
+    }
 
     const sorted = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime()
@@ -1876,35 +2156,62 @@ class DatabaseService {
   }
 
   async deleteForm(formId: string, deleteResponsesToo: boolean = true, ownerId?: string): Promise<boolean> {
-    const scopeList = this.getScopedForms(ownerId).filter((f) => f.id !== formId);
-    this.setScopedForms(scopeList, ownerId);
+    const cachedResp = [
+      ...this.getScopedResponses(ownerId),
+      ...this.getScopedResponses(undefined),
+    ].filter((r) => r.formId === formId);
 
-    if (deleteResponsesToo) {
-      const currentResp = this.getScopedResponses(ownerId);
-      const toDelete = currentResp.filter((r) => r.formId === formId);
-      this.setScopedResponses(
-        currentResp.filter((r) => r.formId !== formId),
-        ownerId
-      );
+    const responseTargets = new Map<string, FormResponse>();
+    cachedResp.forEach((r) => {
+      if (r?.id) responseTargets.set(r.id, r);
+    });
 
-      for (const r of toDelete) {
-        deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
-        deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
-        if (r.reference) {
-          deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
-        }
+    if (deleteResponsesToo && auth.currentUser) {
+      try {
+        const respQ = ownerId
+          ? query(collection(db, 'responses'), where('formId', '==', formId), where('ownerId', '==', ownerId))
+          : query(collection(db, 'responses'), where('formId', '==', formId));
+        const snap = await getDocs(respQ);
+        snap.docs.forEach((d) => {
+          const data = d.data() as FormResponse;
+          if (data?.id || d.id) {
+            responseTargets.set(data.id || d.id, { ...data, id: data.id || d.id });
+          }
+        });
+      } catch {
+        // non-blocking
       }
     }
 
-    getAuthHeaders()
-      .then((headers) =>
-        fetch(`/api/workspace/forms/${encodeURIComponent(formId)}?deleteResponses=${deleteResponsesToo}`, {
-          method: 'DELETE',
-          headers,
-          credentials: 'include',
+    const deletedRespIds = deleteResponsesToo ? Array.from(responseTargets.keys()) : [];
+    this.recordTombstones({
+      formIds: [formId],
+      responseIds: deletedRespIds,
+    });
+
+    if (deleteResponsesToo) {
+      await Promise.allSettled(
+        Array.from(responseTargets.values()).map(async (r) => {
+          await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+          await deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
+          if (r.reference) {
+            await deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+          }
         })
-      )
-      .catch(() => {});
+      );
+    }
+
+    try {
+      const headers = await getAuthHeaders();
+      await fetch(`/api/workspace/forms/${encodeURIComponent(formId)}?deleteResponses=${deleteResponsesToo}`, {
+        method: 'DELETE',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ responseIds: deletedRespIds }),
+      });
+    } catch {
+      // non-blocking
+    }
 
     try {
       await deleteDoc(doc(db, 'forms', formId));
@@ -1978,19 +2285,33 @@ class DatabaseService {
     const mergedMap = new Map<string, FormResponse>();
     let hadPermissionError = false;
     let topLevelSucceeded = false;
+    let serverOverviewSucceeded = false;
+    await this.syncTombstonesFromServer(false);
 
     const addResponse = (r: FormResponse) => {
-      if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+      if (
+        r?.id &&
+        !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
+        !FAKE_SEED_FORM_IDS.has(r.formId) &&
+        !this.deletedResponseIds.has(r.id) &&
+        !this.deletedFormIds.has(r.formId)
+      ) {
         mergedMap.set(r.id, r);
       }
     };
 
-    if (!ownerId && adminMemoryToken) {
+    if (!ownerId && getAdminMemoryToken()) {
       try {
         const headers = await getAuthHeaders();
         const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
         if (res.ok) {
           const data = await res.json();
+          serverOverviewSucceeded = true;
+          this.recordTombstones({
+            formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+            responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
+            userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+          });
           if (Array.isArray(data?.responses)) {
             data.responses.forEach((r: FormResponse) => addResponse(r));
           }
@@ -2032,7 +2353,9 @@ class DatabaseService {
                 ...this.getScopedForms(ownerId).map((f) => f.id),
                 REAL_WORSHIP_ENCOUNTER_FORM_ID,
               ])
-            ).slice(0, 20);
+            )
+              .filter((id) => !this.deletedFormIds.has(id))
+              .slice(0, 20);
 
       await Promise.all(
         targetSubFormIds.map(async (fid) => {
@@ -2057,12 +2380,19 @@ class DatabaseService {
     const existingCached = this.getScopedResponses(ownerId);
     if (formId && formId !== 'all') {
       // Merge existing cached items from OTHER forms so we don't wipe the full cache
-      const otherFormsResponses = existingCached.filter((r) => r.formId !== formId);
-      existingCached
-        .filter((r) => r.formId === formId)
-        .forEach((r) => {
-          if (r?.id && !mergedMap.has(r.id)) mergedMap.set(r.id, r);
-        });
+      const otherFormsResponses = existingCached.filter(
+        (r) =>
+          r.formId !== formId &&
+          !this.deletedResponseIds.has(r.id) &&
+          !this.deletedFormIds.has(r.formId)
+      );
+      if (!serverOverviewSucceeded) {
+        existingCached
+          .filter((r) => r.formId === formId)
+          .forEach((r) => {
+            if (r?.id && !mergedMap.has(r.id)) addResponse(r);
+          });
+      }
       const combined = [...Array.from(mergedMap.values()), ...otherFormsResponses].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
@@ -2070,9 +2400,11 @@ class DatabaseService {
       return combined.filter((r) => r.formId === formId);
     }
 
-    existingCached.forEach((r) => {
-      if (r?.id && !mergedMap.has(r.id)) addResponse(r);
-    });
+    if (!serverOverviewSucceeded) {
+      existingCached.forEach((r) => {
+        if (r?.id && !mergedMap.has(r.id)) addResponse(r);
+      });
+    }
     const sorted = Array.from(mergedMap.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -2080,13 +2412,39 @@ class DatabaseService {
     return sorted;
   }
 
-  async deleteResponse(responseId: string, ownerId?: string): Promise<boolean> {
-    const current = this.getScopedResponses(ownerId);
-    const target = current.find((r) => r.id === responseId);
-    this.setScopedResponses(
-      current.filter((r) => r.id !== responseId),
-      ownerId
-    );
+  async deleteResponse(
+    responseId: string,
+    ownerId?: string,
+    extraContext?: { parentReference?: string }
+  ): Promise<boolean> {
+    const target =
+      this.getScopedResponses(ownerId).find((r) => r.id === responseId) ||
+      this.getScopedResponses(undefined).find((r) => r.id === responseId) ||
+      null;
+
+    this.recordTombstones({ responseIds: [responseId] });
+
+    try {
+      const headers = await getAuthHeaders();
+      if (headers['Authorization'] || headers['x-admin-token']) {
+        await fetch(`/api/workspace/responses/${encodeURIComponent(responseId)}`, {
+          method: 'DELETE',
+          headers,
+          credentials: 'include',
+        });
+      } else if (extraContext?.parentReference) {
+        await fetch(`/api/public/responses/${encodeURIComponent(responseId)}/delete`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'EventForm-Client',
+          },
+          body: JSON.stringify({ parentReference: extraContext.parentReference }),
+        });
+      }
+    } catch {
+      // non-blocking
+    }
 
     try {
       await deleteDoc(doc(db, 'responses', responseId));
@@ -2104,35 +2462,89 @@ class DatabaseService {
   }
 
   async deleteResponsesForForm(formId: string, ownerId?: string): Promise<number> {
-    const current = this.getScopedResponses(ownerId);
-    const toDelete = current.filter((r) => r.formId === formId);
-    this.setScopedResponses(
-      current.filter((r) => r.formId !== formId),
-      ownerId
-    );
+    const cachedList = [
+      ...this.getScopedResponses(ownerId),
+      ...this.getScopedResponses(undefined),
+    ].filter((r) => r.formId === formId);
+    const targetMap = new Map<string, FormResponse>();
+    cachedList.forEach((r) => r?.id && targetMap.set(r.id, r));
 
-    for (const r of toDelete) {
-      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
-      deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
-      if (r.reference) {
-        deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+    if (auth.currentUser) {
+      try {
+        const q = ownerId
+          ? query(collection(db, 'responses'), where('formId', '==', formId), where('ownerId', '==', ownerId))
+          : query(collection(db, 'responses'), where('formId', '==', formId));
+        const snap = await getDocs(q);
+        snap.docs.forEach((d) => {
+          const data = d.data() as FormResponse;
+          targetMap.set(data.id || d.id, { ...data, id: data.id || d.id });
+        });
+      } catch {
+        // non-blocking
       }
     }
+
+    const toDelete = Array.from(targetMap.values());
+    const responseIds = toDelete.map((r) => r.id);
+    this.recordTombstones({ responseIds });
+
+    try {
+      const headers = await getAuthHeaders();
+      if (headers['Authorization'] || headers['x-admin-token']) {
+        await fetch('/api/workspace/responses/bulk-delete', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ formId, responseIds, ownerId }),
+        });
+      }
+    } catch {
+      // non-blocking
+    }
+
+    await Promise.allSettled(
+      toDelete.map(async (r) => {
+        await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+        await deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
+        if (r.reference) {
+          await deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+        }
+      })
+    );
     return toDelete.length;
   }
 
   async clearAllResponses(ownerId?: string): Promise<number> {
     const all = await this.getResponses(undefined, ownerId);
+    const responseIds = all.map((r) => r.id);
+    this.recordTombstones({ responseIds });
     this.setScopedResponses([], ownerId);
-    for (const r of all) {
-      deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
-      if (r.formId) {
-        deleteDoc(doc(db, 'forms', r.formId, 'responses', r.id)).catch(() => {});
+
+    try {
+      const headers = await getAuthHeaders();
+      if (headers['Authorization'] || headers['x-admin-token']) {
+        await fetch('/api/workspace/responses/bulk-delete', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ deleteAll: true, responseIds, ownerId }),
+        });
       }
-      if (r.reference) {
-        deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
-      }
+    } catch {
+      // non-blocking
     }
+
+    await Promise.allSettled(
+      all.map(async (r) => {
+        await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+        if (r.formId) {
+          await deleteDoc(doc(db, 'forms', r.formId, 'responses', r.id)).catch(() => {});
+        }
+        if (r.reference) {
+          await deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+        }
+      })
+    );
     return all.length;
   }
 
@@ -3061,14 +3473,7 @@ class DatabaseService {
   async getUserCredentialsForAdmin(
     uid: string,
     email?: string
-  ): Promise<{
-    uid: string;
-    email?: string;
-    hasPassword: boolean;
-    password: string | null;
-    authProvider?: string;
-    credentialLabel?: string;
-  }> {
+  ): Promise<AdminUserCredentialsBundle> {
     const headers = await getAuthHeaders();
     const qs = email ? `?email=${encodeURIComponent(email)}` : '';
     const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/credentials${qs}`, {
@@ -3077,7 +3482,36 @@ class DatabaseService {
     });
     const data = await parseApiJson(res);
     if (!res.ok || !data?.success) {
-      throw new Error(data?.message || data?.error || 'Unable to inspect user credentials.');
+      const err: any = new Error(data?.message || data?.error || 'Unable to inspect user credentials.');
+      err.status = res.status;
+      throw err;
+    }
+    return data as AdminUserCredentialsBundle;
+  }
+
+  async setUserVerificationByAdmin(
+    uid: string,
+    emailVerified: boolean,
+    email?: string,
+    displayName?: string
+  ): Promise<{ success: boolean; uid: string; emailVerified: boolean; message?: string }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/verify`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ emailVerified, email, displayName }),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.message || data?.error || 'Unable to update verification status.');
+    }
+    if (auth.currentUser) {
+      await setDoc(
+        doc(db, 'users', data.uid || uid),
+        cleanForFirestore({ emailVerified, updatedAt: new Date().toISOString() }),
+        { merge: true }
+      ).catch(() => {});
     }
     return data;
   }
@@ -3126,10 +3560,12 @@ class DatabaseService {
       if (isDisposed) return;
       const mergedMap = new Map<string, EventForm>();
       incomingForms.forEach((f) => {
-        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id)) mergedMap.set(f.id, f);
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+          mergedMap.set(f.id, f);
+        }
       });
       this.getScopedForms(ownerId).forEach((f) => {
-        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !mergedMap.has(f.id)) {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id) && !mergedMap.has(f.id)) {
           mergedMap.set(f.id, f);
         }
       });
@@ -3230,16 +3666,19 @@ class DatabaseService {
     const mergeAndEmit = (incoming: FormResponse[]) => {
       if (isDisposed) return;
       const mergedMap = new Map<string, FormResponse>();
-      this.getScopedResponses(ownerId).forEach((r) => {
-        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
+      const addValid = (r: FormResponse) => {
+        if (
+          r?.id &&
+          !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
+          !FAKE_SEED_FORM_IDS.has(r.formId) &&
+          !this.deletedResponseIds.has(r.id) &&
+          !this.deletedFormIds.has(r.formId)
+        ) {
           mergedMap.set(r.id, r);
         }
-      });
-      incoming.forEach((r) => {
-        if (r?.id && !FAKE_SEED_RESPONSE_IDS.has(r.id) && !FAKE_SEED_FORM_IDS.has(r.formId)) {
-          mergedMap.set(r.id, r);
-        }
-      });
+      };
+      this.getScopedResponses(ownerId).forEach(addValid);
+      incoming.forEach(addValid);
       const sorted = Array.from(mergedMap.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );

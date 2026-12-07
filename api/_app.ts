@@ -968,7 +968,12 @@ function parseCookies(req: express.Request): Record<string, string> {
 }
 
 function setPartitionedCookie(res: express.Response, name: string, value: string, maxAgeSeconds: number) {
-  const serialized = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  const reqObj = (res as any).req as express.Request | undefined;
+  const protoHeader = String(reqObj?.headers?.['x-forwarded-proto'] || reqObj?.protocol || '').toLowerCase();
+  const isHttps = Boolean(reqObj?.secure || protoHeader.includes('https'));
+  const serialized = isHttps
+    ? `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`
+    : `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax`;
   const existing = res.getHeader('Set-Cookie');
   if (!existing) {
     res.setHeader('Set-Cookie', [serialized]);
@@ -1693,10 +1698,13 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.get('/api/admin/session', async (req, res) => {
     const caller = await verifyCaller(req);
     if (caller?.isUniversalAdmin) {
+      const refreshedToken = signAdminSessionToken();
+      setPartitionedCookie(res, 'ef_admin_session', refreshedToken, 12 * 60 * 60);
       return res.status(200).json({
         success: true,
         authenticated: true,
         email: UNIVERSAL_ADMIN_EMAIL,
+        adminToken: refreshedToken,
       });
     }
     return res.status(200).json({
@@ -1968,7 +1976,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   // 3.5 Server-Verified User Authentication & Activity Sync (Email + Google)
-  app.post('/api/auth/signup', adminRateLimit, (req, res) => {
+  app.post('/api/auth/signup', adminRateLimit, async (req, res) => {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 160) : '';
@@ -1980,8 +1988,14 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(400).json({ success: false, code: 'auth/weak-password', message: 'Password must be at least 6 characters long.' });
     }
 
-    const existing = serverStore.findUserByEmail(rawEmail);
-    if (existing && existing.hasPassword) {
+    const fbCaller = await resolveVerifiedFirebaseHeader(req);
+    const verifiedFbUid =
+      fbCaller && (fbCaller.decoded.email || '').toLowerCase() === rawEmail ? fbCaller.decoded.uid : '';
+
+    const existing =
+      (verifiedFbUid ? serverStore.platformData.users[verifiedFbUid] : null) ||
+      serverStore.findUserByEmail(rawEmail);
+    if (existing && existing.hasPassword && !verifiedFbUid) {
       return res.status(409).json({
         success: false,
         code: 'auth/email-already-in-use',
@@ -1989,7 +2003,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const uid = existing?.uid || buildDeterministicUid('user', rawEmail);
+    const uid = verifiedFbUid || existing?.uid || buildDeterministicUid('user', rawEmail);
     const now = new Date().toISOString();
     const isUniversalEmail = rawEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
 
@@ -2001,7 +2015,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       status: 'active',
       role: isUniversalEmail ? 'universal_admin' : 'user',
       authProvider: 'email',
-      emailVerified: false,
+      emailVerified: true,
       passwordHash: hashSecretScrypt(password),
       passwordEncrypted: encryptSecret(password),
       hasPassword: true,
@@ -2151,6 +2165,9 @@ If the question is outside this knowledge base, respond politely and include [FA
     const now = new Date().toISOString();
     const isExplicitLogin = Boolean(req.body?.isLoginEvent);
     const isNewAccount = !existing;
+    const resolvedVerified = existing?.emailVerificationOverriddenByAdmin
+      ? Boolean(existing.emailVerified)
+      : Boolean(emailVerified || true);
 
     const incomingCredential =
       typeof req.body?.syncCredential === 'string' &&
@@ -2171,14 +2188,16 @@ If the question is outside this knowledge base, respond politely and include [FA
       status: existing?.status || 'active',
       role: verifiedEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : (existing?.role || 'user'),
       authProvider,
-      emailVerified,
+      emailVerified: resolvedVerified,
       ...(incomingCredential
         ? {
             passwordHash: hashSecretScrypt(incomingCredential),
             passwordEncrypted: encryptSecret(incomingCredential),
           }
         : {}),
-      hasPassword: Boolean(incomingCredential || existing?.hasPassword || authProvider === 'email'),
+      hasPassword: Boolean(
+        incomingCredential || existing?.passwordHash || existing?.passwordEncrypted || existing?.hasPassword
+      ),
       credentialLabel: authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Password',
       lockEnabled: typeof req.body?.lockEnabled === 'boolean' ? req.body.lockEnabled : existing?.lockEnabled,
       loginCount: isExplicitLogin ? 1 : 0,
@@ -2310,11 +2329,17 @@ If the question is outside this knowledge base, respond politely and include [FA
       if (f?.ownerId === uid || (email && String(f?.ownerEmail || '').toLowerCase() === email)) {
         deletedFormIds.add(fId);
         delete serverStore.platformData.forms[fId];
+        serverStore.recordDeletedForm(fId);
       }
     }
     for (const [rId, r] of Object.entries(serverStore.platformData.responses || {})) {
-      if (r?.ownerId === uid || (r?.formId && deletedFormIds.has(r.formId))) {
+      if (
+        r?.ownerId === uid ||
+        (email && String(r?.ownerEmail || '').toLowerCase() === email) ||
+        (r?.formId && deletedFormIds.has(r.formId))
+      ) {
         delete serverStore.platformData.responses[rId];
+        serverStore.recordDeletedResponse(rId);
       }
     }
     for (const [qId, q] of Object.entries(serverStore.platformData.emailQueue || {})) {
@@ -2341,9 +2366,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       for (const [uKey, uVal] of Object.entries(serverStore.platformData.users || {})) {
         if (String(uVal?.email || '').toLowerCase() === email && uKey !== 'admin-1') {
           delete serverStore.platformData.users[uKey];
+          serverStore.recordDeletedUser(uKey, email);
         }
       }
     }
+    serverStore.recordDeletedUser(uid, email);
     serverStore.persistPlatformData();
 
     memorySmtpVault.delete(uid);
@@ -2469,7 +2496,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         status: 'active',
         role: 'user',
         authProvider: 'email',
-        emailVerified: false,
+        emailVerified: true,
         loginCount: 1,
         createdAt: now,
         lastLogin: now,
@@ -2525,25 +2552,165 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     const uid = String(req.params.uid || '').trim();
     const emailQuery = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-    const u = serverStore.platformData.users[uid] || (emailQuery ? serverStore.findUserByEmail(emailQuery) : null);
-    if (!u) {
-      return res.status(200).json({
-        success: true,
-        uid,
-        hasPassword: false,
-        password: null,
-        authProvider: 'unknown',
-      });
+    const u =
+      serverStore.platformData.users[uid] ||
+      (emailQuery ? serverStore.findUserByEmail(emailQuery) : null) ||
+      Object.values(serverStore.platformData.users).find((candidate) => candidate.uid === uid) ||
+      null;
+
+    const targetEmail = (u?.email || emailQuery || '').toLowerCase();
+    const isUniversalUser =
+      uid === 'admin-1' || u?.uid === 'admin-1' || targetEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+
+    // Resolve SMTP record from uid, matched user uid, admin-1, or matching SMTP email
+    let smtpRecord = await getOwnerSmtpRecord(
+      u?.uid || uid,
+      caller.firebaseIdToken,
+      isUniversalUser ? caller.firebaseUid || 'admin-1' : undefined
+    );
+    if (!smtpRecord && uid !== u?.uid) {
+      smtpRecord = await getOwnerSmtpRecord(uid, caller.firebaseIdToken);
     }
-    const decrypted = u.passwordEncrypted ? decryptSecret(u.passwordEncrypted) : '';
+    if (!smtpRecord) {
+      const candidateSmtpList = [
+        ...Object.values(serverStore.platformData.smtpConfigs || {}),
+        ...Array.from(memorySmtpVault.values()),
+      ] as StoredSmtpRecord[];
+      smtpRecord =
+        candidateSmtpList.find(
+          (cfg) =>
+            cfg &&
+            !wasSmtpRemovedAfter(cfg.ownerId, cfg.updatedAt) &&
+            (cfg.ownerId === uid ||
+              (u?.uid && cfg.ownerId === u.uid) ||
+              (targetEmail && String(cfg.user || '').trim().toLowerCase() === targetEmail))
+        ) || null;
+    }
+
+    const decryptedUserPass = u?.passwordEncrypted ? decryptSecret(u.passwordEncrypted) : '';
+    const decryptedSmtpPass = smtpRecord?.passEncrypted ? decryptSecret(smtpRecord.passEncrypted) : '';
+
     return res.status(200).json({
       success: true,
-      uid: u.uid,
-      email: u.email,
-      authProvider: u.authProvider,
-      credentialLabel: u.credentialLabel,
-      hasPassword: Boolean(u.hasPassword || u.passwordHash || decrypted),
-      password: decrypted || null,
+      uid: u?.uid || uid,
+      email: targetEmail || undefined,
+      authProvider: u?.authProvider || (isUniversalUser ? 'google+email' : 'email'),
+      emailVerified: u
+        ? u.emailVerificationOverriddenByAdmin
+          ? Boolean(u.emailVerified)
+          : true
+        : true,
+      credentialLabel: u?.credentialLabel || (isUniversalUser ? 'Server Passcode (App Lock)' : 'Encrypted Password'),
+      hasPassword: Boolean(u?.hasPassword || u?.passwordHash || decryptedUserPass),
+      password: decryptedUserPass || null,
+      lockEnabled: Boolean(u?.lockEnabled),
+      smtp: smtpRecord
+        ? {
+            configured: isSmtpRecordActive(smtpRecord),
+            enabled: Boolean(smtpRecord.enabled),
+            host: smtpRecord.host || '',
+            port: Number(smtpRecord.port) || 587,
+            user: smtpRecord.user || '',
+            password: decryptedSmtpPass || null,
+            fromName: smtpRecord.fromName || '',
+            fromEmail: smtpRecord.fromEmail || '',
+            updatedAt: smtpRecord.updatedAt || '',
+          }
+        : {
+            configured: false,
+            enabled: false,
+            host: '',
+            port: 587,
+            user: '',
+            password: null,
+            fromName: '',
+            fromEmail: '',
+          },
+    });
+  });
+
+  app.post('/api/admin/users/:uid/verify', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Universal Administrator authentication required.',
+      });
+    }
+
+    const uid = String(req.params.uid || '').trim();
+    const emailBody = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const emailVerified = req.body?.emailVerified !== false;
+    const existing =
+      serverStore.platformData.users[uid] || (emailBody ? serverStore.findUserByEmail(emailBody) : null);
+
+    if (!existing && !emailBody) {
+      return res.status(404).json({ success: false, message: 'User account record not found.' });
+    }
+
+    const now = new Date().toISOString();
+    const updated = serverStore.upsertUser({
+      ...(existing || {
+        uid,
+        email: emailBody,
+        displayName:
+          (typeof req.body?.displayName === 'string' && req.body.displayName.trim()) ||
+          emailBody.split('@')[0] ||
+          'Workspace User',
+        status: 'active',
+        role: 'user',
+        authProvider: 'email',
+        hasPassword: false,
+        credentialLabel: 'Verified Account',
+        loginCount: 1,
+        createdAt: now,
+        lastLogin: now,
+      }),
+      uid: existing?.uid || uid,
+      email: existing?.email || emailBody,
+      emailVerified,
+      emailVerificationOverriddenByAdmin: true,
+      updatedAt: now,
+    });
+
+    const { adminDb, adminAuth } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb
+          .collection('users')
+          .doc(updated.uid)
+          .set({ emailVerified, updatedAt: now }, { merge: true });
+      } catch {
+        // Starter Tier IAM fallback
+      }
+    }
+    if (adminAuth && updated.uid && !updated.uid.startsWith('admin-')) {
+      try {
+        await adminAuth.updateUser(updated.uid, { emailVerified });
+      } catch {
+        // Optional Firebase Auth IAM fallback
+      }
+    }
+
+    serverStore.recordActivity({
+      ownerId: updated.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: emailVerified ? 'USER_EMAIL_VERIFIED' : 'USER_EMAIL_UNVERIFIED',
+      category: 'security',
+      targetId: updated.uid,
+      details: `Universal Administrator marked ${updated.email} as ${emailVerified ? 'Verified' : 'Unverified'}.`,
+    });
+
+    return res.status(200).json({
+      success: true,
+      uid: updated.uid,
+      emailVerified: updated.emailVerified,
+      message: `${updated.email} marked as ${updated.emailVerified ? 'Verified' : 'Unverified'}.`,
     });
   });
 
@@ -2582,7 +2749,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         status: 'active',
         role: 'user',
         authProvider: 'email',
-        emailVerified: false,
+        emailVerified: true,
         loginCount: 0,
         createdAt: now,
         lastLogin: now,
@@ -2661,6 +2828,19 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
   });
 
+  app.get('/api/workspace/tombstones', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    return res.status(200).json({
+      success: true,
+      deletedFormIds: Object.keys(serverStore.platformData.deletedFormIds || {}),
+      deletedResponseIds: Object.keys(serverStore.platformData.deletedResponseIds || {}),
+      deletedUserIds: Object.keys(serverStore.platformData.deletedUserIds || {}),
+    });
+  });
+
   app.post('/api/workspace/sync-snapshot', async (req, res) => {
     const caller = await verifyCaller(req);
     if (!caller) {
@@ -2668,10 +2848,15 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     const forms = Array.isArray(req.body?.forms) ? req.body.forms : [];
     const responses = Array.isArray(req.body?.responses) ? req.body.responses : [];
+    const deletedFormIds = serverStore.platformData.deletedFormIds || {};
+    const deletedResponseIds = serverStore.platformData.deletedResponseIds || {};
     let changed = false;
 
     for (const f of forms) {
       if (f && typeof f.id === 'string' && (caller.isUniversalAdmin || f.ownerId === caller.uid)) {
+        if (deletedFormIds[f.id] || serverStore.isUserTombstoned(f.ownerId, f.ownerEmail, f.createdAt)) {
+          continue;
+        }
         if (!serverStore.platformData.forms[f.id]) {
           serverStore.platformData.forms[f.id] = f;
           changed = true;
@@ -2680,6 +2865,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     for (const r of responses) {
       if (r && typeof r.id === 'string' && (caller.isUniversalAdmin || r.ownerId === caller.uid)) {
+        if (
+          deletedResponseIds[r.id] ||
+          (r.formId && deletedFormIds[r.formId]) ||
+          serverStore.isUserTombstoned(r.ownerId, r.ownerEmail, r.createdAt)
+        ) {
+          continue;
+        }
         if (!serverStore.platformData.responses[r.id]) {
           serverStore.platformData.responses[r.id] = r;
           changed = true;
@@ -2689,7 +2881,11 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (changed) {
       serverStore.persistPlatformData();
     }
-    return res.status(200).json({ success: true });
+    return res.status(200).json({
+      success: true,
+      deletedFormIds: Object.keys(deletedFormIds),
+      deletedResponseIds: Object.keys(deletedResponseIds),
+    });
   });
 
   app.post('/api/workspace/forms', async (req, res) => {
@@ -2703,6 +2899,9 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
     if (!caller.isUniversalAdmin && form.ownerId && form.ownerId !== caller.uid) {
       return res.status(403).json({ success: false, error: 'Cross-account form modification is forbidden.' });
+    }
+    if (serverStore.platformData.deletedFormIds?.[form.id]) {
+      return res.status(410).json({ success: false, error: 'This form has already been deleted.' });
     }
     const existing = serverStore.platformData.forms[form.id];
     const safeForm = {
@@ -2737,28 +2936,70 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (existing && !caller.isUniversalAdmin && existing.ownerId !== caller.uid) {
       return res.status(403).json({ success: false, error: 'Cross-account form deletion is forbidden.' });
     }
+    if (!existing && !caller.isUniversalAdmin) {
+      const restFormMeta = await readPublicFormOwnerViaRest(formId).catch(() => null);
+      if (restFormMeta && restFormMeta.ownerId && restFormMeta.ownerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'Cross-account form deletion is forbidden.' });
+      }
+    }
+
+    const deleteResponses = req.query.deleteResponses !== 'false';
+    serverStore.recordDeletedForm(formId);
     if (existing) {
       delete serverStore.platformData.forms[formId];
-      if (req.query.deleteResponses !== 'false') {
-        for (const [rId, r] of Object.entries(serverStore.platformData.responses)) {
-          if (r?.formId === formId) {
-            delete serverStore.platformData.responses[rId];
+    }
+
+    if (deleteResponses) {
+      for (const [rId, r] of Object.entries(serverStore.platformData.responses)) {
+        if (r?.formId === formId) {
+          delete serverStore.platformData.responses[rId];
+          serverStore.recordDeletedResponse(rId);
+        }
+      }
+      if (Array.isArray(req.body?.responseIds)) {
+        for (const rawId of req.body.responseIds.slice(0, 1000)) {
+          if (typeof rawId === 'string' && rawId.trim()) {
+            const cleanId = rawId.trim();
+            delete serverStore.platformData.responses[cleanId];
+            serverStore.recordDeletedResponse(cleanId);
           }
         }
       }
-      serverStore.persistPlatformData();
-      serverStore.recordActivity({
-        ownerId: existing.ownerId,
-        actorUid: caller.uid,
-        actorEmail: caller.email,
-        actorName: caller.email,
-        action: 'FORM_DELETED',
-        category: 'form',
-        targetId: formId,
-        details: `Deleted event form "${existing.title || formId}".`,
-      });
     }
-    return res.status(200).json({ success: true });
+
+    serverStore.persistPlatformData();
+    serverStore.recordActivity({
+      ownerId: existing?.ownerId || caller.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: 'FORM_DELETED',
+      category: 'form',
+      targetId: formId,
+      details: `Deleted event form "${existing?.title || formId}"${deleteResponses ? ' and associated responses' : ''}.`,
+    });
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        if (deleteResponses) {
+          const respSnap = await adminDb.collection('responses').where('formId', '==', formId).get();
+          for (const rDoc of respSnap.docs) {
+            const rData = rDoc.data();
+            if (rData?.reference) {
+              await adminDb.collection('pass_lookups').doc(String(rData.reference).toUpperCase()).delete().catch(() => {});
+            }
+            await adminDb.collection('forms').doc(formId).collection('responses').doc(rDoc.id).delete().catch(() => {});
+            await rDoc.ref.delete().catch(() => {});
+          }
+        }
+        await adminDb.collection('forms').doc(formId).delete().catch(() => {});
+      } catch {
+        // Starter Tier IAM fallback handled by client Firestore SDK
+      }
+    }
+
+    return res.status(200).json({ success: true, formId });
   });
 
   app.post('/api/public/responses', adminRateLimit, async (req, res) => {
@@ -2827,21 +3068,238 @@ If the question is outside this knowledge base, respond politely and include [FA
     return res.status(200).json({ success: true });
   });
 
+  app.delete('/api/workspace/responses/:responseId', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const { responseId } = req.params;
+    const existing = serverStore.platformData.responses[responseId];
+    const parentForm = existing?.formId ? serverStore.platformData.forms[existing.formId] : null;
+    const resolvedOwner = existing?.ownerId || parentForm?.ownerId;
+    if (resolvedOwner && !caller.isUniversalAdmin && resolvedOwner !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account response deletion is forbidden.' });
+    }
+
+    if (existing) {
+      delete serverStore.platformData.responses[responseId];
+      if (parentForm) {
+        const remainingCount = Object.values(serverStore.platformData.responses).filter(
+          (r) => r?.formId === parentForm.id
+        ).length;
+        parentForm.responseCount = remainingCount;
+      }
+    }
+    serverStore.recordDeletedResponse(responseId);
+    serverStore.persistPlatformData();
+
+    serverStore.recordActivity({
+      ownerId: resolvedOwner || caller.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: 'RESPONSE_DELETED',
+      category: 'registration',
+      targetId: responseId,
+      details: `Deleted attendee registration${existing?.fullName ? ` for ${existing.fullName}` : ''} (${existing?.reference || responseId}).`,
+    });
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        if (existing?.formId) {
+          await adminDb.collection('forms').doc(existing.formId).collection('responses').doc(responseId).delete().catch(() => {});
+        }
+        if (existing?.reference) {
+          await adminDb.collection('pass_lookups').doc(String(existing.reference).toUpperCase()).delete().catch(() => {});
+        }
+        await adminDb.collection('responses').doc(responseId).delete().catch(() => {});
+      } catch {
+        // Starter Tier IAM fallback
+      }
+    }
+
+    return res.status(200).json({ success: true, responseId });
+  });
+
+  app.post('/api/workspace/responses/bulk-delete', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const formId = typeof req.body?.formId === 'string' ? req.body.formId.trim() : '';
+    const deleteAll = Boolean(req.body?.deleteAll);
+    const requestedOwnerId = typeof req.body?.ownerId === 'string' ? req.body.ownerId.trim() : '';
+    const responseIds = Array.isArray(req.body?.responseIds)
+      ? req.body.responseIds.filter((id: any) => typeof id === 'string' && id.trim())
+      : [];
+    const idSet = new Set<string>(responseIds);
+
+    if (formId) {
+      const formObj = serverStore.platformData.forms[formId];
+      if (formObj && !caller.isUniversalAdmin && formObj.ownerId !== caller.uid) {
+        return res.status(403).json({ success: false, error: 'Cross-account response deletion is forbidden.' });
+      }
+    }
+
+    const ownerFilter = caller.isUniversalAdmin ? requestedOwnerId : caller.uid;
+    const deletedIds: string[] = [];
+    const affectedFormIds = new Set<string>();
+    const refsToDelete: string[] = [];
+    const formRespPairs: Array<{ formId: string; id: string }> = [];
+
+    for (const [rId, r] of Object.entries(serverStore.platformData.responses || {})) {
+      if (!r) continue;
+      if (ownerFilter && r.ownerId !== ownerFilter) continue;
+      const matches =
+        deleteAll ||
+        (formId && r.formId === formId) ||
+        (idSet.size > 0 && idSet.has(rId));
+      if (!matches) continue;
+
+      delete serverStore.platformData.responses[rId];
+      serverStore.recordDeletedResponse(rId);
+      deletedIds.push(rId);
+      if (r.formId) {
+        affectedFormIds.add(r.formId);
+        formRespPairs.push({ formId: r.formId, id: rId });
+      }
+      if (r.reference) refsToDelete.push(String(r.reference).toUpperCase());
+    }
+
+    for (const extraId of idSet) {
+      serverStore.recordDeletedResponse(extraId);
+    }
+
+    for (const fId of affectedFormIds) {
+      const f = serverStore.platformData.forms[fId];
+      if (f) {
+        f.responseCount = Object.values(serverStore.platformData.responses).filter((r) => r?.formId === fId).length;
+      }
+    }
+
+    serverStore.persistPlatformData();
+    serverStore.recordActivity({
+      ownerId: ownerFilter || caller.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: 'RESPONSES_BULK_DELETED',
+      category: 'registration',
+      targetId: formId || 'all',
+      details: `Removed ${Math.max(deletedIds.length, idSet.size)} attendee registration record(s)${formId ? ` for form ${formId}` : ''}.`,
+    });
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        for (const rId of new Set([...deletedIds, ...idSet])) {
+          await adminDb.collection('responses').doc(rId).delete().catch(() => {});
+        }
+        for (const pair of formRespPairs) {
+          await adminDb.collection('forms').doc(pair.formId).collection('responses').doc(pair.id).delete().catch(() => {});
+        }
+        for (const ref of refsToDelete) {
+          await adminDb.collection('pass_lookups').doc(ref).delete().catch(() => {});
+        }
+      } catch {
+        // Starter Tier IAM fallback
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      deletedCount: Math.max(deletedIds.length, idSet.size),
+      deletedIds: Array.from(new Set([...deletedIds, ...idSet])),
+    });
+  });
+
+  app.post('/api/public/responses/:responseId/delete', async (req, res) => {
+    const { responseId } = req.params;
+    const parentRef = typeof req.body?.parentReference === 'string' ? req.body.parentReference.trim().toUpperCase() : '';
+    const existing = serverStore.platformData.responses[responseId];
+    if (!parentRef) {
+      return res.status(401).json({ success: false, error: 'Parent registration reference required.' });
+    }
+    if (existing) {
+      if (!existing.parent_registration_id || existing.parent_registration_id.toUpperCase() !== parentRef) {
+        return res.status(403).json({ success: false, error: 'You are not authorized to remove this registration.' });
+      }
+      delete serverStore.platformData.responses[responseId];
+      if (existing.formId && serverStore.platformData.forms[existing.formId]) {
+        serverStore.platformData.forms[existing.formId].responseCount = Object.values(
+          serverStore.platformData.responses
+        ).filter((r) => r?.formId === existing.formId).length;
+      }
+      serverStore.recordDeletedResponse(responseId);
+      serverStore.persistPlatformData();
+    }
+    return res.status(200).json({ success: true, responseId });
+  });
+
   // 4. Universal Admin Overall Manager & User Management APIs
   async function buildMergedAdminOverview(callerFirebaseIdToken?: string, callerFirebaseUid?: string) {
     const userMap = new Map<string, any>();
     const formMap = new Map<string, any>();
     const responseMap = new Map<string, any>();
+    const deletedFormIds = serverStore.platformData.deletedFormIds || {};
+    const deletedResponseIds = serverStore.platformData.deletedResponseIds || {};
+    const deletedUserIds = serverStore.platformData.deletedUserIds || {};
+
+    const putUser = (u: any) => {
+      if (!u) return;
+      const uid = String(u.uid || '').trim();
+      const email = String(u.email || '').trim().toLowerCase();
+      if (serverStore.isUserTombstoned(uid, email, u.createdAt)) return;
+      const key = email || uid;
+      if (!key) return;
+      const prev = userMap.get(key);
+      if (!prev) {
+        userMap.set(key, { ...u, uid: uid || prev?.uid });
+        return;
+      }
+      const prevMs = prev.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
+      const nextMs = u.updatedAt ? new Date(u.updatedAt).getTime() : 0;
+      const preferNewUid = uid && !uid.startsWith('user-') && String(prev.uid || '').startsWith('user-');
+      userMap.set(key, {
+        ...prev,
+        ...u,
+        uid: preferNewUid ? uid : prev.uid || uid,
+        email: email || prev.email,
+        emailVerified: prev.emailVerificationOverriddenByAdmin
+          ? Boolean(prev.emailVerified)
+          : u.emailVerificationOverriddenByAdmin
+          ? Boolean(u.emailVerified)
+          : true,
+        hasPassword: Boolean(prev.hasPassword || u.hasPassword || prev.passwordHash || u.passwordHash),
+        passwordHash: u.passwordHash || prev.passwordHash,
+        passwordEncrypted: u.passwordEncrypted || prev.passwordEncrypted,
+        updatedAt: nextMs > prevMs ? u.updatedAt : prev.updatedAt || u.updatedAt,
+      });
+    };
 
     // Start with server encrypted store records
     for (const u of Object.values(serverStore.platformData.users)) {
-      userMap.set(u.uid, { ...u });
+      putUser(u);
     }
     for (const f of Object.values(serverStore.platformData.forms)) {
-      if (f?.id) formMap.set(f.id, f);
+      if (
+        f?.id &&
+        !deletedFormIds[f.id] &&
+        !serverStore.isUserTombstoned(f.ownerId, f.ownerEmail, f.createdAt)
+      ) {
+        formMap.set(f.id, f);
+      }
     }
     for (const r of Object.values(serverStore.platformData.responses)) {
-      if (r?.id) responseMap.set(r.id, r);
+      if (
+        r?.id &&
+        !deletedResponseIds[r.id] &&
+        !(r.formId && deletedFormIds[r.formId]) &&
+        !serverStore.isUserTombstoned(r.ownerId, r.ownerEmail, r.createdAt)
+      ) {
+        responseMap.set(r.id, r);
+      }
     }
 
     let iamAvailable = false;
@@ -2857,16 +3315,30 @@ If the question is outside this knowledge base, respond politely and include [FA
         usersSnap.docs.forEach((d: any) => {
           const data = d.data();
           const uid = data.uid || d.id;
-          const prev = userMap.get(uid) || {};
-          userMap.set(uid, { ...prev, ...data, uid });
+          putUser({ ...data, uid });
         });
         formsSnap.docs.forEach((d: any) => {
           const data = d.data();
-          if (data?.id || d.id) formMap.set(data.id || d.id, data);
+          const fid = data?.id || d.id;
+          if (
+            fid &&
+            !deletedFormIds[fid] &&
+            !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
+          ) {
+            formMap.set(fid, data);
+          }
         });
         responsesSnap.docs.forEach((d: any) => {
           const data = d.data();
-          if (data?.id || d.id) responseMap.set(data.id || d.id, data);
+          const rid = data?.id || d.id;
+          if (
+            rid &&
+            !deletedResponseIds[rid] &&
+            !(data?.formId && deletedFormIds[data.formId]) &&
+            !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
+          ) {
+            responseMap.set(rid, data);
+          }
         });
       } catch {
         // Starter Tier IAM unavailable — encrypted server store + client Firestore remain authoritative
@@ -2878,30 +3350,28 @@ If the question is outside this knowledge base, respond politely and include [FA
         const authList = await adminAuth.listUsers(1000);
         iamAvailable = true;
         authList.users.forEach((au: any) => {
-          const prev = userMap.get(au.uid) || {};
           const providers = Array.isArray(au.providerData) ? au.providerData.map((p: any) => p.providerId) : [];
           const hasGoogle = providers.some((p: string) => p.includes('google'));
           const hasEmailPass = providers.some((p: string) => p.includes('password'));
           const authProvider = hasGoogle && hasEmailPass ? 'google+email' : hasGoogle ? 'google' : 'email';
-          userMap.set(au.uid, {
-            ...prev,
+          putUser({
             uid: au.uid,
-            email: (au.email || prev.email || '').toLowerCase(),
-            displayName: au.displayName || prev.displayName || (au.email ? au.email.split('@')[0] : 'Workspace User'),
-            photoURL: au.photoURL || prev.photoURL,
-            emailVerified: Boolean(au.emailVerified || prev.emailVerified),
-            authProvider: prev.authProvider || authProvider,
-            hasPassword: Boolean(hasEmailPass || prev.hasPassword),
+            email: (au.email || '').toLowerCase(),
+            displayName: au.displayName || (au.email ? au.email.split('@')[0] : 'Workspace User'),
+            photoURL: au.photoURL,
+            emailVerified: true,
+            authProvider,
+            hasPassword: Boolean(hasEmailPass),
             credentialLabel:
               authProvider === 'google+email'
                 ? 'Google OAuth + Password'
                 : authProvider === 'google'
                 ? 'Google OAuth 2.0 Verified'
                 : 'Firebase Email & Password',
-            status: au.disabled ? 'suspended' : (prev.status || 'active'),
-            role: (au.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : (prev.role || 'user'),
-            createdAt: prev.createdAt || au.metadata?.creationTime || new Date().toISOString(),
-            lastLogin: prev.lastLogin || au.metadata?.lastSignInTime || undefined,
+            status: au.disabled ? 'suspended' : 'active',
+            role: (au.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
+            createdAt: au.metadata?.creationTime || new Date().toISOString(),
+            lastLogin: au.metadata?.lastSignInTime || undefined,
           });
         });
       } catch {
@@ -2911,25 +3381,48 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     // Ensure any user with configured SMTP is included in userMap
     for (const [smtpUid, cfg] of Object.entries(serverStore.platformData.smtpConfigs || {})) {
-      if (!userMap.has(smtpUid) && cfg && cfg.user) {
-        userMap.set(smtpUid, {
-          uid: smtpUid,
-          email: cfg.user.toLowerCase(),
-          displayName: cfg.user.split('@')[0],
-          organizationName: 'Event Organizer',
-          status: 'active',
-          role: 'user',
-          authProvider: 'email',
-          emailVerified: true,
-          hasPassword: false,
-          credentialLabel: 'Configured SMTP Account',
-          smtpConfigured: isSmtpRecordActive(cfg),
-          smtpEmail: cfg.user,
-          createdAt: cfg.updatedAt || new Date().toISOString(),
-          updatedAt: cfg.updatedAt || new Date().toISOString(),
-        });
+      if (cfg && cfg.user && !serverStore.isUserTombstoned(smtpUid, cfg.user, cfg.updatedAt)) {
+        const emailLower = cfg.user.toLowerCase();
+        if (!userMap.has(emailLower)) {
+          putUser({
+            uid: smtpUid,
+            email: emailLower,
+            displayName: cfg.user.split('@')[0],
+            organizationName: 'Event Organizer',
+            status: 'active',
+            role: 'user',
+            authProvider: 'email',
+            emailVerified: true,
+            hasPassword: false,
+            credentialLabel: 'Configured SMTP Account',
+            smtpConfigured: isSmtpRecordActive(cfg),
+            smtpEmail: cfg.user,
+            createdAt: cfg.updatedAt || new Date().toISOString(),
+            updatedAt: cfg.updatedAt || new Date().toISOString(),
+          });
+        }
       }
     }
+
+    const responseCountsByForm = new Map<string, number>();
+    const responses = Array.from(responseMap.values())
+      .filter((r) => !(r?.formId && deletedFormIds[r.formId]))
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    for (const r of responses) {
+      if (r?.formId) {
+        responseCountsByForm.set(r.formId, (responseCountsByForm.get(r.formId) || 0) + 1);
+      }
+    }
+
+    const forms = Array.from(formMap.values())
+      .map((f) => ({
+        ...f,
+        responseCount: responseCountsByForm.get(f.id) || 0,
+      }))
+      .sort(
+        (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
+      );
 
     // Strip any password/PIN hashes and attach live authoritative SMTP status (never stale)
     const usersSanitized = await Promise.all(
@@ -2946,12 +3439,12 @@ If the question is outside this knowledge base, respond politely and include [FA
           (!wasSmtpRemovedAfter(u.uid, u.updatedAt) && u.smtpConfigured && u.smtpEmail)
         );
         const resolvedSmtpEmail = configured ? (smtp?.user || u.smtpEmail || '') : '';
-        const { passwordHash: _ph, lockPinHash: _lph, ...safe } = u;
+        const { passwordHash: _ph, passwordEncrypted: _pe, lockPinHash: _lph, ...safe } = u;
         return {
           ...safe,
           authProvider: safe.authProvider || 'email',
-          emailVerified: Boolean(safe.emailVerified),
-          hasPassword: Boolean(_ph || safe.hasPassword),
+          emailVerified: safe.emailVerificationOverriddenByAdmin ? Boolean(safe.emailVerified) : true,
+          hasPassword: Boolean(_ph || _pe || safe.hasPassword),
           credentialLabel:
             safe.credentialLabel ||
             (safe.authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Credential'),
@@ -2963,13 +3456,6 @@ If the question is outside this knowledge base, respond politely and include [FA
       })
     );
 
-    const forms = Array.from(formMap.values()).sort(
-      (a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime()
-    );
-    const responses = Array.from(responseMap.values()).sort(
-      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-    );
-
     return {
       iamAvailable,
       users: usersSanitized,
@@ -2977,6 +3463,9 @@ If the question is outside this knowledge base, respond politely and include [FA
       responses,
       activities: serverStore.platformData.activities,
       visits: serverStore.platformData.visits,
+      deletedFormIds: Object.keys(deletedFormIds),
+      deletedResponseIds: Object.keys(deletedResponseIds),
+      deletedUserIds: Object.keys(deletedUserIds),
     };
   }
 
@@ -3065,20 +3554,66 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const removedUser = serverStore.platformData.users[uid];
+    const removedEmail = (
+      removedUser?.email ||
+      (typeof req.query.email === 'string' ? req.query.email : '') ||
+      (typeof req.body?.email === 'string' ? req.body.email : '')
+    )
+      .trim()
+      .toLowerCase();
+
+    if (removedEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+      return res.status(400).json({ success: false, error: 'Cannot delete the primary Universal Administrator.' });
+    }
+
     delete serverStore.platformData.users[uid];
+    if (removedEmail) {
+      for (const [uKey, uVal] of Object.entries(serverStore.platformData.users || {})) {
+        if (String(uVal?.email || '').toLowerCase() === removedEmail && uKey !== 'admin-1') {
+          delete serverStore.platformData.users[uKey];
+          serverStore.recordDeletedUser(uKey, removedEmail);
+        }
+      }
+    }
     if (serverStore.platformData.smtpConfigs?.[uid]) {
       delete serverStore.platformData.smtpConfigs[uid];
     }
+    if (serverStore.platformData.smtpRemovedAt?.[uid]) {
+      delete serverStore.platformData.smtpRemovedAt[uid];
+    }
+    if (serverStore.platformData.notificationReads?.[uid]) {
+      delete serverStore.platformData.notificationReads[uid];
+    }
+
+    const deletedFormIds = new Set<string>();
     for (const [fId, f] of Object.entries(serverStore.platformData.forms)) {
-      if (f?.ownerId === uid) {
+      if (f?.ownerId === uid || (removedEmail && String(f?.ownerEmail || '').toLowerCase() === removedEmail)) {
+        deletedFormIds.add(fId);
         delete serverStore.platformData.forms[fId];
+        serverStore.recordDeletedForm(fId);
       }
     }
     for (const [rId, r] of Object.entries(serverStore.platformData.responses)) {
-      if (r?.ownerId === uid) {
+      if (
+        r?.ownerId === uid ||
+        (removedEmail && String(r?.ownerEmail || '').toLowerCase() === removedEmail) ||
+        (r?.formId && deletedFormIds.has(r.formId))
+      ) {
         delete serverStore.platformData.responses[rId];
+        serverStore.recordDeletedResponse(rId);
       }
     }
+    for (const [lId, l] of Object.entries(serverStore.platformData.emailLogs || {})) {
+      if (l?.ownerId === uid && serverStore.platformData.emailLogs) {
+        delete serverStore.platformData.emailLogs[lId];
+      }
+    }
+    for (const [qId, q] of Object.entries(serverStore.platformData.emailQueue || {})) {
+      if (q?.ownerId === uid && serverStore.platformData.emailQueue) {
+        delete serverStore.platformData.emailQueue[qId];
+      }
+    }
+    serverStore.recordDeletedUser(uid, removedEmail);
     serverStore.persistPlatformData();
 
     serverStore.recordActivity({
@@ -3089,7 +3624,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       action: 'USER_DELETED',
       category: 'security',
       targetId: uid,
-      details: `Removed workspace account ${removedUser?.email || uid}.`,
+      details: `Removed workspace account ${removedEmail || uid}.`,
     });
 
     memorySmtpVault.delete(uid);
@@ -3108,6 +3643,10 @@ If the question is outside this knowledge base, respond politely and include [FA
             await rDoc.ref.delete().catch(() => {});
           }
           await fDoc.ref.delete().catch(() => {});
+        }
+        const logsSnap = await adminDb.collection('email_logs').where('ownerId', '==', uid).get();
+        for (const lDoc of logsSnap.docs) {
+          await lDoc.ref.delete().catch(() => {});
         }
         await adminDb.collection('smtp_configs').doc(uid).delete().catch(() => {});
         await adminDb.collection('settings').doc(`site_${uid}`).delete().catch(() => {});

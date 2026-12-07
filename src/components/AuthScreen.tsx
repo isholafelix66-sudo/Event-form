@@ -391,12 +391,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           if (trimmedName) {
             await updateProfile(user, { displayName: trimmedName }).catch(() => {});
           }
-          // Record encrypted credential metadata on server without interfering with Firebase UID
-          await fetch('/api/auth/signup', {
+          const idToken = await user.getIdToken().catch(() => '');
+          // Record encrypted credential metadata on server linked directly to the Firebase UID
+          const signupRes = await fetch('/api/auth/signup', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'X-Requested-With': 'EventForm-Client',
+              ...(idToken
+                ? {
+                    Authorization: `Bearer ${idToken}`,
+                    'X-Firebase-Id-Token': idToken,
+                  }
+                : {}),
             },
             credentials: 'include',
             body: JSON.stringify({
@@ -404,7 +411,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               password,
               displayName: trimmedName || trimmedEmail.split('@')[0],
             }),
-          }).catch(() => {});
+          }).catch(() => null);
+          if (signupRes?.ok) {
+            const signupData = await safeParseAuthJson(signupRes);
+            if (signupData?.userToken) {
+              setUserMemoryToken(signupData.userToken);
+            }
+          }
         } catch (err: any) {
           const code = err?.code || '';
           if (
