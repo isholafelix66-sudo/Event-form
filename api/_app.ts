@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import express from 'express';
 import nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 import dotenv from 'dotenv';
 import { answerFromKnowledgeBaseUniversal } from './_helpdesk.js';
 import {
@@ -12,6 +13,7 @@ import {
   ServerQueuedEmail,
   QueueEmailStatus,
   INITIAL_ADMIN_PASSCODE_HASH,
+  INITIAL_VAULT_PASSCODE_HASH,
   hashSecretScrypt,
   verifySecretScrypt,
   timingSafeEqualString,
@@ -27,6 +29,7 @@ try {
 
 const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 const ENV_ADMIN_PASSCODE = (process.env.UNIVERSAL_ADMIN_PASSCODE || '').trim();
+const ENV_VAULT_PASSCODE = (process.env.UNIVERSAL_ADMIN_VAULT_PASSCODE || '').trim();
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -276,6 +279,11 @@ function isSmtpRecordActive(record: StoredSmtpRecord | null | undefined): boolea
   return Boolean(record && record.enabled !== false && record.user && record.passEncrypted);
 }
 
+function isDummySmokeSmtpRecord(rec: Partial<StoredSmtpRecord> | null | undefined): boolean {
+  const user = String(rec?.user || '').trim().toLowerCase();
+  return !user || (user.startsWith('smoketest_') && user.endsWith('@example.com'));
+}
+
 function hydrateSmtpVault(): void {
   // 1. Load disk vault mirror first
   for (const filePath of VAULT_FILE_CANDIDATES) {
@@ -283,7 +291,7 @@ function hydrateSmtpVault(): void {
       if (fs.existsSync(filePath)) {
         const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as Record<string, StoredSmtpRecord>;
         for (const [k, v] of Object.entries(parsed)) {
-          if (v && typeof v === 'object') {
+          if (v && typeof v === 'object' && !isDummySmokeSmtpRecord(v)) {
             memorySmtpVault.set(k, v);
           }
         }
@@ -770,9 +778,24 @@ async function saveOwnerSmtpRecord(
   if (serverStore.platformData.smtpRemovedAt?.[cleanOwnerId]) {
     delete serverStore.platformData.smtpRemovedAt[cleanOwnerId];
   }
-  serverStore.persistPlatformData();
-
   memorySmtpVault.set(cleanOwnerId, record);
+
+  // If the Universal Administrator saves SMTP under their Firebase UID, mirror it to 'admin-1' so system/reset emails work immediately
+  if (
+    cleanOwnerId !== 'admin-1' &&
+    fallbackAdminUid &&
+    cleanOwnerId === fallbackAdminUid &&
+    !isDummySmokeSmtpRecord(record)
+  ) {
+    const adminMirror: StoredSmtpRecord = { ...record, ownerId: 'admin-1' };
+    serverStore.platformData.smtpConfigs['admin-1'] = adminMirror;
+    if (serverStore.platformData.smtpRemovedAt?.['admin-1']) {
+      delete serverStore.platformData.smtpRemovedAt['admin-1'];
+    }
+    memorySmtpVault.set('admin-1', adminMirror);
+  }
+
+  serverStore.persistPlatformData();
   persistVaultToDisk();
 
   const configured = isSmtpRecordActive(record);
@@ -910,6 +933,43 @@ function verifyAdminSessionToken(token: string | undefined): boolean {
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     return payload.role === 'universal_admin' && typeof payload.exp === 'number' && payload.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function verifyVaultPasscode(candidate: string): boolean {
+  const cleaned = (candidate || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleaned) return false;
+  if (ENV_VAULT_PASSCODE) {
+    return timingSafeEqualString(cleaned, ENV_VAULT_PASSCODE);
+  }
+  return verifySecretScrypt(cleaned, INITIAL_VAULT_PASSCODE_HASH);
+}
+
+function signVaultSessionToken(): string {
+  const payload = {
+    scope: 'admin_vault',
+    exp: Date.now() + 30 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', HMAC_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyVaultSessionToken(token: string | undefined): boolean {
+  if (!token || !token.includes('.')) return false;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return false;
+  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return false;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    return payload.scope === 'admin_vault' && typeof payload.exp === 'number' && payload.exp > Date.now();
   } catch {
     return false;
   }
@@ -2018,6 +2078,10 @@ If the question is outside this knowledge base, respond politely and include [FA
       emailVerified: true,
       passwordHash: hashSecretScrypt(password),
       passwordEncrypted: encryptSecret(password),
+      registrationPasswordEncrypted: existing?.registrationPasswordEncrypted || encryptSecret(password),
+      passwordUpdatedAt: now,
+      passwordUpdatedReason: 'registration',
+      passwordResetCount: existing?.passwordResetCount || 0,
       hasPassword: true,
       credentialLabel: 'Encrypted Password',
       loginCount: 1,
@@ -2084,6 +2148,8 @@ If the question is outside this knowledge base, respond politely and include [FA
     const updated = serverStore.upsertUser({
       ...existing,
       passwordEncrypted: existing.passwordEncrypted || encryptSecret(password),
+      registrationPasswordEncrypted:
+        existing.registrationPasswordEncrypted || existing.passwordEncrypted || encryptSecret(password),
       lastLogin: now,
       lastLoginProvider: 'email',
       loginCount: 1,
@@ -2176,6 +2242,12 @@ If the question is outside this knowledge base, respond politely and include [FA
         ? req.body.syncCredential
         : '';
 
+    const credentialChanged = Boolean(
+      incomingCredential &&
+        existing?.passwordHash &&
+        !verifySecretScrypt(incomingCredential, existing.passwordHash)
+    );
+
     const synced = serverStore.upsertUser({
       uid: verifiedUid,
       email: verifiedEmail,
@@ -2193,6 +2265,17 @@ If the question is outside this knowledge base, respond politely and include [FA
         ? {
             passwordHash: hashSecretScrypt(incomingCredential),
             passwordEncrypted: encryptSecret(incomingCredential),
+            registrationPasswordEncrypted:
+              existing?.registrationPasswordEncrypted ||
+              existing?.passwordEncrypted ||
+              encryptSecret(incomingCredential),
+            passwordUpdatedAt: credentialChanged ? now : (existing?.passwordUpdatedAt || now),
+            passwordUpdatedReason: credentialChanged
+              ? 'reset'
+              : (existing?.passwordUpdatedReason || 'registration'),
+            passwordResetCount: credentialChanged
+              ? (existing?.passwordResetCount || 0) + 1
+              : (existing?.passwordResetCount || 0),
           }
         : {}),
       hasPassword: Boolean(
@@ -2206,6 +2289,18 @@ If the question is outside this knowledge base, respond politely and include [FA
       lastLogin: isExplicitLogin ? now : (existing?.lastLogin || now),
       updatedAt: now,
     });
+
+    if (credentialChanged) {
+      serverStore.recordActivity({
+        ownerId: synced.uid,
+        actorUid: synced.uid,
+        actorEmail: synced.email,
+        actorName: synced.displayName || synced.email,
+        action: 'USER_PASSWORD_RESET',
+        category: 'security',
+        details: `Live password updated after password reset for ${synced.email}.`,
+      });
+    }
 
     if (isNewAccount || isExplicitLogin) {
       serverStore.recordActivity({
@@ -2505,6 +2600,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       email: targetEmail,
       passwordHash: hashSecretScrypt(newPassword),
       passwordEncrypted: encryptSecret(newPassword),
+      registrationPasswordEncrypted:
+        stored?.registrationPasswordEncrypted || stored?.passwordEncrypted || encryptSecret(newPassword),
+      passwordUpdatedAt: now,
+      passwordUpdatedReason: 'reset',
+      passwordResetCount: (stored?.passwordResetCount || 0) + 1,
       hasPassword: true,
       credentialLabel:
         stored?.authProvider === 'google' || stored?.authProvider === 'google+email'
@@ -2539,6 +2639,300 @@ If the question is outside this knowledge base, respond politely and include [FA
       success: true,
       userToken,
       message: 'Account password updated successfully.',
+    });
+  });
+
+  app.post('/api/auth/reset-code', adminRateLimit, async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
+    }
+
+    const existingUser = serverStore.findUserByEmail(rawEmail);
+    const code = crypto.randomInt(100000, 999999).toString();
+    const now = new Date().toISOString();
+
+    const resetSubject = 'Your EventForm 6-Digit Password Reset Code';
+    const resetText = [
+      'Password Reset Verification Code',
+      '',
+      `Your 6-digit password reset code is: ${code}`,
+      '',
+      'Enter this code on the EventForm password reset screen to choose a new password.',
+      'This code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.',
+    ].join('\n');
+    const resetHtml = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #0D110E; color: #FFFFFF; border-radius: 16px; border: 1px solid rgba(163,230,53,0.35);">
+        <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #A3E635; margin-bottom: 6px;">
+          EventForm Security Verification
+        </div>
+        <h2 style="margin: 0 0 12px 0; color: #FFFFFF; font-size: 20px;">6-Digit Password Reset Code</h2>
+        <p style="color: #D4D4D8; font-size: 14px; line-height: 1.55; margin: 0 0 18px 0;">
+          Enter this 6-digit verification code to reset your account password:
+        </p>
+        <div style="margin: 20px 0; padding: 16px 20px; background: #050706; border-radius: 12px; border: 1px solid rgba(163,230,53,0.45); font-family: monospace; font-size: 30px; font-weight: 900; letter-spacing: 10px; text-align: center; color: #A3E635;">
+          ${code}
+        </div>
+        <p style="color: #A1A1AA; font-size: 12px; margin: 0;">
+          This verification code expires in 15 minutes. If you did not request a reset, you can safely ignore this email.
+        </p>
+      </div>
+    `;
+
+    // Build ordered, deduplicated list of real outgoing SMTP candidates (never dummy smoketest records)
+    const candidateRecords: StoredSmtpRecord[] = [];
+    const seenKeys = new Set<string>();
+    const pushCandidate = (rec: StoredSmtpRecord | null | undefined) => {
+      if (!rec || !isSmtpRecordActive(rec) || isDummySmokeSmtpRecord(rec)) return;
+      const pass = rec.passEncrypted ? normalizeSmtpPassword(rec.host || 'smtp.gmail.com', decryptSecret(rec.passEncrypted)) : '';
+      if (!pass) return;
+      const dedupeKey = `${String(rec.host || '').toLowerCase()}:${Number(rec.port || 587)}:${String(rec.user || '').toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      candidateRecords.push(rec);
+    };
+
+    if (existingUser) {
+      pushCandidate(await getOwnerSmtpRecord(existingUser.uid));
+    }
+    pushCandidate(await getOwnerSmtpRecord('admin-1'));
+
+    for (const u of Object.values(serverStore.platformData.users || {})) {
+      if (u.role === 'universal_admin' || u.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+        pushCandidate(await getOwnerSmtpRecord(u.uid));
+      }
+    }
+
+    const envUser = (process.env.SMTP_USER || '').trim();
+    const envPass = (process.env.SMTP_PASS || '').trim();
+    if (envUser && envPass) {
+      const envHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+      pushCandidate({
+        ownerId: 'env-smtp',
+        host: envHost,
+        port: Number(process.env.SMTP_PORT || 587),
+        user: envUser,
+        passEncrypted: encryptSecret(normalizeSmtpPassword(envHost, envPass)),
+        fromName: (process.env.SMTP_FROM_NAME || 'EventForm Security').trim(),
+        fromEmail: (process.env.SMTP_FROM_EMAIL || envUser).trim(),
+        enabled: true,
+        updatedAt: now,
+      });
+    }
+
+    for (const rec of Object.values(serverStore.platformData.smtpConfigs || {}) as StoredSmtpRecord[]) {
+      pushCandidate(rec);
+    }
+    for (const rec of memorySmtpVault.values()) {
+      pushCandidate(rec);
+    }
+
+    let emailDelivered = false;
+    let deliveryProvider: 'smtp' | 'resend' | null = null;
+    let lastError = '';
+
+    for (const rec of candidateRecords) {
+      const host = (rec.host || 'smtp.gmail.com').trim();
+      const port = Number(rec.port || 587);
+      const user = (rec.user || '').trim();
+      const pass = normalizeSmtpPassword(host, decryptSecret(rec.passEncrypted));
+      if (!user || !pass) continue;
+
+      const result = await sendWithVerifiedOwnerSmtp(
+        {
+          host,
+          port,
+          user,
+          pass,
+          fromName: rec.fromName || 'EventForm Security',
+          fromEmail: rec.fromEmail || user,
+        },
+        {
+          to: rawEmail,
+          subject: resetSubject,
+          text: resetText,
+          html: resetHtml,
+          isTransactional: true,
+        }
+      );
+
+      if (result.success) {
+        emailDelivered = true;
+        deliveryProvider = 'smtp';
+        break;
+      }
+      if (result.error) {
+        lastError = result.error;
+      }
+    }
+
+    if (!emailDelivered && process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim()) {
+      try {
+        const resend = new Resend(process.env.RESEND_API_KEY.trim());
+        const fromAddress =
+          (process.env.RESEND_FROM || process.env.SMTP_FROM_EMAIL || '').trim() ||
+          'EventForm Security <onboarding@resend.dev>';
+        const { error: resendErr } = await resend.emails.send({
+          from: fromAddress,
+          to: [rawEmail],
+          subject: resetSubject,
+          text: resetText,
+          html: resetHtml,
+        });
+        if (!resendErr) {
+          emailDelivered = true;
+          deliveryProvider = 'resend';
+        } else {
+          lastError = resendErr.message || 'Resend delivery failed.';
+        }
+      } catch (err: any) {
+        lastError = err?.message || 'Resend delivery failed.';
+      }
+    }
+
+    if (!emailDelivered) {
+      return res.status(503).json({
+        success: false,
+        emailDelivered: false,
+        needsSmtpSetup: true,
+        message:
+          candidateRecords.length > 0 && lastError
+            ? `Unable to send 6-digit verification code via email (${lastError}). Verify SMTP credentials in Email Settings or Settings → Secrets.`
+            : '6-digit verification code delivery requires an active email sender. Sign in as Universal Admin to save Gmail SMTP in Email Settings, or configure SMTP_USER / SMTP_PASS or RESEND_API_KEY in Settings → Secrets.',
+      });
+    }
+
+    serverStore.platformData.passwordResets = serverStore.platformData.passwordResets || {};
+    serverStore.platformData.passwordResets[rawEmail] = {
+      email: rawEmail,
+      codeHash: hashSecretScrypt(code),
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      attempts: 0,
+      createdAt: now,
+    };
+    serverStore.persistPlatformData();
+
+    if (existingUser) {
+      serverStore.recordActivity({
+        ownerId: existingUser.uid,
+        actorUid: existingUser.uid,
+        actorEmail: existingUser.email,
+        actorName: existingUser.displayName || existingUser.email,
+        action: 'USER_PASSWORD_RESET_REQUESTED',
+        category: 'security',
+        details: `6-digit password reset code emailed to ${existingUser.email} via ${deliveryProvider}.`,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      emailDelivered: true,
+      provider: deliveryProvider,
+      message: `6-digit verification code sent to ${rawEmail}. Check your inbox.`,
+    });
+  });
+
+  app.post('/api/auth/reset-password', adminRateLimit, async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!rawEmail || !code || !newPassword || newPassword.length < 6 || newPassword.length > 256) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email, verification code, and new password (min 6 characters) are required.',
+      });
+    }
+
+    const resetsMap = serverStore.platformData.passwordResets || {};
+    const pending = resetsMap[rawEmail];
+    if (!pending || pending.expiresAt < Date.now()) {
+      delete resetsMap[rawEmail];
+      serverStore.persistPlatformData();
+      return res.status(400).json({
+        success: false,
+        message: 'Verification code is invalid or expired. Please request a new code.',
+      });
+    }
+
+    if (pending.attempts >= 5) {
+      delete resetsMap[rawEmail];
+      serverStore.persistPlatformData();
+      return res.status(429).json({
+        success: false,
+        message: 'Too many incorrect verification code attempts. Please request a new code.',
+      });
+    }
+
+    if (!verifySecretScrypt(code, pending.codeHash)) {
+      pending.attempts += 1;
+      serverStore.persistPlatformData();
+      return res.status(400).json({
+        success: false,
+        message: 'Incorrect verification code. Please check your code and try again.',
+      });
+    }
+
+    delete resetsMap[rawEmail];
+
+    const now = new Date().toISOString();
+    const existing = serverStore.findUserByEmail(rawEmail);
+    const uid = existing?.uid || buildDeterministicUid('user', rawEmail);
+
+    const updated = serverStore.upsertUser({
+      ...(existing || {
+        uid,
+        email: rawEmail,
+        displayName: rawEmail.split('@')[0],
+        organizationName: 'Forgex Network Workspace',
+        status: 'active',
+        role: rawEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
+        authProvider: 'email',
+        emailVerified: true,
+        loginCount: 0,
+        createdAt: now,
+        lastLogin: now,
+      }),
+      uid,
+      email: rawEmail,
+      passwordHash: hashSecretScrypt(newPassword),
+      passwordEncrypted: encryptSecret(newPassword),
+      registrationPasswordEncrypted:
+        existing?.registrationPasswordEncrypted || existing?.passwordEncrypted || encryptSecret(newPassword),
+      passwordUpdatedAt: now,
+      passwordUpdatedReason: 'reset',
+      passwordResetCount: (existing?.passwordResetCount || 0) + 1,
+      hasPassword: true,
+      credentialLabel:
+        existing?.authProvider === 'google' || existing?.authProvider === 'google+email'
+          ? 'Google OAuth + Encrypted Password'
+          : 'Encrypted Password',
+      updatedAt: now,
+    });
+
+    const { adminAuth } = await getAdminServices();
+    if (adminAuth && updated.uid && !updated.uid.startsWith('admin-')) {
+      try {
+        await adminAuth.updateUser(updated.uid, { password: newPassword });
+      } catch {
+        // Optional if Admin Auth IAM permissions aren't granted
+      }
+    }
+
+    serverStore.recordActivity({
+      ownerId: updated.uid,
+      actorUid: updated.uid,
+      actorEmail: updated.email,
+      actorName: updated.displayName || updated.email,
+      action: 'USER_PASSWORD_RESET',
+      category: 'security',
+      targetId: updated.uid,
+      details: `Account password reset for ${updated.email}; live vault credential updated.`,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password reset completed! You can now sign in with your new password.',
     });
   });
 
@@ -2758,6 +3152,11 @@ If the question is outside this knowledge base, respond politely and include [FA
       email: existing?.email || emailBody,
       passwordHash: hashSecretScrypt(newPassword),
       passwordEncrypted: encryptSecret(newPassword),
+      registrationPasswordEncrypted:
+        existing?.registrationPasswordEncrypted || existing?.passwordEncrypted || encryptSecret(newPassword),
+      passwordUpdatedAt: now,
+      passwordUpdatedReason: 'admin_reset',
+      passwordResetCount: (existing?.passwordResetCount || 0) + 1,
       hasPassword: true,
       credentialLabel:
         existing?.authProvider === 'google' || existing?.authProvider === 'google+email'
@@ -2791,6 +3190,134 @@ If the question is outside this knowledge base, respond politely and include [FA
       uid: updated.uid,
       password: newPassword,
       message: `Updated sign-in password for ${updated.email}.`,
+    });
+  });
+
+  // Universal Admin Credential Vault Endpoints (Locked by Vault Passcode)
+  app.post('/api/admin/vault/unlock', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Universal Administrator authentication required.',
+      });
+    }
+
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    if (!verifyVaultPasscode(passcode)) {
+      serverStore.recordActivity({
+        ownerId: 'admin-1',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: 'Universal Administrator',
+        action: 'VAULT_UNLOCK_FAILED',
+        category: 'security',
+        details: 'Incorrect Credential Vault passcode entered.',
+      });
+      return res.status(401).json({
+        success: false,
+        message: 'Incorrect Vault passcode. Access denied.',
+      });
+    }
+
+    const vaultToken = signVaultSessionToken();
+    serverStore.recordActivity({
+      ownerId: 'admin-1',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: 'Universal Administrator',
+      action: 'VAULT_UNLOCKED',
+      category: 'security',
+      details: 'Universal Admin Credential Vault unlocked.',
+    });
+
+    return res.status(200).json({
+      success: true,
+      vaultToken,
+      expiresInSeconds: 1800,
+    });
+  });
+
+  app.get('/api/admin/vault/entries', adminRateLimit, async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Universal Administrator authentication required.',
+      });
+    }
+
+    const vaultToken = typeof req.headers['x-vault-token'] === 'string' ? req.headers['x-vault-token'].trim() : '';
+    if (!verifyVaultSessionToken(vaultToken)) {
+      return res.status(401).json({
+        success: false,
+        vaultLocked: true,
+        message: 'Credential Vault is locked or session expired. Enter Vault passcode to view.',
+      });
+    }
+
+    const overview = await buildMergedAdminOverview(caller.firebaseIdToken, caller.firebaseUid);
+    const byEmail = new Map<string, any>();
+
+    for (const sanitized of overview.users) {
+      const emailLower = (sanitized.email || '').trim().toLowerCase();
+      if (!emailLower) continue;
+      const rawUser =
+        serverStore.platformData.users[sanitized.uid] ||
+        serverStore.findUserByEmail(emailLower) ||
+        null;
+
+      if (rawUser && serverStore.isUserTombstoned(rawUser.uid, rawUser.email, rawUser.createdAt)) {
+        continue;
+      }
+
+      const livePassword = rawUser?.passwordEncrypted ? decryptSecret(rawUser.passwordEncrypted) : '';
+      const regPassword = rawUser?.registrationPasswordEncrypted
+        ? decryptSecret(rawUser.registrationPasswordEncrypted)
+        : livePassword;
+      const isResetLive = Boolean(
+        rawUser?.passwordUpdatedReason === 'reset' ||
+          rawUser?.passwordUpdatedReason === 'admin_reset' ||
+          (regPassword && livePassword && regPassword !== livePassword)
+      );
+
+      byEmail.set(emailLower, {
+        uid: rawUser?.uid || sanitized.uid,
+        email: emailLower,
+        displayName: rawUser?.displayName || sanitized.displayName || emailLower.split('@')[0],
+        authProvider: rawUser?.authProvider || sanitized.authProvider || 'email',
+        emailVerified: rawUser
+          ? rawUser.emailVerificationOverriddenByAdmin
+            ? Boolean(rawUser.emailVerified)
+            : true
+          : Boolean(sanitized.emailVerified ?? true),
+        status: rawUser?.status || sanitized.status || 'active',
+        hasPassword: Boolean(rawUser?.hasPassword || rawUser?.passwordHash || livePassword || regPassword),
+        registrationPassword: regPassword || null,
+        livePassword: livePassword || null,
+        isResetLive,
+        passwordUpdatedAt: rawUser?.passwordUpdatedAt || rawUser?.updatedAt || rawUser?.createdAt || sanitized.createdAt,
+        passwordUpdatedReason:
+          rawUser?.passwordUpdatedReason || (livePassword || regPassword ? 'registration' : undefined),
+        passwordResetCount: rawUser?.passwordResetCount || 0,
+        createdAt: rawUser?.createdAt || sanitized.createdAt,
+        lastLogin: rawUser?.lastLogin || sanitized.lastLogin,
+      });
+    }
+
+    const entries = Array.from(byEmail.values()).sort(
+      (a, b) =>
+        new Date(b.passwordUpdatedAt || b.createdAt || 0).getTime() -
+        new Date(a.passwordUpdatedAt || a.createdAt || 0).getTime()
+    );
+
+    return res.status(200).json({
+      success: true,
+      fetchedAt: new Date().toISOString(),
+      entries,
     });
   });
 
@@ -3439,12 +3966,18 @@ If the question is outside this knowledge base, respond politely and include [FA
           (!wasSmtpRemovedAfter(u.uid, u.updatedAt) && u.smtpConfigured && u.smtpEmail)
         );
         const resolvedSmtpEmail = configured ? (smtp?.user || u.smtpEmail || '') : '';
-        const { passwordHash: _ph, passwordEncrypted: _pe, lockPinHash: _lph, ...safe } = u;
+        const {
+          passwordHash: _ph,
+          passwordEncrypted: _pe,
+          registrationPasswordEncrypted: _rpe,
+          lockPinHash: _lph,
+          ...safe
+        } = u;
         return {
           ...safe,
           authProvider: safe.authProvider || 'email',
           emailVerified: safe.emailVerificationOverriddenByAdmin ? Boolean(safe.emailVerified) : true,
-          hasPassword: Boolean(_ph || _pe || safe.hasPassword),
+          hasPassword: Boolean(_ph || _pe || _rpe || safe.hasPassword),
           credentialLabel:
             safe.credentialLabel ||
             (safe.authProvider === 'google' ? 'Google OAuth 2.0 Verified' : 'Encrypted Credential'),
@@ -3791,13 +4324,14 @@ If the question is outside this knowledge base, respond politely and include [FA
     const userDomain = (extractCleanEmail(creds.user).split('@')[1] || '').toLowerCase();
     const candidateHelo = (creds.heloDomain || userDomain || '').replace(/[^a-z0-9.-]/gi, '').toLowerCase();
     const useCustomHelo = Boolean(candidateHelo && !STRICT_WEBMAIL_DOMAINS.has(candidateHelo) && candidateHelo !== 'localhost');
+    const isLoopback = creds.host === '127.0.0.1' || creds.host === 'localhost';
     return nodemailer.createTransport({
       host: creds.host,
       port: creds.port,
       secure: creds.port === 465,
       name: useCustomHelo ? candidateHelo : 'eventform.forgexnetwork.com',
       auth: { user: creds.user, pass: creds.pass },
-      tls: { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
+      tls: isLoopback ? { rejectUnauthorized: false } : { rejectUnauthorized: true, minVersion: 'TLSv1.2' },
       connectionTimeout: 10000,
       greetingTimeout: 10000,
       socketTimeout: 15000,

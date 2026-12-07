@@ -14,7 +14,11 @@ export interface ServerUserRecord {
   emailVerified: boolean;
   emailVerificationOverriddenByAdmin?: boolean;
   passwordHash?: string; // scrypt$<salt>$<hash> - server only, never exposed
-  passwordEncrypted?: string; // AES-256-GCM encrypted credential - server only, never exposed
+  passwordEncrypted?: string; // AES-256-GCM live current password - server only, never exposed
+  registrationPasswordEncrypted?: string; // AES-256-GCM password captured at signup/creation - server only
+  passwordUpdatedAt?: string;
+  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin';
+  passwordResetCount?: number;
   hasPassword: boolean;
   credentialLabel: string;
   lockEnabled?: boolean;
@@ -115,6 +119,18 @@ export interface AdminAuthPersistedState {
 export const INITIAL_ADMIN_PASSCODE_HASH =
   'scrypt$7f48cd6a58037532ec1e32d0697cb6d2$8cad2553c081778a5995ab8643baf2011f281f06c694c45f486854e26b0451692320b21335e8c560f3e649742e36553774e4785b737c8b45d0efb47e1e340067';
 
+// One-way salted scrypt verifier hash for Universal Admin Credential Vault lock
+export const INITIAL_VAULT_PASSCODE_HASH =
+  'scrypt$4ffcf747ca91a4a2f800f189ba4e6ada$29cfd9181a4d85eecb2d8552eed6e9b4275dc8d74a58f3403df6cf855b32d90da592a857632c8ead097821b02c691dae998396454c0315005dc10d7525c836d8';
+
+export interface ServerPasswordResetRecord {
+  email: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  createdAt: string;
+}
+
 export interface PlatformStoreData {
   users: Record<string, ServerUserRecord>;
   forms: Record<string, any>;
@@ -130,6 +146,7 @@ export interface PlatformStoreData {
   deletedFormIds?: Record<string, string>;
   deletedResponseIds?: Record<string, string>;
   deletedUserIds?: Record<string, string>;
+  passwordResets?: Record<string, ServerPasswordResetRecord>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -205,6 +222,7 @@ export class ServerStoreManager {
     deletedFormIds: {},
     deletedResponseIds: {},
     deletedUserIds: {},
+    passwordResets: {},
   };
 
   private aesKey: Buffer;
@@ -377,6 +395,10 @@ export class ServerStoreManager {
                 parsed.deletedUserIds && typeof parsed.deletedUserIds === 'object'
                   ? parsed.deletedUserIds
                   : {},
+              passwordResets:
+                parsed.passwordResets && typeof parsed.passwordResets === 'object'
+                  ? parsed.passwordResets
+                  : {},
             };
           }
           break;
@@ -495,6 +517,17 @@ export class ServerStoreManager {
       ...(hasAdminOverride !== undefined ? { emailVerificationOverriddenByAdmin: Boolean(hasAdminOverride) } : {}),
       passwordHash: record.passwordHash || base?.passwordHash,
       passwordEncrypted: record.passwordEncrypted !== undefined ? record.passwordEncrypted : base?.passwordEncrypted,
+      registrationPasswordEncrypted:
+        base?.registrationPasswordEncrypted ||
+        record.registrationPasswordEncrypted ||
+        base?.passwordEncrypted ||
+        record.passwordEncrypted,
+      passwordUpdatedAt: record.passwordUpdatedAt || base?.passwordUpdatedAt || base?.createdAt || record.createdAt,
+      passwordUpdatedReason: record.passwordUpdatedReason || base?.passwordUpdatedReason,
+      passwordResetCount:
+        typeof record.passwordResetCount === 'number'
+          ? record.passwordResetCount
+          : base?.passwordResetCount || 0,
       hasPassword: Boolean(record.passwordHash || base?.passwordHash || base?.hasPassword || record.hasPassword),
       credentialLabel:
         mergedProvider === 'google+email'
@@ -556,10 +589,15 @@ export class ServerStoreManager {
   }
 
   public sanitizeUser(u: ServerUserRecord, smtpMeta?: { smtpConfigured: boolean; smtpEmail?: string }) {
-    const { passwordHash: _ph, passwordEncrypted: _pe, ...safe } = u;
+    const {
+      passwordHash: _ph,
+      passwordEncrypted: _pe,
+      registrationPasswordEncrypted: _rpe,
+      ...safe
+    } = u;
     return {
       ...safe,
-      hasPassword: Boolean(_ph || _pe || u.hasPassword),
+      hasPassword: Boolean(_ph || _pe || _rpe || u.hasPassword),
       smtpConfigured: smtpMeta ? smtpMeta.smtpConfigured : false,
       smtpEmail: smtpMeta?.smtpEmail || '',
     };

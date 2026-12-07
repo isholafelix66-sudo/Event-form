@@ -28,6 +28,7 @@ import {
   GlobalNotification,
   GlobalNotificationType,
   AdminUserCredentialsBundle,
+  AdminVaultEntry,
 } from '../types';
 
 const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
@@ -49,9 +50,14 @@ export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 // Tab-scoped session tokens (preserved across page reloads inside the current browser tab, scrubbed on logout/lock)
 let adminMemoryToken: string | null = null;
 let userMemoryToken: string | null = null;
+// Vault token is strictly in-memory only (never saved to localStorage/sessionStorage)
+let vaultMemoryToken: string | null = null;
 
 export function setAdminMemoryToken(token: string | null): void {
   adminMemoryToken = token ? token.trim() : null;
+  if (!adminMemoryToken) {
+    vaultMemoryToken = null;
+  }
   try {
     if (adminMemoryToken) {
       sessionStorage.setItem(SESSION_ADMIN_TOKEN_KEY, adminMemoryToken);
@@ -713,6 +719,7 @@ class DatabaseService {
   }
 
   clearClientSessionCaches() {
+    vaultMemoryToken = null;
     this.formsByScope.clear();
     this.responsesByScope.clear();
     this.emailLogsByScope.clear();
@@ -3533,6 +3540,58 @@ class DatabaseService {
       throw new Error(data?.message || data?.error || 'Unable to update user password.');
     }
     return data;
+  }
+
+  isAdminVaultUnlocked(): boolean {
+    return Boolean(vaultMemoryToken);
+  }
+
+  lockAdminVault(): void {
+    vaultMemoryToken = null;
+  }
+
+  async unlockAdminVault(passcode: string): Promise<{ success: boolean; expiresInSeconds?: number }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/vault/unlock', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ passcode }),
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success || !data?.vaultToken) {
+      vaultMemoryToken = null;
+      const err: any = new Error(data?.message || data?.error || 'Incorrect Vault passcode.');
+      err.status = res.status;
+      throw err;
+    }
+    vaultMemoryToken = String(data.vaultToken).trim();
+    return {
+      success: true,
+      expiresInSeconds: typeof data.expiresInSeconds === 'number' ? data.expiresInSeconds : 1800,
+    };
+  }
+
+  async getAdminVaultEntries(): Promise<AdminVaultEntry[]> {
+    const headers = await getAuthHeaders();
+    if (vaultMemoryToken) {
+      headers['x-vault-token'] = vaultMemoryToken;
+    }
+    const res = await fetch('/api/admin/vault/entries', {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson(res);
+    if (!res.ok || !data?.success) {
+      if (res.status === 401 || data?.vaultLocked) {
+        vaultMemoryToken = null;
+      }
+      const err: any = new Error(data?.message || data?.error || 'Unable to load Credential Vault entries.');
+      err.status = res.status;
+      err.vaultLocked = Boolean(res.status === 401 || data?.vaultLocked);
+      throw err;
+    }
+    return Array.isArray(data.entries) ? (data.entries as AdminVaultEntry[]) : [];
   }
 
   // =========================================================================

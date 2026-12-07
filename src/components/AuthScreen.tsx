@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
   updateProfile,
   signOut,
 } from 'firebase/auth';
@@ -100,7 +99,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [resetStep, setResetStep] = useState<'request' | 'verify'>('request');
   const [resetCodeInput, setResetCodeInput] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
-  const [activeResetCode, setActiveResetCode] = useState<string | null>(null);
+  const [resetInstructionsSent, setResetInstructionsSent] = useState(false);
 
   useEffect(() => {
     scrubLegacyCredentialStorage();
@@ -156,6 +155,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
+    setResetInstructionsSent(false);
   };
 
   const recordClientLockoutAttempt = () => {
@@ -203,33 +203,40 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleRequestPasswordResetCode = async () => {
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
-      showToast('Please enter your email address to receive a verification code.', 'error');
+      showToast('Please enter your email address to receive verification instructions.', 'error');
       return;
     }
 
     setLoading(true);
+    setErrorBanner(null);
     try {
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      setActiveResetCode(code);
-      sessionStorage.setItem(
-        `eventform_reset_code_${trimmedEmail}`,
-        JSON.stringify({
-          code,
-          expiresAt: Date.now() + 15 * 60 * 1000,
-        })
-      );
-
-      // Also trigger backend/SMTP dispatch if configured or fallback simulation
-      await fetch('/api/auth/reset-code', {
+      const res = await fetch('/api/auth/reset-code', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail, code }),
-      }).catch(() => {});
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
+        body: JSON.stringify({ email: trimmedEmail }),
+      });
+      const data = await safeParseAuthJson(res);
+      if (!res.ok || !data?.success || !data?.emailDelivered) {
+        const errMsg = data?.message || 'Unable to send 6-digit verification code right now.';
+        setErrorBanner(errMsg);
+        showToast(errMsg, 'error');
+        return;
+      }
 
+      setResetInstructionsSent(true);
       setResetStep('verify');
-      showToast(`6-digit verification code sent to ${trimmedEmail}!`, 'success');
+      showToast(
+        data.message || `6-digit verification code sent to ${trimmedEmail}!`,
+        'success'
+      );
     } catch {
-      showToast('Failed to dispatch verification code. Please retry.', 'error');
+      const msg = 'Failed to dispatch password reset instructions. Please retry.';
+      setErrorBanner(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -249,36 +256,45 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       return;
     }
 
-    const storedData = sessionStorage.getItem(`eventform_reset_code_${trimmedEmail}`);
-    let valid = false;
-    if (storedData) {
-      try {
-        const parsed = JSON.parse(storedData);
-        if (parsed.code === trimmedCode && parsed.expiresAt > Date.now()) {
-          valid = true;
-        }
-      } catch {
-        // ignore
+    setLoading(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          email: trimmedEmail,
+          code: trimmedCode,
+          newPassword: trimmedNewPass,
+        }),
+      });
+      const data = await safeParseAuthJson(res);
+      if (!res.ok || !data?.success) {
+        const errMsg = data?.message || 'Invalid or expired verification code. Please request a new code.';
+        setErrorBanner(errMsg);
+        showToast(errMsg, 'error');
+        return;
       }
-    }
-    if (!valid && activeResetCode && trimmedCode === activeResetCode) {
-      valid = true;
-    }
 
-    if (!valid) {
-      showToast('Invalid or expired verification code. Please request a new code.', 'error');
-      return;
+      localStorage.removeItem('eventform_auth_lockout_until');
+      localStorage.setItem('eventform_auth_failed_attempts', '0');
+      setFailedAttempts(0);
+      setLockoutRemaining(0);
+
+      switchMode('signin');
+      setPassword(trimmedNewPass);
+      showToast('Password updated! Please sign in with your new password.', 'success');
+    } catch {
+      const msg = 'Unable to verify reset code right now. Please try again.';
+      setErrorBanner(msg);
+      showToast(msg, 'error');
+    } finally {
+      setLoading(false);
     }
-
-    localStorage.removeItem('eventform_auth_lockout_until');
-    localStorage.setItem('eventform_auth_failed_attempts', '0');
-    setFailedAttempts(0);
-    setLockoutRemaining(0);
-    sessionStorage.removeItem(`eventform_reset_code_${trimmedEmail}`);
-
-    setPassword(trimmedNewPass);
-    showToast('Verification confirmed. Please sign in with your password.', 'success');
-    switchMode('signin');
   };
 
   const safeParseAuthJson = async (res: Response): Promise<Record<string, any> | null> => {
@@ -710,14 +726,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     animate={{ opacity: 1, y: 0 }}
                     className="space-y-4 pt-1"
                   >
-                    {activeResetCode && (
-                      <div className="p-3 rounded-xl bg-lime-400/10 border border-lime-400/30 text-lime-200 text-xs space-y-1">
-                        <div className="flex items-center gap-1.5 font-bold text-white">
-                          <ShieldCheck className="w-4 h-4 text-[#A3E635]" />
-                          <span>Reset Instructions Sent</span>
+                    {resetInstructionsSent && (
+                      <div className="p-3 rounded-xl bg-lime-400/10 border border-lime-400/30 text-lime-200 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-bold text-white">
+                            <ShieldCheck className="w-4 h-4 text-[#A3E635]" />
+                            <span>Reset Instructions Sent</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetStep('request');
+                              setResetCodeInput('');
+                            }}
+                            className="text-[11px] font-bold text-[#A3E635] hover:text-lime-300 cursor-pointer"
+                          >
+                            Resend
+                          </button>
                         </div>
                         <p className="text-[11px] text-zinc-300">
-                          Check <strong className="text-white">{email}</strong> for your password reset link or enter your verification code below.
+                          Check <strong className="text-white">{email}</strong> for your 6-digit verification code and enter it below with your new password.
                         </p>
                       </div>
                     )}

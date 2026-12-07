@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   ActivityLogEntry,
   AdminUserCredentialsBundle,
+  AdminVaultEntry,
   EventForm,
   FormResponse,
   GlobalNotification,
@@ -53,7 +54,7 @@ interface UsersManagerProps {
   onOpenPublicLink?: (slug: string) => void;
 }
 
-type AdminSectionTab = 'users' | 'forms' | 'responses' | 'activity' | 'visits' | 'notifications';
+type AdminSectionTab = 'users' | 'vault' | 'forms' | 'responses' | 'activity' | 'visits' | 'notifications';
 
 export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) => {
   const { showToast } = useToast();
@@ -100,6 +101,19 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
   const [formToDelete, setFormToDelete] = useState<EventForm | null>(null);
   const [responseToDelete, setResponseToDelete] = useState<FormResponse | null>(null);
+
+  // Credential Vault State (strictly locked in memory by Vault passcode)
+  const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(() => dbService.isAdminVaultUnlocked());
+  const [vaultEntries, setVaultEntries] = useState<AdminVaultEntry[]>([]);
+  const [vaultLoading, setVaultLoading] = useState(false);
+  const [vaultPasscodeInput, setVaultPasscodeInput] = useState('');
+  const [vaultShowPassInput, setVaultShowPassInput] = useState(false);
+  const [vaultUnlocking, setVaultUnlocking] = useState(false);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [vaultRevealAll, setVaultRevealAll] = useState(false);
+  const [vaultRevealedUids, setVaultRevealedUids] = useState<Record<string, boolean>>({});
+  const [vaultFilterMode, setVaultFilterMode] = useState<'all' | 'reset_live'>('all');
+  const [vaultLastSyncedAt, setVaultLastSyncedAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedUser) {
@@ -149,6 +163,70 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     };
   }, [selectedUser?.uid, selectedUser?.email]);
 
+  const loadVaultEntries = async (silent = false) => {
+    if (!dbService.isAdminVaultUnlocked()) {
+      setVaultUnlocked(false);
+      setVaultEntries([]);
+      return;
+    }
+    if (!silent) {
+      setVaultLoading(true);
+    }
+    try {
+      const entries = await dbService.getAdminVaultEntries();
+      setVaultEntries(entries);
+      setVaultUnlocked(true);
+      setVaultError(null);
+      setVaultLastSyncedAt(new Date().toISOString());
+    } catch (err: any) {
+      if (err?.vaultLocked || err?.status === 401) {
+        setVaultUnlocked(false);
+        setVaultEntries([]);
+        setVaultError(err?.message || 'Credential Vault session expired. Enter Vault passcode to unlock.');
+      } else if (!silent) {
+        setVaultError(err?.message || 'Unable to load Credential Vault entries.');
+      }
+    } finally {
+      if (!silent) {
+        setVaultLoading(false);
+      }
+    }
+  };
+
+  const handleUnlockVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!vaultPasscodeInput) {
+      setVaultError('Please enter the Credential Vault passcode.');
+      return;
+    }
+    setVaultUnlocking(true);
+    setVaultError(null);
+    try {
+      await dbService.unlockAdminVault(vaultPasscodeInput);
+      setVaultUnlocked(true);
+      setVaultPasscodeInput('');
+      setVaultShowPassInput(false);
+      await loadVaultEntries(false);
+      showToast('Credential Vault unlocked.', 'success');
+    } catch (err: any) {
+      setVaultUnlocked(false);
+      setVaultError(err?.message || 'Incorrect Vault passcode. Access denied.');
+    } finally {
+      setVaultUnlocking(false);
+    }
+  };
+
+  const handleLockVault = () => {
+    dbService.lockAdminVault();
+    setVaultUnlocked(false);
+    setVaultEntries([]);
+    setVaultRevealAll(false);
+    setVaultRevealedUids({});
+    setVaultPasscodeInput('');
+    setVaultError(null);
+    showToast('Credential Vault locked.', 'info');
+  };
+
   const loadAllData = async (silent = false) => {
     if (!silent) {
       setLoading(true);
@@ -174,6 +252,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           ) || prev
         );
       });
+      if (dbService.isAdminVaultUnlocked()) {
+        await loadVaultEntries(true);
+      } else if (vaultUnlocked) {
+        setVaultUnlocked(false);
+        setVaultEntries([]);
+      }
     } catch (err) {
       console.error('Failed to load Universal Admin overview:', err);
       if (!silent) {
@@ -195,6 +279,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       unsub();
     };
   }, []);
+
+  useEffect(() => {
+    if (activeSection === 'vault' && dbService.isAdminVaultUnlocked()) {
+      void loadVaultEntries(vaultEntries.length > 0);
+    }
+  }, [activeSection]);
 
   const handleToggleSuspend = async (user: UserAccount) => {
     if (user.uid === 'admin-1' || user.email.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
@@ -362,6 +452,23 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       );
     });
   }, [users, providerFilter, query]);
+
+  const filteredVaultEntries = useMemo(() => {
+    return vaultEntries.filter((entry) => {
+      if (vaultFilterMode === 'reset_live' && !entry.isResetLive) return false;
+      if (!query) return true;
+      return (
+        entry.email.toLowerCase().includes(query) ||
+        (entry.displayName && entry.displayName.toLowerCase().includes(query)) ||
+        (entry.uid && entry.uid.toLowerCase().includes(query))
+      );
+    });
+  }, [vaultEntries, vaultFilterMode, query]);
+
+  const vaultResetLiveCount = useMemo(
+    () => vaultEntries.filter((entry) => entry.isResetLive).length,
+    [vaultEntries]
+  );
 
   const filteredForms = useMemo(() => {
     return forms.filter((f) => {
@@ -611,7 +718,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3.5">
         <button
           type="button"
           onClick={() => switchSection('users')}
@@ -623,6 +730,27 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <div className="text-2xl font-black text-lime-700 tabular-nums mt-1">{users.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.googleUsers} Google • {stats.emailUsers} Email
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchSection('vault')}
+          className={`text-left p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'vault'
+              ? 'bg-[#0D110E] text-white border-lime-400 ring-2 ring-lime-300/40'
+              : 'bg-[#0D110E] text-white border-lime-500/30 hover:border-lime-400'
+          }`}
+        >
+          <span className="text-[11px] font-bold text-[#A3E635] uppercase tracking-wider flex items-center gap-1">
+            {vaultUnlocked ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+            Credential Vault
+          </span>
+          <div className="text-2xl font-black text-white tabular-nums mt-1">
+            {vaultUnlocked ? vaultEntries.length : 'Locked'}
+          </div>
+          <div className="text-[11px] text-zinc-400 mt-1">
+            {vaultUnlocked ? `${vaultResetLiveCount} Reset Live` : 'Passcode Protected'}
           </div>
         </button>
 
@@ -699,6 +827,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       <div className="bg-white p-2 rounded-2xl border border-lime-200/80 shadow-xs flex flex-wrap gap-1.5">
         {[
           { id: 'users' as const, label: 'Users & Sign-In Credentials', count: users.length, icon: Users },
+          {
+            id: 'vault' as const,
+            label: vaultUnlocked ? 'Credential Vault (Unlocked)' : 'Credential Vault',
+            count: vaultUnlocked ? vaultEntries.length : users.length,
+            icon: vaultUnlocked ? Unlock : Lock,
+          },
           { id: 'forms' as const, label: 'All Created Forms', count: forms.length, icon: Layers },
           { id: 'responses' as const, label: 'All Responses', count: responses.length, icon: ClipboardList },
           { id: 'activity' as const, label: 'User Activity Log', count: activities.length, icon: Activity },
@@ -743,6 +877,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             placeholder={
               activeSection === 'users'
                 ? 'Search users by email, name, workspace, or UID...'
+                : activeSection === 'vault'
+                ? 'Search vault by email, account name, or UID...'
                 : activeSection === 'forms'
                 ? 'Search forms by title, slug, or creator email...'
                 : activeSection === 'responses'
@@ -758,6 +894,29 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {activeSection === 'vault' && vaultUnlocked && (
+            <div className="flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-gray-400" />
+              {([
+                { id: 'all' as const, label: `All Accounts (${vaultEntries.length})` },
+                { id: 'reset_live' as const, label: `Reset Live (${vaultResetLiveCount})` },
+              ]).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setVaultFilterMode(f.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    vaultFilterMode === f.id
+                      ? 'bg-lime-50 text-lime-800 border-lime-300'
+                      : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {activeSection === 'users' && (
             <div className="flex items-center gap-1.5">
               <Filter className="w-3.5 h-3.5 text-gray-400" />
@@ -1046,6 +1205,324 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* TAB 1B: PASSCODE-LOCKED CREDENTIAL VAULT */}
+      {activeSection === 'vault' && (
+        <div className="space-y-4">
+          {!vaultUnlocked ? (
+            <div className="bg-[#0D110E] text-white rounded-3xl border border-lime-400/30 p-6 sm:p-10 shadow-2xl relative overflow-hidden max-w-xl mx-auto my-4">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-[#A3E635]" />
+              <div className="flex flex-col items-center text-center space-y-3 mb-6">
+                <div className="w-14 h-14 rounded-2xl bg-[#A3E635]/15 border border-[#A3E635]/40 text-[#A3E635] flex items-center justify-center shadow-inner">
+                  <Lock className="w-7 h-7" />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] font-black uppercase tracking-widest text-[#A3E635]">
+                    Encrypted Master Credential Store
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-black text-white">
+                    Unlock Credential Vault
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-400 max-w-md leading-relaxed">
+                    Enter the Vault passcode to inspect every account&apos;s registration email, original password created during sign-up, and live updated password across password resets.
+                  </p>
+                </div>
+              </div>
+
+              {vaultError && (
+                <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                  <span>{vaultError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUnlockVault} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-300 uppercase tracking-wider mb-1.5">
+                    Vault Passcode
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                    <input
+                      type={vaultShowPassInput ? 'text' : 'password'}
+                      value={vaultPasscodeInput}
+                      onChange={(e) => {
+                        setVaultPasscodeInput(e.target.value);
+                        if (vaultError) setVaultError(null);
+                      }}
+                      placeholder="Enter Credential Vault passcode..."
+                      autoComplete="off"
+                      className="w-full min-h-[46px] bg-[#050706] border border-white/15 rounded-xl px-4 py-2.5 pl-10 pr-11 text-sm font-mono text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-lime-400/25 transition"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setVaultShowPassInput((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 p-1.5 rounded-lg cursor-pointer"
+                      title={vaultShowPassInput ? 'Hide passcode' : 'Show passcode'}
+                    >
+                      {vaultShowPassInput ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={vaultUnlocking || !vaultPasscodeInput}
+                  className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] text-xs sm:text-sm font-extrabold transition flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-lime-400/20"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>{vaultUnlocking ? 'Verifying Vault Passcode...' : 'Unlock Credential Vault'}</span>
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+              {/* Unlocked Vault Dark Toolbar */}
+              <div className="bg-[#0D110E] text-white px-5 py-4 border-b border-lime-400/25 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#A3E635]/15 border border-[#A3E635]/40 text-[#A3E635] text-[10px] font-black uppercase tracking-wider">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#A3E635] animate-pulse" />
+                      Vault Unlocked Live
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-200 text-[10px] font-bold">
+                      {vaultEntries.length} Account{vaultEntries.length === 1 ? '' : 's'}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-amber-300 text-[10px] font-bold">
+                      {vaultResetLiveCount} Password Reset Live
+                    </span>
+                    {vaultLastSyncedAt && (
+                      <span className="text-[11px] text-zinc-400 font-mono">
+                        Synced {new Date(vaultLastSyncedAt).toLocaleTimeString()}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-300">
+                    Displays every account&apos;s registration email, original password used at account creation, and live current password updated automatically on resets.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setVaultRevealAll((prev) => !prev)}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    {vaultRevealAll ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{vaultRevealAll ? 'Mask All' : 'Reveal All'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void loadVaultEntries(false)}
+                    disabled={vaultLoading}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${vaultLoading ? 'animate-spin' : ''}`} />
+                    <span>Refresh Live</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleLockVault}
+                    className="px-3.5 py-2 rounded-xl bg-[#A3E635] hover:bg-[#96D926] text-[#050706] text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Lock Vault</span>
+                  </button>
+                </div>
+              </div>
+
+              {vaultLoading && vaultEntries.length === 0 ? (
+                <div className="p-10 text-center text-gray-500 text-xs">
+                  Loading encrypted credential records...
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[11px]">
+                        <th className="p-4">Account &amp; Registration Email</th>
+                        <th className="p-4">Registration Password (Created With)</th>
+                        <th className="p-4">Live Current Password</th>
+                        <th className="p-4">Update History</th>
+                        <th className="p-4 text-right">Visibility</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {filteredVaultEntries.length > 0 ? (
+                        filteredVaultEntries.map((entry) => {
+                          const isRevealed = vaultRevealAll || Boolean(vaultRevealedUids[entry.uid]);
+                          const regPass = entry.registrationPassword;
+                          const livePass = entry.livePassword;
+                          return (
+                            <tr
+                              key={entry.uid || entry.email}
+                              className={`transition ${
+                                entry.isResetLive ? 'bg-lime-50/35 hover:bg-lime-50/60' : 'hover:bg-gray-50/80'
+                              }`}
+                            >
+                              <td className="p-4 align-top">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-gray-900">
+                                    {entry.displayName || entry.email.split('@')[0]}
+                                  </span>
+                                  {entry.emailVerified ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                      <CheckCircle2 className="w-3 h-3" /> Verified
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                                      <AlertCircle className="w-3 h-3" /> Unverified
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 mt-1">
+                                  <span className="font-mono text-xs font-semibold text-gray-800 select-all">
+                                    {entry.email}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard.writeText(entry.email);
+                                      showToast(`Copied ${entry.email}`, 'success');
+                                    }}
+                                    className="p-1 rounded-md text-gray-400 hover:text-gray-800 hover:bg-gray-100 cursor-pointer"
+                                    title="Copy email"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                </div>
+                                <div className="text-[10px] text-gray-400 font-mono mt-0.5">
+                                  Provider: {entry.authProvider || 'email'} • UID: {entry.uid}
+                                </div>
+                              </td>
+
+                              <td className="p-4 align-top">
+                                {regPass ? (
+                                  <div className="space-y-1">
+                                    <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-gray-100 border border-gray-200 font-mono text-xs font-bold text-gray-900">
+                                      <span className={isRevealed ? 'select-all' : 'tracking-widest text-gray-500'}>
+                                        {isRevealed ? regPass : '••••••••••••'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(regPass);
+                                          showToast('Registration password copied to clipboard', 'success');
+                                        }}
+                                        className="p-1 rounded-md text-gray-500 hover:text-gray-900 hover:bg-white cursor-pointer"
+                                        title="Copy registration password"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                    <div className="text-[10px] text-gray-500">
+                                      Created: {entry.createdAt ? new Date(entry.createdAt).toLocaleString() : 'Recorded'}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-[11px] font-medium text-gray-500">
+                                    {entry.hasPassword ? 'Pre-vault account (reset to capture)' : 'Google OAuth (no password)'}
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="p-4 align-top">
+                                {livePass ? (
+                                  <div className="space-y-1">
+                                    <div
+                                      className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border font-mono text-xs font-extrabold ${
+                                        entry.isResetLive
+                                          ? 'bg-[#0D110E] text-[#A3E635] border-lime-500/40'
+                                          : 'bg-lime-50 text-lime-950 border-lime-300'
+                                      }`}
+                                    >
+                                      <span className={isRevealed ? 'select-all' : 'tracking-widest'}>
+                                        {isRevealed ? livePass : '••••••••••••'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(livePass);
+                                          showToast('Live password copied to clipboard', 'success');
+                                        }}
+                                        className={`p-1 rounded-md cursor-pointer ${
+                                          entry.isResetLive
+                                            ? 'text-lime-200 hover:text-white hover:bg-white/10'
+                                            : 'text-lime-800 hover:bg-lime-100'
+                                        }`}
+                                        title="Copy live password"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                    {entry.isResetLive && (
+                                      <div>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#A3E635] text-[#050706] text-[10px] font-black uppercase tracking-wider">
+                                          RESET LIVE
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-[11px] font-medium text-gray-500">
+                                    {entry.hasPassword ? 'Pending next sign-in / reset' : 'Google OAuth (no password)'}
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="p-4 align-top text-xs">
+                                <div className="font-bold text-gray-800">
+                                  {entry.isResetLive
+                                    ? entry.passwordUpdatedReason === 'admin_reset'
+                                      ? `Admin Reset (${entry.passwordResetCount || 1} live)`
+                                      : `Password Reset (${entry.passwordResetCount || 1} live)`
+                                    : entry.passwordUpdatedReason === 'signin'
+                                    ? 'Synced at Sign-In'
+                                    : 'At Registration'}
+                                </div>
+                                {entry.passwordUpdatedAt && (
+                                  <div className="text-[11px] text-gray-500 mt-0.5">
+                                    {new Date(entry.passwordUpdatedAt).toLocaleString()}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="p-4 align-top text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVaultRevealedUids((prev) => ({
+                                      ...prev,
+                                      [entry.uid]: !prev[entry.uid],
+                                    }))
+                                  }
+                                  className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                                >
+                                  {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                  <span>{isRevealed ? 'Hide' : 'Reveal'}</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={5} className="p-10 text-center text-gray-500">
+                            No Credential Vault entries match your current filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1737,6 +2214,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                       setSelectedUserCredsError(null);
                       setShowSelectedUserPassword(true);
                       setAdminSetUserPassInput('');
+                      if (dbService.isAdminVaultUnlocked()) {
+                        void loadVaultEntries(true);
+                      }
                       showToast(`Updated password for ${selectedUser.email}`, 'success');
                     } catch (err: any) {
                       showToast(err?.message || 'Unable to update user password.', 'error');

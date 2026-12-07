@@ -145,6 +145,24 @@ export interface AdminUserCredentialsBundle {
   smtp?: AdminUserSmtpCredentials;
 }
 
+export interface AdminVaultEntry {
+  uid: string;
+  email: string;
+  displayName?: string;
+  authProvider?: string;
+  emailVerified?: boolean;
+  status: 'active' | 'suspended';
+  hasPassword: boolean;
+  registrationPassword: string | null;
+  livePassword: string | null;
+  isResetLive: boolean;
+  passwordUpdatedAt?: string;
+  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin';
+  passwordResetCount?: number;
+  createdAt?: string;
+  lastLogin?: string;
+}
+
 export interface ActivityLogEntry {
   id: string;
   ownerId?: string;
