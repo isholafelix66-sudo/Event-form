@@ -1099,89 +1099,65 @@ async function resolveVerifiedFirebaseHeader(req: express.Request): Promise<{
 
 async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null> {
   const cookies = parseCookies(req);
-  const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
-  if (verifyAdminSessionToken(explicitAdminHeader)) {
-    const fb = await resolveVerifiedFirebaseHeader(req);
-    const fbIsUniversalAdmin =
-      Boolean(fb) &&
-      (fb!.decoded.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
-      fb!.decoded.email_verified === true;
-    return {
-      uid: 'admin-1',
-      email: UNIVERSAL_ADMIN_EMAIL,
-      isUniversalAdmin: true,
-      ...(fbIsUniversalAdmin ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
-    };
-  }
-
   const authHeader = req.headers.authorization || '';
-  if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token) {
-      // Check server-issued user session token first
-      const verifiedUser = verifyUserSessionToken(token);
-      if (verifiedUser) {
-        const stored = serverStore.platformData.users[verifiedUser.uid];
-        if (stored?.status === 'suspended' || serverStore.isUserTombstoned(verifiedUser.uid, verifiedUser.email)) return null;
-        const fb = await resolveVerifiedFirebaseHeader(req);
-        const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedUser.uid;
-        return {
-          uid: verifiedUser.uid,
-          email: verifiedUser.email,
-          isUniversalAdmin: false,
-          ...(matchesFb ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
-        };
-      }
-      // Check Firebase / Google ID token (Admin SDK + pure-Node RSA fallback)
-      const decoded = await verifyIdTokenWithFallback(token);
-      if (decoded) {
-        const email = (decoded.email || '').toLowerCase();
-        if (serverStore.isUserTombstoned(decoded.uid, email)) return null;
-        if (serverStore.platformData.users[decoded.uid]?.status === 'suspended') return null;
-        const isUniversalAdmin =
-          email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
-        return {
-          uid: email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'admin-1' : decoded.uid,
-          email: decoded.email || '',
-          isUniversalAdmin,
-          firebaseIdToken: token,
-          firebaseUid: decoded.uid,
-        };
-      }
-      return null;
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const explicitFbHeader = typeof req.headers['x-firebase-id-token'] === 'string' ? req.headers['x-firebase-id-token'].trim() : '';
+  const tokenToVerify = explicitFbHeader || bearerToken;
+
+  // 1. Check Bearer / Firebase ID token first
+  if (tokenToVerify) {
+    const decoded = await verifyIdTokenWithFallback(tokenToVerify);
+    if (decoded) {
+      const email = (decoded.email || '').toLowerCase();
+      if (serverStore.isUserTombstoned(decoded.uid, email)) return null;
+      if (serverStore.platformData.users[decoded.uid]?.status === 'suspended') return null;
+      const isUniversalAdmin = email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
+      return {
+        uid: isUniversalAdmin ? 'admin-1' : decoded.uid,
+        email: decoded.email || '',
+        isUniversalAdmin,
+        firebaseIdToken: tokenToVerify,
+        firebaseUid: decoded.uid,
+      };
+    }
+    const verifiedUser = verifyUserSessionToken(tokenToVerify);
+    if (verifiedUser) {
+      const stored = serverStore.platformData.users[verifiedUser.uid];
+      if (stored?.status === 'suspended' || serverStore.isUserTombstoned(verifiedUser.uid, verifiedUser.email)) return null;
+      const isUniversalAdmin = verifiedUser.email.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+      return {
+        uid: isUniversalAdmin ? 'admin-1' : verifiedUser.uid,
+        email: verifiedUser.email,
+        isUniversalAdmin,
+      };
     }
   }
 
-  const adminCookie = cookies['ef_admin_session'];
-  if (verifyAdminSessionToken(adminCookie)) {
-    const fb = await resolveVerifiedFirebaseHeader(req);
-    const fbIsUniversalAdmin =
-      Boolean(fb) &&
-      (fb!.decoded.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
-      fb!.decoded.email_verified === true;
-    return {
-      uid: 'admin-1',
-      email: UNIVERSAL_ADMIN_EMAIL,
-      isUniversalAdmin: true,
-      ...(fbIsUniversalAdmin ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
-    };
-  }
-
+  // 2. Check user session cookie
   const userCookie = cookies['ef_user_session'];
   if (userCookie) {
     const verifiedCookieUser = verifyUserSessionToken(userCookie);
     if (verifiedCookieUser) {
       const stored = serverStore.platformData.users[verifiedCookieUser.uid];
       if (stored?.status === 'suspended' || serverStore.isUserTombstoned(verifiedCookieUser.uid, verifiedCookieUser.email)) return null;
-      const fb = await resolveVerifiedFirebaseHeader(req);
-      const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedCookieUser.uid;
+      const isUniversalAdmin = verifiedCookieUser.email.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
       return {
-        uid: verifiedCookieUser.uid,
+        uid: isUniversalAdmin ? 'admin-1' : verifiedCookieUser.uid,
         email: verifiedCookieUser.email,
-        isUniversalAdmin: false,
-        ...(matchesFb ? { firebaseIdToken: fb!.token, firebaseUid: fb!.decoded.uid } : {}),
+        isUniversalAdmin,
       };
     }
+  }
+
+  // 3. Check admin session token / header only if no regular user token was provided
+  const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
+  const adminCookie = cookies['ef_admin_session'];
+  if (verifyAdminSessionToken(explicitAdminHeader) || verifyAdminSessionToken(adminCookie)) {
+    return {
+      uid: 'admin-1',
+      email: UNIVERSAL_ADMIN_EMAIL,
+      isUniversalAdmin: true,
+    };
   }
 
   return null;
