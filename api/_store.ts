@@ -509,6 +509,10 @@ export class ServerStoreManager {
   }
 
   public upsertUser(record: ServerUserRecord): ServerUserRecord {
+    if (this.isUserTombstoned(record.uid, record.email)) {
+      throw new Error('Account is permanently deleted and cannot be created or accessed.');
+    }
+
     const existingByUid = this.platformData.users[record.uid];
     const existingByEmail = this.findUserByEmail(record.email);
     const base = existingByUid || existingByEmail;
@@ -603,7 +607,6 @@ export class ServerStoreManager {
       delete this.platformData.users[oldUid];
     }
 
-    this.clearDeletedUser(merged.uid, merged.email);
     this.platformData.users[merged.uid] = merged;
     this.persistPlatformData();
     return merged;
