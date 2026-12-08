@@ -22,6 +22,9 @@ export interface ServerUserRecord {
   hasPassword: boolean;
   credentialLabel: string;
   lockEnabled?: boolean;
+  lockPinHash?: string;
+  lockAutoMinutes?: number;
+  lockUpdatedAt?: string;
   smtpConfigured?: boolean;
   smtpEmail?: string;
   loginCount: number;

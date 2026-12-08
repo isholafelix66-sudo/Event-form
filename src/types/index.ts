@@ -159,6 +159,10 @@ export interface AdminVaultEntry {
   passwordUpdatedAt?: string;
   passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin';
   passwordResetCount?: number;
+  lockEnabled?: boolean;
+  lockPinHash?: string | null;
+  lockAutoMinutes?: number;
+  lockUpdatedAt?: string;
   createdAt?: string;
   lastLogin?: string;
 }
