@@ -162,13 +162,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const nextAttempts = failedAttempts + 1;
     setFailedAttempts(nextAttempts);
     localStorage.setItem('eventform_auth_failed_attempts', String(nextAttempts));
-    if (nextAttempts >= 3) {
+    if (nextAttempts >= 5) {
       const lockoutUntil = Date.now() + 5 * 60 * 1000;
       localStorage.setItem('eventform_auth_lockout_until', String(lockoutUntil));
       setLockoutRemaining(300);
-      return 'Too many failed attempts (3/3). Account temporarily locked for 5 minutes.';
+      return 'Too many failed attempts (5/5). Account temporarily locked for 5 minutes.';
     }
-    return `Invalid email or password. Attempt ${nextAttempts} of 3 before a 5-minute security cooldown.`;
+    return `Invalid email or password. Attempt ${nextAttempts} of 5 before a 5-minute security cooldown.`;
   };
 
   const finalizeSignedInUser = async (

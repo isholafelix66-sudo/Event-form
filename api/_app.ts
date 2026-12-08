@@ -2098,11 +2098,11 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const existing = serverStore.findUserByEmail(rawEmail);
-    if (serverStore.isUserTombstoned(existing?.uid, rawEmail)) {
+    if (serverStore.isUserTombstoned(existing?.uid, rawEmail) || serverStore.isUserTombstoned('', rawEmail)) {
       return res.status(403).json({
         success: false,
-        code: 'auth/deleted-account',
-        message: 'This account has been deleted by an administrator and cannot be used.',
+        code: 'auth/account-does-not-exist',
+        message: 'This account does not exist.',
       });
     }
 
@@ -2215,7 +2215,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (serverStore.isUserTombstoned(verifiedUid, verifiedEmail)) {
       return res.status(403).json({
         success: false,
-        message: 'This account has been deleted by an administrator and cannot be used.',
+        message: 'This account does not exist.',
       });
     }
 

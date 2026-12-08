@@ -104,13 +104,13 @@ export const UserWorkspaceLockModal: React.FC<UserWorkspaceLockModalProps> = ({
         setErrorShake(true);
         setTimeout(() => setErrorShake(false), 500);
 
-        if (nextAttempts >= 3) {
+        if (nextAttempts >= 5) {
           const cooldownUntil = Date.now() + 60 * 1000; // 60-second rate limit countdown
           localStorage.setItem(`eventform_pin_cooldown_${uid}`, String(cooldownUntil));
           setCooldownSeconds(60);
-          setErrorMsg('Too many incorrect PIN attempts (3/3). Rate limit active for 60 seconds, or reset your PIN using an email code.');
+          setErrorMsg('Too many incorrect PIN attempts (5/5). Rate limit active for 60 seconds, or reset your PIN using an email code.');
         } else {
-          setErrorMsg(`Incorrect PIN. ${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} remaining before rate limit cooldown.`);
+          setErrorMsg(`Incorrect PIN. ${5 - nextAttempts} attempt${5 - nextAttempts === 1 ? '' : 's'} remaining before rate limit cooldown.`);
         }
       }
     } finally {
