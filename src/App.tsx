@@ -570,11 +570,10 @@ function AppContent() {
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        writeSessionHint(true);
-        setAuthUser(user);
         try {
           const profile = await dbService.syncUserProfile(user);
           if (profile?.requiresReactivation) {
+            await signOut(auth).catch(() => {});
             handleTerminatedRedirect({
               reason: 'requires_reactivation',
               message: REACTIVATION_REQUIRED_MESSAGE,
@@ -583,9 +582,12 @@ function AppContent() {
             setAuthReady(true);
             return;
           }
+          writeSessionHint(true);
+          setAuthUser(user);
           setUserProfile(profile);
           dbService.syncWorkspaceSnapshot(user.uid).catch(() => {});
         } catch (syncErr: any) {
+          await signOut(auth).catch(() => {});
           if (syncErr?.code === 'auth/account-deleted') {
             handleTerminatedRedirect({
               reason: 'deleted',
@@ -604,15 +606,11 @@ function AppContent() {
             setAuthReady(true);
             return;
           }
-          setUserProfile({
-            uid: user.uid,
-            email: user.email || '',
-            displayName: user.displayName || user.email?.split('@')[0] || 'Workspace User',
-            status: 'active',
-            role: 'user',
-            emailVerified: true,
-            createdAt: new Date().toISOString(),
-          });
+          writeSessionHint(false);
+          setUserMemoryToken(null);
+          dbService.clearClientSessionCaches();
+          setAuthUser(null);
+          setUserProfile(null);
         }
       } else {
         // Fast-path: only check HttpOnly server session cookie if user previously logged in
@@ -1315,17 +1313,17 @@ function AppContent() {
                         setAccountTerminationBanner(null);
                         setAuthInitialMode(null);
                         setAuthPrefillEmail('');
-                        writeSessionHint(true);
                         if (signedInUser && !auth.currentUser) {
-                          setAuthUser({
-                            uid: signedInUser.uid,
-                            email: signedInUser.email || '',
-                            displayName: signedInUser.displayName || 'Workspace User',
-                          } as any);
-                          setAuthReady(true);
                           try {
                             const profile = await dbService.syncUserProfile(signedInUser);
+                            writeSessionHint(true);
+                            setAuthUser({
+                              uid: signedInUser.uid,
+                              email: signedInUser.email || '',
+                              displayName: signedInUser.displayName || 'Workspace User',
+                            } as any);
                             setUserProfile(profile);
+                            setAuthReady(true);
                             dbService.syncWorkspaceSnapshot(signedInUser.uid).catch(() => {});
                           } catch (err: any) {
                             if (err?.code === 'auth/account-deleted') {
@@ -1344,15 +1342,15 @@ function AppContent() {
                               });
                               return;
                             }
-                            setUserProfile({
-                              uid: signedInUser.uid,
+                            terminateUserSession({
+                              reason: 'deleted',
+                              message: err?.message || ACCOUNT_NOT_FOUND_MESSAGE,
                               email: signedInUser.email || '',
-                              displayName: signedInUser.displayName || 'Workspace User',
-                              status: 'active',
-                              role: 'user',
-                              createdAt: new Date().toISOString(),
                             });
+                            return;
                           }
+                        } else {
+                          writeSessionHint(true);
                         }
                         setCurrentRole('admin');
                         setCurrentTab('overview');

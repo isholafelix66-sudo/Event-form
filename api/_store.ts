@@ -610,44 +610,32 @@ export class ServerStoreManager {
     return false;
   }
 
-  public isUserTombstoned(uid?: string, email?: string, recordCreatedAt?: string): boolean {
+  public isUserTombstoned(uid?: string, email?: string, _recordCreatedAt?: string): boolean {
     const cleanUid = uid ? uid.trim() : '';
     const cleanEmail = email ? email.trim().toLowerCase() : '';
-    const recordMs = recordCreatedAt ? new Date(recordCreatedAt).getTime() : 0;
 
-    // 1. Check active deleted/permanently revoked tombstones
+    // 1. Check if this specific UID was deleted (UIDs are permanently tombstoned to protect past sessions)
     const map = this.platformData.deletedUserIds;
-    if (map) {
-      const keys: string[] = [];
-      if (cleanUid) keys.push(cleanUid);
-      if (cleanEmail) keys.push(`email:${cleanEmail}`);
-      for (const key of keys) {
-        const deletedAt = map[key];
-        if (!deletedAt) continue;
-        const deletedMs = new Date(deletedAt).getTime();
-        if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
-          return true;
-        }
+    if (cleanUid && map?.[cleanUid]) return true;
+
+    // 2. If an active account currently exists for this email, the email is active (reopened or restored)
+    if (cleanEmail) {
+      const activeUser = this.findUserByEmail(cleanEmail);
+      if (activeUser && activeUser.status === 'active' && (!cleanUid || activeUser.uid === cleanUid)) {
+        return false;
       }
     }
 
-    // 2. Check archived users awaiting restore or permanent deletion
+    // 3. Check active deleted tombstones for email (when no active user exists)
+    if (cleanEmail && map?.[`email:${cleanEmail}`]) return true;
+
+    // 4. Check archived users awaiting restore or permanent deletion (when no active user exists)
     const archivedMap = this.platformData.archivedUsers;
     if (archivedMap) {
-      if (cleanUid && archivedMap[cleanUid]) {
-        const deletedMs = new Date(archivedMap[cleanUid].deletedAt || 0).getTime();
-        if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
-          return true;
-        }
-      }
+      if (cleanUid && archivedMap[cleanUid]) return true;
       if (cleanEmail) {
         for (const arch of Object.values(archivedMap)) {
-          if (arch?.email?.toLowerCase() === cleanEmail) {
-            const deletedMs = new Date(arch.deletedAt || 0).getTime();
-            if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
-              return true;
-            }
-          }
+          if (arch?.email?.toLowerCase() === cleanEmail) return true;
         }
       }
     }
@@ -852,8 +840,19 @@ export class ServerStoreManager {
 
     const now = new Date().toISOString();
     const resolvedEmail = (archived.email || archived.userSnapshot?.email || '').trim().toLowerCase();
+    if (resolvedEmail && this.findUserByEmail(resolvedEmail)) {
+      throw new Error(`An active user account with email ${resolvedEmail} already exists.`);
+    }
     this.clearDeletedUser(cleanUid, resolvedEmail);
     delete this.platformData.archivedUsers![cleanUid];
+    if (resolvedEmail && this.platformData.archivedUsers) {
+      for (const [archUid, archEntry] of Object.entries(this.platformData.archivedUsers)) {
+        if (archEntry?.email?.toLowerCase() === resolvedEmail) {
+          this.clearDeletedUser(archUid, resolvedEmail);
+          delete this.platformData.archivedUsers[archUid];
+        }
+      }
+    }
 
     const restoredUser: ServerUserRecord = {
       ...(archived.userSnapshot || {
@@ -1090,8 +1089,17 @@ export class ServerStoreManager {
   }
 
   public upsertUser(record: ServerUserRecord): ServerUserRecord {
-    if (this.isUserTombstoned(record.uid, record.email)) {
-      throw new Error('Account is permanently deleted and cannot be created or accessed.');
+    const cleanUid = String(record.uid || '').trim();
+    const cleanEmail = String(record.email || '').trim().toLowerCase();
+
+    // Check if this specific UID was permanently tombstoned
+    if (cleanUid && this.platformData.deletedUserIds?.[cleanUid]) {
+      throw new Error('Account UID is permanently deleted and cannot be created or accessed.');
+    }
+
+    // When opening/upserting an active account for an email, clear any lingering email tombstone
+    if (record.status === 'active' && cleanEmail) {
+      this.clearDeletedUser('', cleanEmail);
     }
 
     const existingByUid = this.platformData.users[record.uid];

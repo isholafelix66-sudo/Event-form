@@ -508,33 +508,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               displayName: trimmedName || trimmedEmail.split('@')[0],
             }),
           }).catch(() => null);
-          if (signupRes) {
-            const signupData = await safeParseAuthJson(signupRes);
-            if (!signupRes.ok || signupData?.success === false) {
-              if (signupRes.status === 403 || signupData?.accountDeleted || signupData?.requiresReactivation) {
-                await user.delete().catch(() => {});
-                await signOut(auth).catch(() => {});
-                throw {
-                  code: signupData?.code || 'auth/account-deleted',
-                  message: signupData?.message || ACCOUNT_NOT_FOUND_MESSAGE,
-                };
-              }
-            } else if (signupData?.userToken) {
-              setUserMemoryToken(signupData.userToken);
+          if (!signupRes) {
+            await signOut(auth).catch(() => {});
+            throw {
+              code: 'auth/server-verification-failed',
+              message: 'Unable to reach the server to verify your registration. Please try again.',
+            };
+          }
+          const signupData = await safeParseAuthJson(signupRes);
+          if (!signupRes.ok || signupData?.success === false) {
+            if (signupRes.status === 403 || signupData?.accountDeleted || signupData?.requiresReactivation) {
+              await user.delete().catch(() => {});
+              await signOut(auth).catch(() => {});
+              throw {
+                code: signupData?.code || 'auth/account-deleted',
+                message: signupData?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+              };
             }
+          } else if (signupData?.userToken) {
+            setUserMemoryToken(signupData.userToken);
           }
         } catch (err: any) {
           const code = err?.code || '';
-          if (
-            code === 'auth/email-already-in-use' ||
+          if (code === 'auth/email-already-in-use') {
+            // Check if this was a deleted account being reopened
+            try {
+              user = await handleServerSignup(trimmedEmail, password, trimmedName);
+              try {
+                const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
+                user = cred.user;
+              } catch {
+                try {
+                  const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+                  user = cred.user;
+                } catch {
+                  // Use server-authenticated user
+                }
+              }
+            } catch (serverErr: any) {
+              throw serverErr;
+            }
+          } else if (
             code === 'auth/invalid-email' ||
             code === 'auth/weak-password' ||
             code === 'auth/account-deleted' ||
-            code === 'auth/requires-reactivation'
+            code === 'auth/requires-reactivation' ||
+            code === 'auth/server-verification-failed'
           ) {
             throw err;
+          } else {
+            user = await handleServerSignup(trimmedEmail, password, trimmedName);
           }
-          user = await handleServerSignup(trimmedEmail, password, trimmedName);
         }
 
         const ok = await finalizeSignedInUser(user, trimmedName, 'email', password);
@@ -598,7 +622,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setErrorBanner(error?.message || REACTIVATION_REQUIRED_MESSAGE);
         return;
       }
-      if (error?.code === 'auth/account-deleted') {
+      if (
+        error?.code === 'auth/account-deleted' ||
+        error?.code === 'auth/server-verification-failed' ||
+        auth.currentUser
+      ) {
         await signOut(auth).catch(() => {});
         setUserMemoryToken(null);
       }

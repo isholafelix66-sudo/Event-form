@@ -1031,6 +1031,68 @@ function verifyUserSessionToken(token: string | undefined): { uid: string; email
   }
 }
 
+async function purgeFirebaseAuthUser(params: {
+  uid?: string;
+  email?: string;
+  password?: string;
+  idToken?: string;
+}): Promise<boolean> {
+  const cleanUid = params.uid ? params.uid.trim() : '';
+  const cleanEmail = params.email ? params.email.trim().toLowerCase() : '';
+  const { adminAuth } = await getAdminServices();
+
+  if (adminAuth && cleanUid && !cleanUid.startsWith('admin-')) {
+    try {
+      await adminAuth.deleteUser(cleanUid);
+      return true;
+    } catch {
+      // Identity Toolkit API / IAM fallback
+    }
+  }
+
+  if (params.idToken && firebaseConfig.apiKey) {
+    try {
+      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${firebaseConfig.apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: params.idToken }),
+      });
+      if (res.ok) return true;
+    } catch {
+      // ignore
+    }
+  }
+
+  if (cleanEmail && params.password && firebaseConfig.apiKey) {
+    try {
+      const loginRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: cleanEmail, password: params.password, returnSecureToken: true }),
+        }
+      );
+      const loginData = await loginRes.json().catch(() => null);
+      if (loginData?.idToken) {
+        const delRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${firebaseConfig.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: loginData.idToken }),
+          }
+        );
+        if (delRes.ok) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return false;
+}
+
 function parseCookies(req: express.Request): Record<string, string> {
   const header = req.headers.cookie;
   const result: Record<string, string> = {};
@@ -1120,7 +1182,10 @@ async function resolveVerifiedFirebaseHeader(req: express.Request): Promise<{
   return null;
 }
 
-async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null> {
+async function verifyCaller(
+  req: express.Request,
+  options?: { preferAdmin?: boolean }
+): Promise<VerifiedCaller | null> {
   (req as any)._terminatedReason = undefined;
   (req as any)._terminatedEmail = undefined;
 
@@ -1129,6 +1194,43 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const explicitFbHeader = typeof req.headers['x-firebase-id-token'] === 'string' ? req.headers['x-firebase-id-token'].trim() : '';
   const tokenToVerify = explicitFbHeader || bearerToken;
+
+  const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
+  const adminCookie = cookies['ef_admin_session'];
+  const reqPath = String(req.path || req.originalUrl || '');
+  const preferAdmin = Boolean(options?.preferAdmin || reqPath.startsWith('/api/admin/'));
+
+  const resolveAdminSessionCaller = async (): Promise<VerifiedCaller | null> => {
+    if (!verifyAdminSessionToken(explicitAdminHeader) && !verifyAdminSessionToken(adminCookie)) {
+      return null;
+    }
+    let firebaseIdToken: string | undefined;
+    let firebaseUid: string | undefined;
+    if (tokenToVerify) {
+      const decoded = await verifyIdTokenWithFallback(tokenToVerify);
+      if (
+        decoded &&
+        (decoded.email || '').toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase() &&
+        decoded.email_verified === true
+      ) {
+        firebaseIdToken = tokenToVerify;
+        firebaseUid = decoded.uid;
+      }
+    }
+    return {
+      uid: 'admin-1',
+      email: UNIVERSAL_ADMIN_EMAIL,
+      isUniversalAdmin: true,
+      ...(firebaseIdToken ? { firebaseIdToken, firebaseUid } : {}),
+    };
+  };
+
+  if (preferAdmin) {
+    const adminSessionCaller = await resolveAdminSessionCaller();
+    if (adminSessionCaller) {
+      return adminSessionCaller;
+    }
+  }
 
   const checkAccountGate = (params: {
     uid: string;
@@ -1164,7 +1266,7 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
     return true;
   };
 
-  // 1. Check Bearer / Firebase ID token first
+  // 1. Check Bearer / Firebase ID token
   if (tokenToVerify) {
     const decoded = await verifyIdTokenWithFallback(tokenToVerify);
     if (decoded) {
@@ -1215,18 +1317,8 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
     }
   }
 
-  // 3. Check admin session token / header only if no regular user token was provided
-  const explicitAdminHeader = req.headers['x-admin-token'] as string | undefined;
-  const adminCookie = cookies['ef_admin_session'];
-  if (verifyAdminSessionToken(explicitAdminHeader) || verifyAdminSessionToken(adminCookie)) {
-    return {
-      uid: 'admin-1',
-      email: UNIVERSAL_ADMIN_EMAIL,
-      isUniversalAdmin: true,
-    };
-  }
-
-  return null;
+  // 3. Fallback: Check admin session token / header
+  return await resolveAdminSessionCaller();
 }
 
 function isAdminPasscodeConfigured(): boolean {
@@ -1432,7 +1524,7 @@ function adminRateLimit(req: express.Request, res: express.Response, next: expre
   } else {
     ipMap[ip].count++;
   }
-  if (ipMap[ip].count > 120) {
+  if (ipMap[ip].count > 300) {
     return res.status(429).json({ success: false, message: 'Rate limit exceeded. Please try again in a minute.' });
   }
   next();
@@ -2137,20 +2229,17 @@ If the question is outside this knowledge base, respond politely and include [FA
     const verifiedFbUid =
       fbCaller && (fbCaller.decoded.email || '').toLowerCase() === rawEmail ? fbCaller.decoded.uid : '';
 
-    if (serverStore.isUserTombstoned(verifiedFbUid, rawEmail) || serverStore.isUserTombstoned('', rawEmail)) {
-      clearPartitionedCookie(res, 'ef_user_session');
-      return res.status(403).json({
-        success: false,
-        accountDeleted: true,
-        code: 'auth/account-deleted',
-        message: ACCOUNT_NOT_FOUND_MESSAGE,
-      });
-    }
-
     const existing =
       (verifiedFbUid ? serverStore.platformData.users[verifiedFbUid] : null) ||
       serverStore.findUserByEmail(rawEmail);
-    if (existing?.requiresReactivation) {
+
+    const isActiveAccount = Boolean(
+      existing &&
+        existing.status === 'active' &&
+        !serverStore.isUserTombstoned(existing.uid, existing.email)
+    );
+
+    if (isActiveAccount && existing?.requiresReactivation) {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(403).json({
         success: false,
@@ -2160,7 +2249,8 @@ If the question is outside this knowledge base, respond politely and include [FA
         message: REACTIVATION_REQUIRED_MESSAGE,
       });
     }
-    if (existing && existing.hasPassword && !verifiedFbUid) {
+
+    if (isActiveAccount && existing?.hasPassword && !verifiedFbUid) {
       return res.status(409).json({
         success: false,
         code: 'auth/email-already-in-use',
@@ -2168,7 +2258,20 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const uid = verifiedFbUid || existing?.uid || buildDeterministicUid('user', rawEmail);
+    // If this email was previously deleted or orphaned, purge any old Firebase Auth user and clear email tombstone
+    const oldArchived = Object.values(serverStore.platformData.archivedUsers || {}).find(
+      (a) => a?.email?.toLowerCase() === rawEmail
+    );
+    const oldPass = oldArchived?.userSnapshot?.passwordEncrypted
+      ? decryptSecret(oldArchived.userSnapshot.passwordEncrypted)
+      : '';
+    await purgeFirebaseAuthUser({
+      email: rawEmail,
+      password: password || oldPass,
+    });
+    serverStore.clearDeletedUser('', rawEmail);
+
+    const uid = verifiedFbUid || buildDeterministicUid('user', `${rawEmail}-${Date.now()}`);
     const now = new Date().toISOString();
     const isUniversalEmail = rawEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
 
@@ -2183,10 +2286,10 @@ If the question is outside this knowledge base, respond politely and include [FA
       emailVerified: true,
       passwordHash: hashSecretScrypt(password),
       passwordEncrypted: encryptSecret(password),
-      registrationPasswordEncrypted: existing?.registrationPasswordEncrypted || encryptSecret(password),
+      registrationPasswordEncrypted: encryptSecret(password),
       passwordUpdatedAt: now,
       passwordUpdatedReason: 'registration',
-      passwordResetCount: existing?.passwordResetCount || 0,
+      passwordResetCount: 0,
       hasPassword: true,
       credentialLabel: 'Encrypted Password',
       requiresReactivation: false,
@@ -2832,6 +2935,17 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     let dbDeleted = false;
     let authDeleted = false;
+
+    const userPass = archivedEntry.userSnapshot?.passwordEncrypted
+      ? decryptSecret(archivedEntry.userSnapshot.passwordEncrypted)
+      : '';
+    await purgeFirebaseAuthUser({
+      uid,
+      email,
+      password: userPass,
+      idToken: caller.firebaseIdToken,
+    }).catch(() => false);
+
     const { adminDb, adminAuth } = await getAdminServices();
     if (adminAuth) {
       try {
@@ -3328,7 +3442,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
   });
 
-  app.get('/api/admin/users/:uid/credentials', adminRateLimit, async (req, res) => {
+  app.get('/api/admin/users/:uid/credentials', async (req, res) => {
     const caller = await verifyCaller(req);
     if (!caller?.isUniversalAdmin) {
       return res.status(403).json({
@@ -3633,7 +3747,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
   });
 
-  app.get('/api/admin/vault/entries', adminRateLimit, async (req, res) => {
+  app.get('/api/admin/vault/entries', async (req, res) => {
     const caller = await verifyCaller(req);
     if (!caller?.isUniversalAdmin) {
       return res.status(403).json({
@@ -4360,6 +4474,7 @@ If the question is outside this knowledge base, respond politely and include [FA
           if (
             fid &&
             !deletedFormIds[fid] &&
+            !serverStore.isFormArchivedOrDeleted(fid) &&
             !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
           ) {
             formMap.set(fid, data);
@@ -4371,7 +4486,7 @@ If the question is outside this knowledge base, respond politely and include [FA
           if (
             rid &&
             !deletedResponseIds[rid] &&
-            !(data?.formId && deletedFormIds[data.formId]) &&
+            !(data?.formId && (deletedFormIds[data.formId] || serverStore.isFormArchivedOrDeleted(data.formId))) &&
             !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
           ) {
             responseMap.set(rid, data);
@@ -4640,6 +4755,15 @@ If the question is outside this knowledge base, respond politely and include [FA
     let dbDeleted = false;
     let authDeleted = false;
 
+    const userPass = archivedEntry.userSnapshot?.passwordEncrypted
+      ? decryptSecret(archivedEntry.userSnapshot.passwordEncrypted)
+      : '';
+    await purgeFirebaseAuthUser({
+      uid,
+      email: removedEmail,
+      password: userPass,
+    }).catch(() => false);
+
     const { adminDb, adminAuth } = await getAdminServices();
     if (adminAuth) {
       try {
@@ -4887,6 +5011,15 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     memorySmtpVault.delete(uid);
     persistVaultToDisk();
+
+    const userPass = removed.userSnapshot?.passwordEncrypted
+      ? decryptSecret(removed.userSnapshot.passwordEncrypted)
+      : '';
+    await purgeFirebaseAuthUser({
+      uid,
+      email: removed.email,
+      password: userPass,
+    }).catch(() => false);
 
     const { adminDb, adminAuth } = await getAdminServices();
     if (adminAuth) {

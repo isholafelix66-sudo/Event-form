@@ -306,6 +306,32 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+export async function getAdminAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'EventForm-Client',
+  };
+  const activeAdminTok = getAdminMemoryToken();
+  if (activeAdminTok) {
+    headers['x-admin-token'] = activeAdminTok;
+  }
+  try {
+    if (
+      auth.currentUser &&
+      auth.currentUser.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()
+    ) {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+        headers['X-Firebase-Id-Token'] = token;
+      }
+    }
+  } catch {
+    // ignore Firebase token read errors; x-admin-token + HttpOnly cookie remain authoritative
+  }
+  return headers;
+}
+
 export async function parseApiJson<T = any>(res: Response): Promise<T> {
   const rawText = await res.text();
   const trimmed = rawText.trim();
@@ -499,6 +525,20 @@ class DatabaseService {
     }
   }
 
+  private replaceTombstones(input: { formIds?: string[]; responseIds?: string[]; userKeys?: string[] }) {
+    if (Array.isArray(input.formIds)) {
+      this.deletedFormIds = new Set(input.formIds.filter((id) => typeof id === 'string' && id));
+    }
+    if (Array.isArray(input.responseIds)) {
+      this.deletedResponseIds = new Set(input.responseIds.filter((id) => typeof id === 'string' && id));
+    }
+    if (Array.isArray(input.userKeys)) {
+      this.deletedUserKeys = new Set(input.userKeys.filter((k) => typeof k === 'string' && k));
+    }
+    this.persistTombstones();
+    this.pruneAllLocalCachesByTombstones();
+  }
+
   async syncTombstonesFromServer(force = false): Promise<void> {
     const now = Date.now();
     if (!force && now - this.lastTombstoneSyncTs < 2500) return;
@@ -509,7 +549,7 @@ class DatabaseService {
       const res = await fetch('/api/workspace/tombstones', { headers, credentials: 'include' });
       if (!res.ok) return;
       const data = await res.json();
-      this.recordTombstones({
+      this.replaceTombstones({
         formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
         responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
         userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
@@ -757,7 +797,6 @@ class DatabaseService {
   }
 
   clearClientSessionCaches() {
-    vaultMemoryToken = null;
     this.formsByScope.clear();
     this.responsesByScope.clear();
     this.emailLogsByScope.clear();
@@ -878,13 +917,24 @@ class DatabaseService {
         }),
       });
     } catch {
-      return null;
+      throw Object.assign(
+        new Error('Unable to verify your account status with the server right now. Please try again.'),
+        { code: 'auth/server-verification-failed' }
+      );
     }
 
     const data = await res.json().catch(() => ({}));
     if (res.status === 403 && (data?.accountDeleted || data?.code === 'auth/account-deleted')) {
       setUserMemoryToken(null);
       this.clearClientSessionCaches();
+      if (user?.uid || user?.email) {
+        this.recordTombstones({
+          userKeys: [
+            ...(user?.uid ? [String(user.uid)] : []),
+            ...(user?.email ? [`email:${String(user.email).toLowerCase()}`] : []),
+          ],
+        });
+      }
       const msg = data?.message || ACCOUNT_NOT_FOUND_MESSAGE;
       emitAccountTerminatedEvent({
         reason: 'deleted',
@@ -907,11 +957,28 @@ class DatabaseService {
         email: data?.email || user.email || '',
       });
     }
-    if (!res.ok) return null;
+    if (!res.ok || !data?.user) {
+      throw Object.assign(
+        new Error(data?.message || data?.error || 'Unable to verify your account with the server.'),
+        { code: data?.code || 'auth/server-verification-failed', status: res.status }
+      );
+    }
+
+    // Account is verified active on server: clear any stale local tombstone for this user if previously restored
+    if (user?.uid || user?.email || data.user?.uid || data.user?.email) {
+      this.clearTombstones({
+        userKeys: [
+          ...(user?.uid ? [String(user.uid)] : []),
+          ...(data.user?.uid ? [String(data.user.uid)] : []),
+          ...(user?.email ? [`email:${String(user.email).toLowerCase()}`] : []),
+          ...(data.user?.email ? [`email:${String(data.user.email).toLowerCase()}`] : []),
+        ],
+      });
+    }
     if (data?.userToken && !auth.currentUser) {
       setUserMemoryToken(data.userToken);
     }
-    return (data?.user as UserAccount) || null;
+    return data.user as UserAccount;
   }
 
   async syncWorkspaceSnapshot(ownerId?: string): Promise<void> {
@@ -1050,6 +1117,11 @@ class DatabaseService {
         isLoginEvent: options?.isLoginEvent,
         syncCredential: options?.syncCredential,
       });
+      if (!serverSynced) {
+        throw Object.assign(new Error('Account verification could not be completed.'), {
+          code: 'auth/server-verification-failed',
+        });
+      }
       const emailVerified =
         serverSynced?.emailVerificationOverriddenByAdmin
           ? Boolean(serverSynced.emailVerified)
@@ -1359,174 +1431,145 @@ class DatabaseService {
     let activities: ActivityLogEntry[] = [];
     let visits: WebsiteVisitEntry[] = [];
     let iamAvailable = false;
-    let serverOverviewSucceeded = false;
 
-    // 1. Fetch unified cross-tenant snapshot from Universal Admin backend
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
-      if (res.ok) {
-        const data = await res.json();
-        serverOverviewSucceeded = true;
-        iamAvailable = Boolean(data?.iamAvailable);
-        this.recordTombstones({
-          formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
-          responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
-          userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
-        });
-
-        if (Array.isArray(data?.users)) {
-          data.users.forEach((u: UserAccount) => {
-            const key = (u.email || u.uid || '').toLowerCase();
-            if (key && !this.deletedUserKeys.has(u.uid) && !this.deletedUserKeys.has(`email:${key}`)) {
-              userMap.set(key, u);
-            }
-          });
-        }
-        if (Array.isArray(data?.forms)) {
-          data.forms.forEach((f: EventForm) => {
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-              formMap.set(f.id, f);
-            }
-          });
-        }
-        if (Array.isArray(data?.responses)) {
-          data.responses.forEach((r: FormResponse) => {
-            if (
-              r?.id &&
-              !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
-              !FAKE_SEED_FORM_IDS.has(r.formId) &&
-              !this.deletedResponseIds.has(r.id) &&
-              !this.deletedFormIds.has(r.formId)
-            ) {
-              responseMap.set(r.id, r);
-            }
-          });
-        }
-        if (Array.isArray(data?.activities)) {
-          activities = data.activities;
-        }
-        if (Array.isArray(data?.visits)) {
-          visits = data.visits;
-        }
-      }
-    } catch {
-      // fall through to Firestore + local merge
+    // 1. Authoritative Universal Admin backend snapshot
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      const err: any = new Error(data?.error || data?.message || 'Unable to load Universal Admin overview.');
+      err.status = res.status;
+      throw err;
     }
 
-    // 2. Merge Firestore records when available (strictly respecting timestamps and tombstones)
-    try {
-      const [usersSnap, smtpSnap] = await Promise.all([
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'smtp_configs')).catch(() => null),
-      ]);
+    iamAvailable = Boolean(data?.iamAvailable);
+    this.replaceTombstones({
+      formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+      responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
+      userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+    });
 
-      const smtpDocsByUid = new Map<string, { configured: boolean; user: string; updatedAt?: string }>();
-      if (smtpSnap) {
-        smtpSnap.docs.forEach((sd) => {
-          const sdata = sd.data() as Record<string, any>;
-          const active = Boolean(sdata.enabled !== false && sdata.user && (sdata.hasPassword || sdata.passEncrypted));
-          smtpDocsByUid.set(sd.id, {
-            configured: active,
-            user: active ? String(sdata.user || '') : '',
-            updatedAt: typeof sdata.updatedAt === 'string' ? sdata.updatedAt : undefined,
-          });
-        });
-      }
-
-      usersSnap.docs.forEach((d) => {
-        const data = d.data() as UserAccount;
-        const uid = data.uid || d.id;
-        const key = (data.email || uid).toLowerCase();
-        if (this.deletedUserKeys.has(uid) || this.deletedUserKeys.has(`email:${key}`)) {
-          return;
+    if (Array.isArray(data?.users)) {
+      data.users.forEach((u: UserAccount) => {
+        const key = (u.email || u.uid || '').toLowerCase();
+        if (key && !this.deletedUserKeys.has(u.uid) && !this.deletedUserKeys.has(`email:${key}`)) {
+          userMap.set(key, u);
         }
-        const prev = userMap.get(key);
-        const prevMs = prev?.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
-        const dataMs = data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
-        const smtpDoc = smtpDocsByUid.get(uid) || smtpDocsByUid.get(d.id);
-        const smtpMs = smtpDoc?.updatedAt ? new Date(smtpDoc.updatedAt).getTime() : 0;
-
-        let resolvedSmtpConfigured: boolean;
-        let resolvedSmtpEmail: string;
-
-        if (prev) {
-          if (smtpDoc && smtpMs > prevMs) {
-            resolvedSmtpConfigured = smtpDoc.configured;
-            resolvedSmtpEmail = smtpDoc.user;
-          } else if (dataMs > prevMs && typeof data.smtpConfigured === 'boolean') {
-            resolvedSmtpConfigured = data.smtpConfigured;
-            resolvedSmtpEmail = data.smtpConfigured ? data.smtpEmail || '' : '';
-          } else {
-            resolvedSmtpConfigured = Boolean(prev.smtpConfigured);
-            resolvedSmtpEmail = prev.smtpConfigured ? prev.smtpEmail || '' : '';
-          }
-        } else {
-          if (smtpDoc && smtpMs >= dataMs) {
-            resolvedSmtpConfigured = smtpDoc.configured;
-            resolvedSmtpEmail = smtpDoc.user;
-          } else {
-            resolvedSmtpConfigured = Boolean(data.smtpConfigured);
-            resolvedSmtpEmail = data.smtpConfigured ? data.smtpEmail || '' : '';
-          }
-        }
-
-        const resolvedVerified = prev?.emailVerificationOverriddenByAdmin
-          ? Boolean(prev.emailVerified)
-          : Boolean(prev?.emailVerified ?? data.emailVerified ?? true);
-
-        userMap.set(key, {
-          ...prev,
-          ...data,
-          uid,
-          email: data.email || uid,
-          displayName: data.displayName || prev?.displayName || 'Workspace User',
-          status: data.status || prev?.status || 'active',
-          authProvider: prev?.authProvider || data.authProvider || 'email',
-          emailVerified: resolvedVerified,
-          emailVerificationOverriddenByAdmin: prev?.emailVerificationOverriddenByAdmin,
-          hasPassword: Boolean(prev?.hasPassword || data.hasPassword),
-          credentialLabel: prev?.credentialLabel || data.credentialLabel,
-          smtpConfigured: resolvedSmtpConfigured,
-          smtpEmail: resolvedSmtpEmail,
-          loginCount: Math.max(Number(prev?.loginCount || 0), Number(data.loginCount || 0)),
-          createdAt: data.createdAt || prev?.createdAt || new Date().toISOString(),
-          updatedAt:
-            dataMs > prevMs ? data.updatedAt : prev?.updatedAt || data.updatedAt || new Date().toISOString(),
-        });
       });
-    } catch {
-      // ignore if Firebase IAM / client session not linked
+    }
+    if (Array.isArray(data?.forms)) {
+      data.forms.forEach((f: EventForm) => {
+        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
+          formMap.set(f.id, f);
+        }
+      });
+    }
+    if (Array.isArray(data?.responses)) {
+      data.responses.forEach((r: FormResponse) => {
+        if (
+          r?.id &&
+          !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
+          !FAKE_SEED_FORM_IDS.has(r.formId) &&
+          !this.deletedResponseIds.has(r.id) &&
+          !this.deletedFormIds.has(r.formId)
+        ) {
+          responseMap.set(r.id, r);
+        }
+      });
+    }
+    if (Array.isArray(data?.activities)) {
+      activities = data.activities;
+    }
+    if (Array.isArray(data?.visits)) {
+      visits = data.visits;
     }
 
-    // Only query Firestore forms/responses additionally when server overview wasn't authoritative or to pick up uncached Firestore items (never tombstoned items)
-    if (!serverOverviewSucceeded || auth.currentUser) {
+    // 2. Optionally enrich from Firestore ONLY when signed in to Firebase Auth as Universal Administrator
+    const isUniversalFirebaseSession =
+      auth.currentUser?.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+    if (isUniversalFirebaseSession) {
       try {
-        const realForms = await this.getForms(undefined);
-        realForms.forEach((f) => {
-          if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-            formMap.set(f.id, f);
-          }
-        });
-      } catch {
-        // ignore
-      }
+        const [usersSnap, smtpSnap] = await Promise.all([
+          getDocs(collection(db, 'users')),
+          getDocs(collection(db, 'smtp_configs')).catch(() => null),
+        ]);
 
-      try {
-        const realResponses = await this.getResponses(undefined, undefined);
-        realResponses.forEach((r) => {
-          if (
-            r?.id &&
-            !FAKE_SEED_RESPONSE_IDS.has(r.id) &&
-            !FAKE_SEED_FORM_IDS.has(r.formId) &&
-            !this.deletedResponseIds.has(r.id) &&
-            !this.deletedFormIds.has(r.formId)
-          ) {
-            responseMap.set(r.id, r);
+        const smtpDocsByUid = new Map<string, { configured: boolean; user: string; updatedAt?: string }>();
+        if (smtpSnap) {
+          smtpSnap.docs.forEach((sd) => {
+            const sdata = sd.data() as Record<string, any>;
+            const active = Boolean(sdata.enabled !== false && sdata.user && (sdata.hasPassword || sdata.passEncrypted));
+            smtpDocsByUid.set(sd.id, {
+              configured: active,
+              user: active ? String(sdata.user || '') : '',
+              updatedAt: typeof sdata.updatedAt === 'string' ? sdata.updatedAt : undefined,
+            });
+          });
+        }
+
+        usersSnap.docs.forEach((d) => {
+          const udata = d.data() as UserAccount;
+          const uid = udata.uid || d.id;
+          const key = (udata.email || uid).toLowerCase();
+          if (this.deletedUserKeys.has(uid) || this.deletedUserKeys.has(`email:${key}`)) {
+            return;
           }
+          const prev = userMap.get(key);
+          const prevMs = prev?.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
+          const dataMs = udata.updatedAt ? new Date(udata.updatedAt).getTime() : 0;
+          const smtpDoc = smtpDocsByUid.get(uid) || smtpDocsByUid.get(d.id);
+          const smtpMs = smtpDoc?.updatedAt ? new Date(smtpDoc.updatedAt).getTime() : 0;
+
+          let resolvedSmtpConfigured: boolean;
+          let resolvedSmtpEmail: string;
+
+          if (prev) {
+            if (smtpDoc && smtpMs > prevMs) {
+              resolvedSmtpConfigured = smtpDoc.configured;
+              resolvedSmtpEmail = smtpDoc.user;
+            } else if (dataMs > prevMs && typeof udata.smtpConfigured === 'boolean') {
+              resolvedSmtpConfigured = udata.smtpConfigured;
+              resolvedSmtpEmail = udata.smtpConfigured ? udata.smtpEmail || '' : '';
+            } else {
+              resolvedSmtpConfigured = Boolean(prev.smtpConfigured);
+              resolvedSmtpEmail = prev.smtpConfigured ? prev.smtpEmail || '' : '';
+            }
+          } else {
+            if (smtpDoc && smtpMs >= dataMs) {
+              resolvedSmtpConfigured = smtpDoc.configured;
+              resolvedSmtpEmail = smtpDoc.user;
+            } else {
+              resolvedSmtpConfigured = Boolean(udata.smtpConfigured);
+              resolvedSmtpEmail = udata.smtpConfigured ? udata.smtpEmail || '' : '';
+            }
+          }
+
+          const resolvedVerified = prev?.emailVerificationOverriddenByAdmin
+            ? Boolean(prev.emailVerified)
+            : Boolean(prev?.emailVerified ?? udata.emailVerified ?? true);
+
+          userMap.set(key, {
+            ...prev,
+            ...udata,
+            uid,
+            email: udata.email || uid,
+            displayName: udata.displayName || prev?.displayName || 'Workspace User',
+            status: udata.status || prev?.status || 'active',
+            authProvider: prev?.authProvider || udata.authProvider || 'email',
+            emailVerified: resolvedVerified,
+            emailVerificationOverriddenByAdmin: prev?.emailVerificationOverriddenByAdmin,
+            hasPassword: Boolean(prev?.hasPassword || udata.hasPassword),
+            credentialLabel: prev?.credentialLabel || udata.credentialLabel,
+            smtpConfigured: resolvedSmtpConfigured,
+            smtpEmail: resolvedSmtpEmail,
+            loginCount: Math.max(Number(prev?.loginCount || 0), Number(udata.loginCount || 0)),
+            createdAt: udata.createdAt || prev?.createdAt || new Date().toISOString(),
+            updatedAt:
+              dataMs > prevMs ? udata.updatedAt : prev?.updatedAt || udata.updatedAt || new Date().toISOString(),
+          });
         });
       } catch {
-        // ignore
+        // ignore if Firestore rules or IAM reject client listing
       }
     }
 
@@ -1565,7 +1608,11 @@ class DatabaseService {
 
     allForms.forEach((f) => {
       const email = (f.ownerEmail || UNIVERSAL_ADMIN_EMAIL).toLowerCase();
-      if (!userMap.has(email) && !this.deletedUserKeys.has(`email:${email}`)) {
+      if (
+        !userMap.has(email) &&
+        !(f.ownerId && this.deletedUserKeys.has(f.ownerId)) &&
+        !this.deletedUserKeys.has(`email:${email}`)
+      ) {
         userMap.set(email, {
           uid: f.ownerId || `user-${email}`,
           email: f.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
@@ -1601,11 +1648,11 @@ class DatabaseService {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         onUpdate();
-      }, 250);
+      }, 1200);
     };
 
     try {
-      if (auth.currentUser) {
+      if (auth.currentUser?.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
         unsubs.push(onSnapshot(collection(db, 'users'), () => trigger(), () => {}));
         unsubs.push(onSnapshot(collection(db, 'smtp_configs'), () => trigger(), () => {}));
         unsubs.push(onSnapshot(collection(db, 'forms'), () => trigger(), () => {}));
@@ -1619,11 +1666,11 @@ class DatabaseService {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         onUpdate();
       }
-    }, 4500);
+    }, 12000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        onUpdate();
+        trigger();
       }
     };
     if (typeof document !== 'undefined') {
@@ -1647,10 +1694,11 @@ class DatabaseService {
 
   async updateUserStatus(uid: string, status: 'active' | 'suspended'): Promise<void> {
     try {
-      const headers = await getAuthHeaders();
+      const headers = await getAdminAuthHeaders();
       await fetch(`/api/admin/users/${encodeURIComponent(uid)}/status`, {
         method: 'POST',
         headers,
+        credentials: 'include',
         body: JSON.stringify({ status }),
       });
     } catch {
@@ -1672,24 +1720,23 @@ class DatabaseService {
     const cleanEmail = (user.email || '').trim().toLowerCase();
 
     // 1. Archive user + forms + responses + SMTP snapshot atomically on the server and revoke auth/sessions
-    try {
-      const headers = await getAuthHeaders();
-      const qs = cleanEmail ? `?email=${encodeURIComponent(cleanEmail)}` : '';
-      const res = await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}${qs}`, {
-        method: 'DELETE',
-        headers,
-        credentials: 'include',
+    const headers = await getAdminAuthHeaders();
+    const qs = cleanEmail ? `?email=${encodeURIComponent(cleanEmail)}` : '';
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}${qs}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || data?.message || 'Failed to delete and archive user account.');
+    }
+    if (data?.deletedFormIds || data?.deletedResponseIds || data?.deletedUserIds) {
+      this.recordTombstones({
+        formIds: Array.isArray(data.deletedFormIds) ? data.deletedFormIds : [],
+        responseIds: Array.isArray(data.deletedResponseIds) ? data.deletedResponseIds : [],
+        userKeys: Array.isArray(data.deletedUserIds) ? data.deletedUserIds : [],
       });
-      const data = await res.json().catch(() => null);
-      if (data?.deletedFormIds || data?.deletedResponseIds || data?.deletedUserIds) {
-        this.recordTombstones({
-          formIds: Array.isArray(data.deletedFormIds) ? data.deletedFormIds : [],
-          responseIds: Array.isArray(data.deletedResponseIds) ? data.deletedResponseIds : [],
-          userKeys: Array.isArray(data.deletedUserIds) ? data.deletedUserIds : [],
-        });
-      }
-    } catch {
-      // continue with client SDK cleanup
     }
 
     // 2. Gather and delete Firestore workspace records directly (without re-calling per-form archive endpoint)
@@ -1863,8 +1910,20 @@ class DatabaseService {
       responseIds: userResponses.map((r) => r.id),
     });
 
-    // 3. Delete Firebase Auth record if permitted without fresh re-auth prompt
+    // 3. Delete Firebase Auth record completely so user can reopen account with same email
     if (auth.currentUser && auth.currentUser.uid === uid) {
+      try {
+        const idTok = await auth.currentUser.getIdToken().catch(() => '');
+        if (idTok) {
+          await fetch('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=AIzaSyCPsRijct-rJ50OyDYrfb0xLi-uaEp1lSs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: idTok }),
+          }).catch(() => null);
+        }
+      } catch {
+        // ignore
+      }
       await deleteUser(auth.currentUser).catch(() => {});
       await signOut(auth).catch(() => {});
     }
@@ -2112,12 +2171,12 @@ class DatabaseService {
     // In Universal Admin scope (!ownerId), merge cross-tenant server forms too
     if (!ownerId && getAdminMemoryToken()) {
       try {
-        const headers = await getAuthHeaders();
+        const headers = await getAdminAuthHeaders();
         const res = await fetch('/api/admin/overview', { headers, credentials: 'include' });
         if (res.ok) {
           const data = await res.json();
           serverOverviewSucceeded = true;
-          this.recordTombstones({
+          this.replaceTombstones({
             formIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
             responseIds: Array.isArray(data?.deletedResponseIds) ? data.deletedResponseIds : [],
             userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
@@ -3757,7 +3816,7 @@ class DatabaseService {
   }
 
   async getAdminGatewayPasscode(): Promise<{ hasPasscode: boolean; currentPasscode: string | null }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch('/api/admin/passcode', {
       headers,
       credentials: 'include',
@@ -3776,7 +3835,7 @@ class DatabaseService {
     uid: string,
     email?: string
   ): Promise<AdminUserCredentialsBundle> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const qs = email ? `?email=${encodeURIComponent(email)}` : '';
     const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/credentials${qs}`, {
       headers,
@@ -3797,7 +3856,7 @@ class DatabaseService {
     email?: string,
     displayName?: string
   ): Promise<{ success: boolean; uid: string; emailVerified: boolean; message?: string }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/verify`, {
       method: 'POST',
       headers,
@@ -3823,7 +3882,7 @@ class DatabaseService {
     newPassword: string,
     email?: string
   ): Promise<{ success: boolean; password: string; message?: string }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}/password`, {
       method: 'POST',
       headers,
@@ -3846,7 +3905,7 @@ class DatabaseService {
   }
 
   async unlockAdminVault(passcode: string): Promise<{ success: boolean; expiresInSeconds?: number }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch('/api/admin/vault/unlock', {
       method: 'POST',
       headers,
@@ -3868,7 +3927,7 @@ class DatabaseService {
   }
 
   async getAdminVaultEntries(): Promise<AdminVaultEntry[]> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     if (vaultMemoryToken) {
       headers['x-vault-token'] = vaultMemoryToken;
     }
@@ -4991,7 +5050,7 @@ class DatabaseService {
       throw new Error('Notification title and message are required.');
     }
 
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const isEdit = Boolean(input.id);
     const endpoint = isEdit
       ? `/api/admin/notifications/${encodeURIComponent(input.id!)}`
@@ -5029,7 +5088,7 @@ class DatabaseService {
   }
 
   async deleteGlobalNotification(id: string): Promise<void> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/notifications/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers,
@@ -5233,7 +5292,7 @@ class DatabaseService {
     deletedUserIds: string[];
     deletedFormIds: string[];
   }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch('/api/admin/archive', {
       headers,
       credentials: 'include',
@@ -5257,7 +5316,7 @@ class DatabaseService {
     restoredForms: EventForm[];
     restoredResponses: FormResponse[];
   }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/archive/users/${encodeURIComponent(uid)}/restore`, {
       method: 'POST',
       headers,
@@ -5302,7 +5361,7 @@ class DatabaseService {
   }
 
   async permanentlyDeleteArchivedUser(uid: string): Promise<void> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/archive/users/${encodeURIComponent(uid)}`, {
       method: 'DELETE',
       headers,
@@ -5321,7 +5380,7 @@ class DatabaseService {
     form: EventForm;
     restoredResponsesCount: number;
   }> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/archive/forms/${encodeURIComponent(formId)}/restore`, {
       method: 'POST',
       headers,
@@ -5358,7 +5417,7 @@ class DatabaseService {
   }
 
   async permanentlyDeleteArchivedForm(formId: string): Promise<void> {
-    const headers = await getAuthHeaders();
+    const headers = await getAdminAuthHeaders();
     const res = await fetch(`/api/admin/archive/forms/${encodeURIComponent(formId)}`, {
       method: 'DELETE',
       headers,

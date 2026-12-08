@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityLogEntry,
   AdminUserCredentialsBundle,
@@ -139,8 +139,17 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [vaultFilterMode, setVaultFilterMode] = useState<'all' | 'reset_live'>('all');
   const [vaultLastSyncedAt, setVaultLastSyncedAt] = useState<string | null>(null);
 
+  const loadAllSeqRef = useRef(0);
+  const loadAllInFlightRef = useRef(false);
+  const vaultSeqRef = useRef(0);
+  const selectedCredsSeqRef = useRef(0);
+
+  const selectedUserUid = selectedUser?.uid || '';
+  const selectedUserEmail = (selectedUser?.email || '').trim().toLowerCase();
+
   useEffect(() => {
-    if (!selectedUser) {
+    if (!selectedUserUid) {
+      selectedCredsSeqRef.current++;
       setSelectedUserCreds(null);
       setSelectedUserPassword(null);
       setSelectedUserHasPassword(false);
@@ -150,6 +159,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setAdminSetUserPassInput('');
       return;
     }
+    const seq = ++selectedCredsSeqRef.current;
     let cancelled = false;
     setLoadingSelectedUserCreds(true);
     setSelectedUserCredsError(null);
@@ -157,52 +167,58 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     setShowSelectedSmtpPassword(false);
     setAdminSetUserPassInput('');
     dbService
-      .getUserCredentialsForAdmin(selectedUser.uid, selectedUser.email)
+      .getUserCredentialsForAdmin(selectedUserUid, selectedUserEmail)
       .then((creds) => {
-        if (cancelled) return;
+        if (cancelled || seq !== selectedCredsSeqRef.current) return;
         setSelectedUserCreds(creds);
         setSelectedUserPassword(creds.password);
         setSelectedUserHasPassword(Boolean(creds.hasPassword));
         setSelectedUserCredsError(null);
       })
       .catch((err: any) => {
-        if (!cancelled) {
+        if (cancelled || seq !== selectedCredsSeqRef.current) return;
+        if (err?.status === 401 || err?.status === 403) {
           setSelectedUserCreds(null);
           setSelectedUserPassword(null);
-          setSelectedUserHasPassword(Boolean(selectedUser.hasPassword));
-          if (err?.status === 401 || err?.status === 403) {
-            setSelectedUserCredsError(
-              'Universal Admin session is not verified. Please re-unlock Universal Admin App Lock to view credentials.'
-            );
-          } else {
-            setSelectedUserCredsError(err?.message || 'Unable to inspect user credential vault right now.');
-          }
+          setSelectedUserHasPassword(Boolean(selectedUser?.hasPassword));
+          setSelectedUserCredsError(
+            'Universal Admin session is not verified. Please re-unlock Universal Admin App Lock to view credentials.'
+          );
+        } else {
+          setSelectedUserHasPassword((prev) => prev || Boolean(selectedUser?.hasPassword));
+          setSelectedUserCredsError(err?.message || 'Unable to inspect user credential vault right now.');
         }
       })
       .finally(() => {
-        if (!cancelled) setLoadingSelectedUserCreds(false);
+        if (!cancelled && seq === selectedCredsSeqRef.current) {
+          setLoadingSelectedUserCreds(false);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedUser?.uid, selectedUser?.email]);
+  }, [selectedUserUid, selectedUserEmail]);
 
   const loadVaultEntries = async (silent = false) => {
     if (!dbService.isAdminVaultUnlocked()) {
+      vaultSeqRef.current++;
       setVaultUnlocked(false);
       setVaultEntries([]);
       return;
     }
+    const seq = ++vaultSeqRef.current;
     if (!silent) {
       setVaultLoading(true);
     }
     try {
       const entries = await dbService.getAdminVaultEntries();
+      if (seq !== vaultSeqRef.current) return;
       setVaultEntries(entries);
       setVaultUnlocked(true);
       setVaultError(null);
       setVaultLastSyncedAt(new Date().toISOString());
     } catch (err: any) {
+      if (seq !== vaultSeqRef.current) return;
       if (err?.vaultLocked || err?.status === 401) {
         setVaultUnlocked(false);
         setVaultEntries([]);
@@ -211,7 +227,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         setVaultError(err?.message || 'Unable to load Credential Vault entries.');
       }
     } finally {
-      if (!silent) {
+      if (!silent && seq === vaultSeqRef.current) {
         setVaultLoading(false);
       }
     }
@@ -241,6 +257,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   };
 
   const handleLockVault = () => {
+    vaultSeqRef.current++;
     dbService.lockAdminVault();
     setVaultUnlocked(false);
     setVaultEntries([]);
@@ -251,7 +268,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     showToast('Credential Vault locked.', 'info');
   };
 
-  const loadAllData = async (silent = false) => {
+  const loadAllData = async (silent = false, force = false) => {
+    if (silent && !force && loadAllInFlightRef.current) {
+      return;
+    }
+    const seq = ++loadAllSeqRef.current;
+    loadAllInFlightRef.current = true;
     if (!silent) {
       setLoading(true);
     }
@@ -261,6 +283,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         dbService.getGlobalNotifications(true),
         dbService.getAdminArchive().catch(() => null),
       ]);
+      if (seq !== loadAllSeqRef.current) return;
       setUsers(overview.users);
       setForms(overview.forms);
       setResponses(overview.responses);
@@ -283,28 +306,33 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       });
       if (dbService.isAdminVaultUnlocked()) {
         await loadVaultEntries(true);
-      } else if (vaultUnlocked) {
+      } else {
         setVaultUnlocked(false);
         setVaultEntries([]);
       }
     } catch (err) {
       console.error('Failed to load Universal Admin overview:', err);
-      if (!silent) {
+      if (!silent && seq === loadAllSeqRef.current) {
         showToast('Failed to load Universal Admin overview data', 'error');
       }
     } finally {
-      if (!silent) {
-        setLoading(false);
+      if (seq === loadAllSeqRef.current) {
+        loadAllInFlightRef.current = false;
+        if (!silent) {
+          setLoading(false);
+        }
       }
     }
   };
 
   useEffect(() => {
-    void loadAllData(false);
+    void loadAllData(false, true);
     const unsub = dbService.subscribeAdminOverview(() => {
-      void loadAllData(true);
+      void loadAllData(true, false);
     });
     return () => {
+      loadAllSeqRef.current++;
+      vaultSeqRef.current++;
       unsub();
     };
   }, []);
@@ -312,6 +340,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   useEffect(() => {
     if (activeSection === 'vault' && dbService.isAdminVaultUnlocked()) {
       void loadVaultEntries(vaultEntries.length > 0);
+    } else if (activeSection === 'archive') {
+      void loadAllData(true, false);
     }
   }, [activeSection]);
 
@@ -328,7 +358,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       showToast(`User ${user.email} is now ${newStatus}`, 'success');
     } catch {
       showToast('Failed to update user status', 'error');
-      loadAllData();
+      void loadAllData(false, true);
     }
   };
 
@@ -385,7 +415,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       if (selectedUser?.uid === userToDelete.uid) {
         setSelectedUser(null);
       }
-      await loadAllData(true);
+      await loadAllData(true, true);
     } catch {
       showToast('Failed to remove user account', 'error');
     } finally {
@@ -402,7 +432,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setForms((prev) => prev.filter((f) => f.id !== target.id));
       setResponses((prev) => prev.filter((r) => r.formId !== target.id));
       showToast(`Form "${target.title}" moved to Universal Admin Archive.`, 'success');
-      await loadAllData(true);
+      await loadAllData(true, true);
     } catch {
       showToast('Failed to delete form.', 'error');
     }
@@ -450,7 +480,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         }
       }
       setArchiveConfirmTarget(null);
-      await loadAllData(true);
+      await loadAllData(true, true);
     } catch (err: any) {
       showToast(err?.message || 'Archive operation failed.', 'error');
     } finally {
@@ -479,7 +509,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         `Migration complete: ${result.formsUpdated} forms, ${result.responsesUpdated} responses, ${result.lookupsCreated} lookups synced safely.`,
         'success'
       );
-      await loadAllData();
+      await loadAllData(false, true);
     } catch (e: any) {
       showToast(e?.message || 'Ownership migration encountered a permissions warning.', 'error');
     } finally {
@@ -818,7 +848,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           </button>
 
           <button
-            onClick={() => void loadAllData(false)}
+            onClick={() => void loadAllData(false, true)}
             className="px-4 py-2.5 bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" /> Refresh All Data
