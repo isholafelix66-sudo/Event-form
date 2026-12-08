@@ -7,7 +7,13 @@ import {
 } from 'firebase/auth';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { auth } from '../lib/firebase';
-import { dbService, setUserMemoryToken, scrubLegacyCredentialStorage } from '../services/db';
+import {
+  dbService,
+  setUserMemoryToken,
+  scrubLegacyCredentialStorage,
+  ACCOUNT_NOT_FOUND_MESSAGE,
+  REACTIVATION_REQUIRED_MESSAGE,
+} from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Mail,
@@ -28,16 +34,23 @@ import { BrandLogo } from './BrandLogo';
 interface AuthScreenProps {
   onSuccess: (user?: any) => void;
   suspendedMessage?: string | null;
-  initialMode?: 'signin' | 'signup';
+  initialMode?: 'signin' | 'signup' | 'reactivate';
+  initialEmail?: string;
   onBackToHome?: () => void;
 }
 
-type AuthMode = 'signin' | 'signup' | 'forgot';
+type AuthMode = 'signin' | 'signup' | 'forgot' | 'reactivate';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 function formatAuthErrorMessage(err: any, isSignUp: boolean): string {
   const raw = String(err?.code || err?.message || err || '');
+  if (/account-deleted|account not found\. your account is no longer available/i.test(raw)) {
+    return ACCOUNT_NOT_FOUND_MESSAGE;
+  }
+  if (/requires-reactivation|restored from the universal admin archive/i.test(raw)) {
+    return REACTIVATION_REQUIRED_MESSAGE;
+  }
   if (/email-already-in-use/i.test(raw)) {
     return 'An account with this email address already exists. Please sign in instead.';
   }
@@ -72,10 +85,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onSuccess,
   suspendedMessage = null,
   initialMode = 'signin',
+  initialEmail = '',
   onBackToHome,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
@@ -101,6 +115,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [newResetPassword, setNewResetPassword] = useState('');
   const [resetInstructionsSent, setResetInstructionsSent] = useState(false);
 
+  // Restored Account Reactivation States
+  const [reactivateMethod, setReactivateMethod] = useState<'password' | 'code'>('password');
+  const [reactivateCurrentPassword, setReactivateCurrentPassword] = useState('');
+  const [reactivateCode, setReactivateCode] = useState('');
+  const [reactivateNewPassword, setReactivateNewPassword] = useState('');
+  const [reactivateCodeSent, setReactivateCodeSent] = useState(false);
+
   useEffect(() => {
     scrubLegacyCredentialStorage();
   }, []);
@@ -123,11 +144,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   useEffect(() => {
     setMode(initialMode);
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
     setErrorBanner(suspendedMessage);
-  }, [initialMode, suspendedMessage]);
+  }, [initialMode, initialEmail, suspendedMessage]);
 
   const isSignUp = mode === 'signup';
   const isForgotPassword = mode === 'forgot';
+  const isReactivate = mode === 'reactivate';
 
   const formatLockoutTime = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -151,11 +176,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
-    setErrorBanner(null);
+    setErrorBanner(nextMode === 'reactivate' ? REACTIVATION_REQUIRED_MESSAGE : null);
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
     setResetInstructionsSent(false);
+    setReactivateCurrentPassword('');
+    setReactivateCode('');
+    setReactivateNewPassword('');
+    setReactivateCodeSent(false);
   };
 
   const recordClientLockoutAttempt = () => {
@@ -398,6 +427,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setIsQueuing(false);
 
     try {
+      if (isReactivate) {
+        if (!reactivateNewPassword || reactivateNewPassword.length < 6) {
+          const msg = 'Please choose a new password of at least 6 characters.';
+          setErrorBanner(msg);
+          showToast(msg, 'error');
+          setLoading(false);
+          return;
+        }
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EventForm-Client',
+        };
+        if (auth.currentUser) {
+          const idTok = await auth.currentUser.getIdToken().catch(() => '');
+          if (idTok) {
+            headers['Authorization'] = `Bearer ${idTok}`;
+            headers['X-Firebase-Id-Token'] = idTok;
+          }
+        }
+        const res = await fetch('/api/auth/reactivate', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({
+            email: trimmedEmail,
+            ...(reactivateMethod === 'password'
+              ? { currentPassword: reactivateCurrentPassword }
+              : { code: reactivateCode.trim() }),
+            newPassword: reactivateNewPassword,
+          }),
+        });
+        const data = await safeParseAuthJson(res);
+        if (!res.ok || !data?.success) {
+          const errMsg = data?.message || 'Unable to reactivate account. Verify your identity and try again.';
+          setErrorBanner(errMsg);
+          showToast(errMsg, 'error');
+          setLoading(false);
+          return;
+        }
+        if (data.userToken) {
+          setUserMemoryToken(data.userToken);
+        }
+        const ok = await finalizeSignedInUser(data.user, undefined, 'email', reactivateNewPassword);
+        if (ok) {
+          showToast('Account reactivated successfully! Welcome back.', 'success');
+          onSuccess(data.user);
+        }
+        setLoading(false);
+        return;
+      }
+
       if (isSignUp) {
         dbService.setPendingSignupDisplayName(trimmedName || trimmedEmail.split('@')[0]);
         let user: any = null;
@@ -428,9 +508,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               displayName: trimmedName || trimmedEmail.split('@')[0],
             }),
           }).catch(() => null);
-          if (signupRes?.ok) {
+          if (signupRes) {
             const signupData = await safeParseAuthJson(signupRes);
-            if (signupData?.userToken) {
+            if (!signupRes.ok || signupData?.success === false) {
+              if (signupRes.status === 403 || signupData?.accountDeleted || signupData?.requiresReactivation) {
+                await user.delete().catch(() => {});
+                await signOut(auth).catch(() => {});
+                throw {
+                  code: signupData?.code || 'auth/account-deleted',
+                  message: signupData?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+                };
+              }
+            } else if (signupData?.userToken) {
               setUserMemoryToken(signupData.userToken);
             }
           }
@@ -439,7 +528,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           if (
             code === 'auth/email-already-in-use' ||
             code === 'auth/invalid-email' ||
-            code === 'auth/weak-password'
+            code === 'auth/weak-password' ||
+            code === 'auth/account-deleted' ||
+            code === 'auth/requires-reactivation'
           ) {
             throw err;
           }
@@ -469,6 +560,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             try {
               user = await handleServerSignin(trimmedEmail, password);
             } catch (serverErr: any) {
+              if (serverErr?.code === 'auth/account-deleted') {
+                throw {
+                  code: 'auth/account-deleted',
+                  message: serverErr?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+                };
+              }
+              if (serverErr?.code === 'auth/requires-reactivation') {
+                setMode('reactivate');
+                setReactivateMethod('password');
+                setReactivateCurrentPassword(password);
+                setErrorBanner(serverErr?.message || REACTIVATION_REQUIRED_MESSAGE);
+                setLoading(false);
+                return;
+              }
               const lockoutMsg = recordClientLockoutAttempt();
               throw new Error(serverErr?.message && code === 'auth/operation-not-allowed' ? serverErr.message : lockoutMsg);
             }
@@ -485,6 +590,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       }
     } catch (error: any) {
       dbService.setPendingSignupDisplayName(null);
+      if (error?.code === 'auth/requires-reactivation') {
+        await signOut(auth).catch(() => {});
+        setUserMemoryToken(null);
+        setMode('reactivate');
+        if (error?.email) setEmail(error.email);
+        setErrorBanner(error?.message || REACTIVATION_REQUIRED_MESSAGE);
+        return;
+      }
+      if (error?.code === 'auth/account-deleted') {
+        await signOut(auth).catch(() => {});
+        setUserMemoryToken(null);
+      }
       const msg = formatAuthErrorMessage(error, isSignUp);
       setErrorBanner(msg);
     } finally {
@@ -561,7 +678,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="bg-[#0D110E]/95 border border-lime-400/25 rounded-[28px] p-6 sm:p-8 shadow-2xl shadow-black/90 backdrop-blur-xl relative overflow-hidden">
               <div className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-lime-500/40 via-[#A3E635] to-lime-500/40" />
 
-              {!isForgotPassword && (
+              {!isForgotPassword && !isReactivate && (
                 <div className="grid grid-cols-2 p-1 rounded-xl bg-[#050706] border border-white/10 mb-6 relative">
                   <button
                     type="button"
@@ -609,14 +726,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="mb-5"
                 >
                   <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-                    {isForgotPassword
+                    {isReactivate
+                      ? 'Reactivate Restored Account'
+                      : isForgotPassword
                       ? 'Reset your password'
                       : isSignUp
                       ? 'Create your workspace'
                       : 'Welcome back'}
                   </h2>
                   <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-                    {isForgotPassword
+                    {isReactivate
+                      ? 'Verify your identity and set a new password to complete secure account reactivation.'
+                      : isForgotPassword
                       ? 'Enter the email linked to your ForgeX account and we will send reset instructions.'
                       : isSignUp
                       ? 'Provision your private EventForm workspace with isolated events and email settings.'
@@ -625,11 +746,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </motion.div>
               </AnimatePresence>
 
-              {lockoutRemaining > 0 && !isForgotPassword && (
+              {lockoutRemaining > 0 && !isForgotPassword && !isReactivate && (
                 <div className="mb-4 p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs space-y-1.5">
                   <div className="flex items-center gap-2 font-bold text-amber-300">
                     <Clock className="w-4 h-4 text-amber-400" />
-                    <span>Security Lockout: 3 Failed Attempts</span>
+                    <span>Security Lockout: 5 Failed Attempts</span>
                   </div>
                   <p className="text-[11px] text-amber-200/90 leading-relaxed">
                     Please wait <strong className="font-mono text-white text-xs px-1.5 py-0.5 rounded bg-black/40">{formatLockoutTime(lockoutRemaining)}</strong> before attempting another password, or reset your password via email.
@@ -673,7 +794,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
               <form onSubmit={handleSubmit} className="space-y-4">
                 <AnimatePresence initial={false}>
-                  {isSignUp && !isForgotPassword && (
+                  {isSignUp && !isForgotPassword && !isReactivate && (
                     <motion.div
                       key="displayNameField"
                       initial={{ opacity: 0, height: 0 }}
@@ -719,6 +840,132 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     />
                   </div>
                 </div>
+
+                {isReactivate && (
+                  <div className="space-y-4 pt-1">
+                    <div className="grid grid-cols-2 p-1 rounded-xl bg-[#050706] border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setReactivateMethod('password')}
+                        className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          reactivateMethod === 'password'
+                            ? 'bg-[#A3E635] text-[#050706]'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        Prior Password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReactivateMethod('code')}
+                        className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                          reactivateMethod === 'code'
+                            ? 'bg-[#A3E635] text-[#050706]'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        6-Digit Email Code
+                      </button>
+                    </div>
+
+                    {reactivateMethod === 'password' ? (
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 uppercase tracking-wider mb-1.5">
+                          Prior Account Password
+                        </label>
+                        <div className="relative">
+                          <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            value={reactivateCurrentPassword}
+                            onChange={(e) => setReactivateCurrentPassword(e.target.value)}
+                            placeholder="Enter previous password"
+                            className="w-full min-h-[46px] bg-[#050706] border border-white/10 rounded-xl px-4 py-2.5 pl-10 pr-11 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-lime-400/25 transition"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 p-1.5 rounded-lg cursor-pointer transition"
+                            title={showPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
+                            6-Digit Verification Code
+                          </label>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const trimmed = email.trim();
+                              if (!trimmed) {
+                                showToast('Enter your account email first.', 'error');
+                                return;
+                              }
+                              setLoading(true);
+                              try {
+                                const res = await fetch('/api/auth/reset-code', {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                    'X-Requested-With': 'EventForm-Client',
+                                  },
+                                  credentials: 'include',
+                                  body: JSON.stringify({ email: trimmed }),
+                                });
+                                const data = await safeParseAuthJson(res);
+                                if (!res.ok || !data?.success) {
+                                  showToast(data?.message || 'Unable to send verification code.', 'error');
+                                } else {
+                                  setReactivateCodeSent(true);
+                                  showToast(`Verification code sent to ${trimmed}.`, 'success');
+                                }
+                              } catch {
+                                showToast('Failed to send verification code.', 'error');
+                              } finally {
+                                setLoading(false);
+                              }
+                            }}
+                            className="text-[11px] font-bold text-[#A3E635] hover:text-lime-300 cursor-pointer"
+                          >
+                            {reactivateCodeSent ? 'Resend Code' : 'Send Code to Email'}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={reactivateCode}
+                          onChange={(e) => setReactivateCode(e.target.value)}
+                          placeholder="Enter 6-digit code"
+                          className="w-full min-h-[46px] bg-[#050706] border border-white/10 rounded-xl px-4 py-2.5 text-sm font-mono tracking-widest text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-lime-400/25 transition"
+                          required
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-zinc-300 uppercase tracking-wider mb-1.5">
+                        New Active Password
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                        <input
+                          type={showPassword ? 'text' : 'password'}
+                          value={reactivateNewPassword}
+                          onChange={(e) => setReactivateNewPassword(e.target.value)}
+                          placeholder="Choose new password (min. 6 characters)"
+                          className="w-full min-h-[46px] bg-[#050706] border border-white/10 rounded-xl px-4 py-2.5 pl-10 pr-11 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] focus:ring-2 focus:ring-lime-400/25 transition"
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {isForgotPassword && resetStep === 'verify' && (
                   <motion.div
@@ -795,7 +1042,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </motion.div>
                 )}
 
-                {!isForgotPassword && (
+                {!isForgotPassword && !isReactivate && (
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="block text-[11px] font-bold text-zinc-300 uppercase tracking-wider">
@@ -863,7 +1110,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                 <motion.button
                   type="submit"
-                  disabled={loading || (lockoutRemaining > 0 && !isForgotPassword)}
+                  disabled={loading || (lockoutRemaining > 0 && !isForgotPassword && !isReactivate)}
                   whileHover={loading || lockoutRemaining > 0 ? undefined : { y: -1 }}
                   whileTap={loading || lockoutRemaining > 0 ? undefined : { scale: 0.985 }}
                   transition={{ duration: 0.15 }}
@@ -874,6 +1121,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       ? isQueuing
                         ? 'Verifying security credentials...'
                         : 'Processing...'
+                      : isReactivate
+                      ? 'Reactivate Account'
                       : isForgotPassword
                       ? resetStep === 'request'
                         ? 'Get Reset Code on Email'
@@ -888,7 +1137,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </motion.button>
               </form>
 
-              {isForgotPassword && (
+              {(isForgotPassword || isReactivate) && (
                 <div className="mt-6 pt-5 border-t border-white/10 text-center">
                   <button
                     type="button"

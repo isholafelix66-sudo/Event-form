@@ -8,6 +8,9 @@ import {
   dbService,
   DEFAULT_SITE_SETTINGS,
   UNIVERSAL_ADMIN_EMAIL,
+  ACCOUNT_NOT_FOUND_MESSAGE,
+  REACTIVATION_REQUIRED_MESSAGE,
+  getAuthHeaders,
   getUserWorkspaceLockedFlag,
   setUserWorkspaceLockedFlag,
   touchUserWorkspaceActivity,
@@ -247,6 +250,10 @@ function AppContent() {
   const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
   const [deleteConfirmEmailInput, setDeleteConfirmEmailInput] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [accountTerminationBanner, setAccountTerminationBanner] = useState<string | null>(null);
+  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup' | 'reactivate' | null>(null);
+  const [authPrefillEmail, setAuthPrefillEmail] = useState<string>('');
+  const terminationInProgressRef = React.useRef<boolean>(false);
 
   const [publicFormSlug, setPublicFormSlug] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -525,15 +532,78 @@ function AppContent() {
       }
     })();
 
+    const handleTerminatedRedirect = (params: {
+      reason: 'deleted' | 'requires_reactivation' | 'suspended';
+      message?: string;
+      email?: string;
+    }) => {
+      if (terminationInProgressRef.current) return;
+      terminationInProgressRef.current = true;
+      const msg =
+        params.message ||
+        (params.reason === 'requires_reactivation' ? REACTIVATION_REQUIRED_MESSAGE : ACCOUNT_NOT_FOUND_MESSAGE);
+      fetch('/api/auth/signout', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'EventForm-Client' },
+        credentials: 'include',
+      }).catch(() => {});
+      signOut(auth).catch(() => {});
+      writeSessionHint(false);
+      setUserMemoryToken(null);
+      dbService.clearClientSessionCaches();
+      setIsWorkspaceLocked(false);
+      sessionStorage.removeItem('eventform_editing_form_id');
+      setAuthUser(null);
+      setUserProfile(null);
+      setFormsList([]);
+      setEditingFormId(null);
+      setAccountTerminationBanner(msg);
+      setAuthInitialMode(params.reason === 'requires_reactivation' ? 'reactivate' : 'signin');
+      setAuthPrefillEmail(params.email || '');
+      setUnauthView('signin');
+      window.location.hash = 'signin';
+      showToast(msg, 'error');
+      setTimeout(() => {
+        terminationInProgressRef.current = false;
+      }, 1500);
+    };
+
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (user) {
         writeSessionHint(true);
         setAuthUser(user);
         try {
           const profile = await dbService.syncUserProfile(user);
+          if (profile?.requiresReactivation) {
+            handleTerminatedRedirect({
+              reason: 'requires_reactivation',
+              message: REACTIVATION_REQUIRED_MESSAGE,
+              email: profile.email || user.email || '',
+            });
+            setAuthReady(true);
+            return;
+          }
           setUserProfile(profile);
           dbService.syncWorkspaceSnapshot(user.uid).catch(() => {});
-        } catch {
+        } catch (syncErr: any) {
+          if (syncErr?.code === 'auth/account-deleted') {
+            handleTerminatedRedirect({
+              reason: 'deleted',
+              message: syncErr?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+              email: user.email || '',
+            });
+            setAuthReady(true);
+            return;
+          }
+          if (syncErr?.code === 'auth/requires-reactivation') {
+            handleTerminatedRedirect({
+              reason: 'requires_reactivation',
+              message: syncErr?.message || REACTIVATION_REQUIRED_MESSAGE,
+              email: syncErr?.email || user.email || '',
+            });
+            setAuthReady(true);
+            return;
+          }
           setUserProfile({
             uid: user.uid,
             email: user.email || '',
@@ -549,9 +619,27 @@ function AppContent() {
         let restoredUser: UserAccount | null = null;
         if (readSessionHint() || unauthView !== 'home') {
           try {
-            const res = await fetchWithTimeout('/api/auth/session', { credentials: 'include' }, 2500);
+            const headers = await getAuthHeaders();
+            const res = await fetchWithTimeout('/api/auth/session', { headers, credentials: 'include' }, 2500);
             if (res.ok) {
               const data = await res.json();
+              if (data?.accountDeleted) {
+                handleTerminatedRedirect({
+                  reason: 'deleted',
+                  message: data?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+                });
+                setAuthReady(true);
+                return;
+              }
+              if (data?.requiresReactivation) {
+                handleTerminatedRedirect({
+                  reason: 'requires_reactivation',
+                  message: data?.message || REACTIVATION_REQUIRED_MESSAGE,
+                  email: data?.email || '',
+                });
+                setAuthReady(true);
+                return;
+              }
               if (data?.authenticated && data.user) {
                 if (data.userToken) {
                   setUserMemoryToken(data.userToken);
@@ -595,16 +683,139 @@ function AppContent() {
     }
   }, [authUser?.uid, isUniversalAdminRoute, isAdminUnlocked]);
 
-  // Subscribe to real-time user account status updates (suspension enforcement)
+  const terminateUserSession = React.useCallback(
+    (params: { reason: 'deleted' | 'requires_reactivation' | 'suspended'; message?: string; email?: string }) => {
+      if (terminationInProgressRef.current) return;
+      terminationInProgressRef.current = true;
+      const msg =
+        params.message ||
+        (params.reason === 'requires_reactivation' ? REACTIVATION_REQUIRED_MESSAGE : ACCOUNT_NOT_FOUND_MESSAGE);
+      const uid = authUser?.uid;
+      fetch('/api/auth/signout', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'EventForm-Client' },
+        credentials: 'include',
+      }).catch(() => {});
+      signOut(auth).catch(() => {});
+      writeSessionHint(false);
+      setUserMemoryToken(null);
+      dbService.clearClientSessionCaches();
+      setUserWorkspaceLockedFlag(uid, false);
+      setIsWorkspaceLocked(false);
+      sessionStorage.removeItem('eventform_editing_form_id');
+      setAuthUser(null);
+      setUserProfile(null);
+      setFormsList([]);
+      setEditingFormId(null);
+      setAccountTerminationBanner(msg);
+      setAuthInitialMode(params.reason === 'requires_reactivation' ? 'reactivate' : 'signin');
+      setAuthPrefillEmail(params.email || authUser?.email || '');
+      setUnauthView('signin');
+      window.location.hash = 'signin';
+      showToast(msg, 'error');
+      setTimeout(() => {
+        terminationInProgressRef.current = false;
+      }, 1500);
+    },
+    [authUser?.uid, authUser?.email, showToast]
+  );
+
+  // Listen for immediate termination events from API calls + periodic/focus backend session verification
   useEffect(() => {
-    if (!authUser) return;
-    const unsubProfile = dbService.subscribeUserProfile(authUser.uid, (profile) => {
-      if (profile) {
-        setUserProfile(profile);
+    const handleTermEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      terminateUserSession({
+        reason: detail.reason || 'deleted',
+        message: detail.message || ACCOUNT_NOT_FOUND_MESSAGE,
+        email: detail.email,
+      });
+    };
+    window.addEventListener('ef-account-terminated', handleTermEvent);
+    return () => {
+      window.removeEventListener('ef-account-terminated', handleTermEvent);
+    };
+  }, [terminateUserSession]);
+
+  // Subscribe to real-time user account status updates (deletion, reactivation, suspension enforcement)
+  useEffect(() => {
+    if (!authUser || (isUniversalAdminRoute && isAdminUnlocked)) return;
+    const unsubProfile = dbService.subscribeUserProfile(
+      authUser.uid,
+      (profile) => {
+        if (profile) {
+          if (profile.requiresReactivation) {
+            terminateUserSession({
+              reason: 'requires_reactivation',
+              message: REACTIVATION_REQUIRED_MESSAGE,
+              email: profile.email || authUser.email || '',
+            });
+            return;
+          }
+          setUserProfile(profile);
+        }
+      },
+      (termInfo) => {
+        terminateUserSession({
+          reason: termInfo.reason,
+          message: termInfo.message,
+          email: termInfo.email || authUser.email || '',
+        });
       }
-    });
-    return () => unsubProfile();
-  }, [authUser?.uid]);
+    );
+
+    const verifyActiveBackendSession = async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetchWithTimeout('/api/auth/session', { headers, credentials: 'include' }, 3000);
+        if (res.status === 403) {
+          const data = await res.json().catch(() => ({}));
+          terminateUserSession({
+            reason: data?.requiresReactivation ? 'requires_reactivation' : 'deleted',
+            message: data?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+            email: data?.email || authUser.email || '',
+          });
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.accountDeleted) {
+            terminateUserSession({
+              reason: 'deleted',
+              message: data?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+              email: authUser.email || '',
+            });
+          } else if (data?.requiresReactivation) {
+            terminateUserSession({
+              reason: 'requires_reactivation',
+              message: data?.message || REACTIVATION_REQUIRED_MESSAGE,
+              email: data?.email || authUser.email || '',
+            });
+          } else if (data?.suspended) {
+            setUserProfile((prev) => (prev ? { ...prev, status: 'suspended' } : prev));
+          }
+        }
+      } catch {
+        // non-blocking network check
+      }
+    };
+
+    verifyActiveBackendSession();
+    const pollId = setInterval(verifyActiveBackendSession, 8000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        verifyActiveBackendSession();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      unsubProfile();
+      clearInterval(pollId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [authUser?.uid, isUniversalAdminRoute, isAdminUnlocked, terminateUserSession]);
 
   // URL listener
   useEffect(() => {
@@ -963,6 +1174,9 @@ function AppContent() {
   };
 
   const navigateUnauthView = (nextView: UnauthView) => {
+    setAccountTerminationBanner(null);
+    setAuthInitialMode(null);
+    setAuthPrefillEmail('');
     setUnauthView(nextView);
     window.location.hash = nextView === 'home' ? '' : nextView;
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1093,9 +1307,14 @@ function AppContent() {
                     transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
                   >
                     <AuthScreen
-                      initialMode={unauthView}
+                      initialMode={authInitialMode || unauthView}
+                      initialEmail={authPrefillEmail}
+                      suspendedMessage={accountTerminationBanner}
                       onBackToHome={() => navigateUnauthView('home')}
                       onSuccess={async (signedInUser) => {
+                        setAccountTerminationBanner(null);
+                        setAuthInitialMode(null);
+                        setAuthPrefillEmail('');
                         writeSessionHint(true);
                         if (signedInUser && !auth.currentUser) {
                           setAuthUser({
@@ -1108,7 +1327,23 @@ function AppContent() {
                             const profile = await dbService.syncUserProfile(signedInUser);
                             setUserProfile(profile);
                             dbService.syncWorkspaceSnapshot(signedInUser.uid).catch(() => {});
-                          } catch {
+                          } catch (err: any) {
+                            if (err?.code === 'auth/account-deleted') {
+                              terminateUserSession({
+                                reason: 'deleted',
+                                message: err?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+                                email: signedInUser.email || '',
+                              });
+                              return;
+                            }
+                            if (err?.code === 'auth/requires-reactivation') {
+                              terminateUserSession({
+                                reason: 'requires_reactivation',
+                                message: err?.message || REACTIVATION_REQUIRED_MESSAGE,
+                                email: err?.email || signedInUser.email || '',
+                              });
+                              return;
+                            }
                             setUserProfile({
                               uid: signedInUser.uid,
                               email: signedInUser.email || '',

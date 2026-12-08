@@ -17,10 +17,14 @@ export interface ServerUserRecord {
   passwordEncrypted?: string; // AES-256-GCM live current password - server only, never exposed
   registrationPasswordEncrypted?: string; // AES-256-GCM password captured at signup/creation - server only
   passwordUpdatedAt?: string;
-  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin';
+  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin' | 'reactivation';
   passwordResetCount?: number;
   hasPassword: boolean;
   credentialLabel: string;
+  requiresReactivation?: boolean;
+  reactivatedAt?: string;
+  restoredFromArchiveAt?: string;
+  tokenValidAfterMs?: number;
   lockEnabled?: boolean;
   lockPinHash?: string;
   lockAutoMinutes?: number;
@@ -32,6 +36,63 @@ export interface ServerUserRecord {
   createdAt: string;
   lastLogin: string;
   updatedAt: string;
+}
+
+export type ArchiveDeletionSource = 'universal_admin' | 'account_owner';
+
+export interface ArchivedFormRecord {
+  formId: string;
+  slug: string;
+  title: string;
+  previousStatus: 'draft' | 'published' | 'closed' | 'archived';
+  ownerUid: string;
+  ownerEmail: string;
+  ownerName?: string;
+  deletedAt: string;
+  deletedByUid: string;
+  deletedByEmail: string;
+  deletionSource: ArchiveDeletionSource;
+  archivedWithUserUid?: string;
+  formSnapshot: any;
+  archivedResponses: any[];
+  archivedResponsesCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArchivedUserRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  organizationName?: string;
+  photoURL?: string;
+  previousStatus: 'active' | 'suspended';
+  role: 'user' | 'universal_admin';
+  authProvider: 'google' | 'email' | 'google+email';
+  emailVerified: boolean;
+  hasPassword: boolean;
+  credentialLabel: string;
+  lockEnabled?: boolean;
+  lockPinHash?: string;
+  lockAutoMinutes?: number;
+  smtpConfigured?: boolean;
+  smtpEmail?: string;
+  loginCount: number;
+  lastLoginProvider?: string;
+  originalCreatedAt: string;
+  lastLogin?: string;
+  deletedAt: string;
+  deletedByUid: string;
+  deletedByEmail: string;
+  deletionSource: ArchiveDeletionSource;
+  ownerUid: string;
+  ownerEmail: string;
+  ownerName?: string;
+  userSnapshot: ServerUserRecord;
+  smtpSnapshot?: any;
+  archivedForms: ArchivedFormRecord[];
+  archivedResponsesCount: number;
+  archivedEmailLogsCount: number;
 }
 
 export interface ServerActivityRecord {
@@ -149,6 +210,8 @@ export interface PlatformStoreData {
   deletedFormIds?: Record<string, string>;
   deletedResponseIds?: Record<string, string>;
   deletedUserIds?: Record<string, string>;
+  archivedUsers?: Record<string, ArchivedUserRecord>;
+  archivedForms?: Record<string, ArchivedFormRecord>;
   passwordResets?: Record<string, ServerPasswordResetRecord>;
 }
 
@@ -225,6 +288,8 @@ export class ServerStoreManager {
     deletedFormIds: {},
     deletedResponseIds: {},
     deletedUserIds: {},
+    archivedUsers: {},
+    archivedForms: {},
     passwordResets: {},
   };
 
@@ -398,6 +463,14 @@ export class ServerStoreManager {
                 parsed.deletedUserIds && typeof parsed.deletedUserIds === 'object'
                   ? parsed.deletedUserIds
                   : {},
+              archivedUsers:
+                parsed.archivedUsers && typeof parsed.archivedUsers === 'object'
+                  ? parsed.archivedUsers
+                  : {},
+              archivedForms:
+                parsed.archivedForms && typeof parsed.archivedForms === 'object'
+                  ? parsed.archivedForms
+                  : {},
               passwordResets:
                 parsed.passwordResets && typeof parsed.passwordResets === 'object'
                   ? parsed.passwordResets
@@ -490,22 +563,530 @@ export class ServerStoreManager {
     }
   }
 
-  public isUserTombstoned(uid?: string, email?: string, recordCreatedAt?: string): boolean {
-    const map = this.platformData.deletedUserIds;
-    if (!map) return false;
-    const keys: string[] = [];
-    if (uid && uid.trim()) keys.push(uid.trim());
-    if (email && email.trim()) keys.push(`email:${email.trim().toLowerCase()}`);
-    const recordMs = recordCreatedAt ? new Date(recordCreatedAt).getTime() : 0;
-    for (const key of keys) {
-      const deletedAt = map[key];
-      if (!deletedAt) continue;
-      const deletedMs = new Date(deletedAt).getTime();
-      if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
+  public clearDeletedForm(formId: string): void {
+    const clean = String(formId || '').trim();
+    if (clean && this.platformData.deletedFormIds) {
+      delete this.platformData.deletedFormIds[clean];
+    }
+  }
+
+  public clearDeletedResponse(responseId: string): void {
+    const clean = String(responseId || '').trim();
+    if (clean && this.platformData.deletedResponseIds) {
+      delete this.platformData.deletedResponseIds[clean];
+    }
+  }
+
+  public isFormArchivedOrDeleted(formIdOrSlug: string): boolean {
+    const clean = String(formIdOrSlug || '').trim();
+    if (!clean) return false;
+    if (this.platformData.deletedFormIds?.[clean] || this.platformData.archivedForms?.[clean]) {
+      return true;
+    }
+    const lower = clean.toLowerCase();
+    for (const af of Object.values(this.platformData.archivedForms || {})) {
+      if (!af) continue;
+      if (
+        af.formId === clean ||
+        (af.slug && af.slug.toLowerCase() === lower) ||
+        (af.formSnapshot?.slug && String(af.formSnapshot.slug).toLowerCase() === lower)
+      ) {
         return true;
       }
     }
+    for (const au of Object.values(this.platformData.archivedUsers || {})) {
+      if (!au || !Array.isArray(au.archivedForms)) continue;
+      for (const af of au.archivedForms) {
+        if (!af) continue;
+        if (
+          af.formId === clean ||
+          (af.slug && af.slug.toLowerCase() === lower) ||
+          (af.formSnapshot?.slug && String(af.formSnapshot.slug).toLowerCase() === lower)
+        ) {
+          return true;
+        }
+      }
+    }
     return false;
+  }
+
+  public isUserTombstoned(uid?: string, email?: string, recordCreatedAt?: string): boolean {
+    const cleanUid = uid ? uid.trim() : '';
+    const cleanEmail = email ? email.trim().toLowerCase() : '';
+    const recordMs = recordCreatedAt ? new Date(recordCreatedAt).getTime() : 0;
+
+    // 1. Check active deleted/permanently revoked tombstones
+    const map = this.platformData.deletedUserIds;
+    if (map) {
+      const keys: string[] = [];
+      if (cleanUid) keys.push(cleanUid);
+      if (cleanEmail) keys.push(`email:${cleanEmail}`);
+      for (const key of keys) {
+        const deletedAt = map[key];
+        if (!deletedAt) continue;
+        const deletedMs = new Date(deletedAt).getTime();
+        if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
+          return true;
+        }
+      }
+    }
+
+    // 2. Check archived users awaiting restore or permanent deletion
+    const archivedMap = this.platformData.archivedUsers;
+    if (archivedMap) {
+      if (cleanUid && archivedMap[cleanUid]) {
+        const deletedMs = new Date(archivedMap[cleanUid].deletedAt || 0).getTime();
+        if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
+          return true;
+        }
+      }
+      if (cleanEmail) {
+        for (const arch of Object.values(archivedMap)) {
+          if (arch?.email?.toLowerCase() === cleanEmail) {
+            const deletedMs = new Date(arch.deletedAt || 0).getTime();
+            if (!recordMs || !Number.isFinite(recordMs) || deletedMs >= recordMs) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    return false;
+  }
+
+  public archiveAndDeleteUser(params: {
+    uid: string;
+    email?: string;
+    deletedByUid: string;
+    deletedByEmail: string;
+    deletionSource: ArchiveDeletionSource;
+    smtpSnapshot?: any;
+  }): ArchivedUserRecord {
+    const cleanUid = String(params.uid || '').trim();
+    const cleanEmail = String(params.email || '').trim().toLowerCase();
+    const now = new Date().toISOString();
+
+    const matchedUsers: ServerUserRecord[] = [];
+    if (this.platformData.users[cleanUid]) {
+      matchedUsers.push(this.platformData.users[cleanUid]);
+    }
+    if (cleanEmail) {
+      for (const [uKey, uVal] of Object.entries(this.platformData.users || {})) {
+        if (String(uVal?.email || '').toLowerCase() === cleanEmail && uKey !== 'admin-1' && uKey !== cleanUid) {
+          matchedUsers.push(uVal);
+        }
+      }
+    }
+
+    const primaryUser: ServerUserRecord = matchedUsers[0] || {
+      uid: cleanUid,
+      email: cleanEmail || `${cleanUid}@deleted.local`,
+      displayName: cleanEmail ? cleanEmail.split('@')[0] : cleanUid,
+      organizationName: 'Forgex Network Workspace',
+      status: 'active',
+      role: 'user',
+      authProvider: 'email',
+      emailVerified: true,
+      hasPassword: false,
+      credentialLabel: 'Archived Account',
+      loginCount: 0,
+      createdAt: now,
+      lastLogin: now,
+      updatedAt: now,
+    };
+
+    const resolvedEmail = (primaryUser.email || cleanEmail || '').trim().toLowerCase();
+    const uidSet = new Set<string>([cleanUid, ...matchedUsers.map((u) => u.uid)].filter(Boolean));
+
+    const archivedForms: ArchivedFormRecord[] = [];
+    const deletedFormIdSet = new Set<string>();
+    const archivedRespIds = new Set<string>();
+    const responsesByForm = new Map<string, any[]>();
+
+    for (const [fId, f] of Object.entries(this.platformData.forms || {})) {
+      const fEmail = String(f?.ownerEmail || '').trim().toLowerCase();
+      if (uidSet.has(f?.ownerId) || (resolvedEmail && fEmail === resolvedEmail)) {
+        deletedFormIdSet.add(fId);
+        responsesByForm.set(fId, []);
+      }
+    }
+
+    for (const [rId, r] of Object.entries(this.platformData.responses || {})) {
+      const rEmail = String(r?.ownerEmail || '').trim().toLowerCase();
+      if (
+        uidSet.has(r?.ownerId) ||
+        (resolvedEmail && rEmail === resolvedEmail) ||
+        (r?.formId && deletedFormIdSet.has(r.formId))
+      ) {
+        archivedRespIds.add(rId);
+        if (r?.formId && responsesByForm.has(r.formId)) {
+          responsesByForm.get(r.formId)!.push({ ...r });
+        }
+        delete this.platformData.responses[rId];
+        this.recordDeletedResponse(rId);
+      }
+    }
+
+    for (const fId of deletedFormIdSet) {
+      const f = this.platformData.forms[fId];
+      const formResps = responsesByForm.get(fId) || [];
+      archivedForms.push({
+        formId: fId,
+        slug: String(f?.slug || fId),
+        title: String(f?.title || 'Untitled Form'),
+        previousStatus: f?.status || 'draft',
+        ownerUid: cleanUid,
+        ownerEmail: resolvedEmail || f?.ownerEmail || '',
+        ownerName: primaryUser.displayName || '',
+        deletedAt: now,
+        deletedByUid: params.deletedByUid,
+        deletedByEmail: params.deletedByEmail,
+        deletionSource: params.deletionSource,
+        archivedWithUserUid: cleanUid,
+        formSnapshot: { ...f },
+        archivedResponses: formResps,
+        archivedResponsesCount: formResps.length,
+        createdAt: String(f?.createdAt || now),
+        updatedAt: String(f?.updatedAt || now),
+      });
+      delete this.platformData.forms[fId];
+      this.recordDeletedForm(fId);
+    }
+
+    let archivedEmailLogsCount = 0;
+    for (const [lId, l] of Object.entries(this.platformData.emailLogs || {})) {
+      if (uidSet.has(l?.ownerId) && this.platformData.emailLogs) {
+        archivedEmailLogsCount++;
+        delete this.platformData.emailLogs[lId];
+      }
+    }
+    for (const [qId, q] of Object.entries(this.platformData.emailQueue || {})) {
+      if (uidSet.has(q?.ownerId) && this.platformData.emailQueue) {
+        delete this.platformData.emailQueue[qId];
+      }
+    }
+
+    let smtpSnapshot = params.smtpSnapshot;
+    for (const uKey of uidSet) {
+      if (!smtpSnapshot && this.platformData.smtpConfigs?.[uKey]) {
+        smtpSnapshot = { ...this.platformData.smtpConfigs[uKey] };
+      }
+      if (this.platformData.smtpConfigs?.[uKey]) {
+        delete this.platformData.smtpConfigs[uKey];
+      }
+      if (this.platformData.smtpRemovedAt?.[uKey]) {
+        delete this.platformData.smtpRemovedAt[uKey];
+      }
+      if (this.platformData.notificationReads?.[uKey]) {
+        delete this.platformData.notificationReads[uKey];
+      }
+      delete this.platformData.users[uKey];
+      this.recordDeletedUser(uKey, resolvedEmail);
+    }
+    this.recordDeletedUser(cleanUid, resolvedEmail);
+
+    if (resolvedEmail && this.platformData.passwordResets?.[resolvedEmail]) {
+      delete this.platformData.passwordResets[resolvedEmail];
+    }
+
+    const archiveEntry: ArchivedUserRecord = {
+      uid: cleanUid,
+      email: resolvedEmail,
+      displayName: primaryUser.displayName || (resolvedEmail ? resolvedEmail.split('@')[0] : cleanUid),
+      organizationName: primaryUser.organizationName,
+      photoURL: primaryUser.photoURL,
+      previousStatus: primaryUser.status || 'active',
+      role: primaryUser.role || 'user',
+      authProvider: primaryUser.authProvider || 'email',
+      emailVerified: Boolean(primaryUser.emailVerified),
+      hasPassword: Boolean(primaryUser.hasPassword || primaryUser.passwordHash),
+      credentialLabel: primaryUser.credentialLabel || 'Protected',
+      lockEnabled: Boolean(primaryUser.lockEnabled),
+      lockPinHash: primaryUser.lockPinHash,
+      lockAutoMinutes: primaryUser.lockAutoMinutes,
+      smtpConfigured: Boolean(smtpSnapshot || primaryUser.smtpConfigured),
+      smtpEmail: smtpSnapshot?.user || primaryUser.smtpEmail || '',
+      loginCount: Number(primaryUser.loginCount || 0),
+      lastLoginProvider: primaryUser.lastLoginProvider,
+      originalCreatedAt: primaryUser.createdAt || now,
+      lastLogin: primaryUser.lastLogin,
+      deletedAt: now,
+      deletedByUid: params.deletedByUid,
+      deletedByEmail: params.deletedByEmail,
+      deletionSource: params.deletionSource,
+      ownerUid: cleanUid,
+      ownerEmail: resolvedEmail,
+      ownerName: primaryUser.displayName || (resolvedEmail ? resolvedEmail.split('@')[0] : cleanUid),
+      userSnapshot: {
+        ...primaryUser,
+        uid: cleanUid,
+        email: resolvedEmail || primaryUser.email,
+        tokenValidAfterMs: Date.now(),
+      },
+      ...(smtpSnapshot ? { smtpSnapshot } : {}),
+      archivedForms,
+      archivedResponsesCount: archivedRespIds.size,
+      archivedEmailLogsCount,
+    };
+
+    this.platformData.archivedUsers = this.platformData.archivedUsers || {};
+    this.platformData.archivedUsers[cleanUid] = archiveEntry;
+    this.persistPlatformData();
+    return archiveEntry;
+  }
+
+  public restoreArchivedUser(uid: string): {
+    user: ServerUserRecord;
+    restoredFormsCount: number;
+    restoredResponsesCount: number;
+    restoredForms: any[];
+    restoredResponses: any[];
+    smtpSnapshot?: any;
+  } {
+    const cleanUid = String(uid || '').trim();
+    const archived = this.platformData.archivedUsers?.[cleanUid];
+    if (!archived) {
+      throw new Error('Archived user account not found.');
+    }
+
+    const now = new Date().toISOString();
+    const resolvedEmail = (archived.email || archived.userSnapshot?.email || '').trim().toLowerCase();
+    this.clearDeletedUser(cleanUid, resolvedEmail);
+    delete this.platformData.archivedUsers![cleanUid];
+
+    const restoredUser: ServerUserRecord = {
+      ...(archived.userSnapshot || {
+        uid: cleanUid,
+        email: resolvedEmail,
+        authProvider: archived.authProvider || 'email',
+        emailVerified: archived.emailVerified ?? true,
+        hasPassword: archived.hasPassword,
+        credentialLabel: archived.credentialLabel,
+        loginCount: archived.loginCount || 0,
+        createdAt: archived.originalCreatedAt || now,
+        lastLogin: archived.lastLogin || now,
+      }),
+      uid: cleanUid,
+      email: resolvedEmail,
+      status: 'active',
+      requiresReactivation: true,
+      restoredFromArchiveAt: now,
+      tokenValidAfterMs: Date.now(),
+      updatedAt: now,
+    };
+
+    this.platformData.users[cleanUid] = restoredUser;
+
+    const restoredForms: any[] = [];
+    const restoredResponses: any[] = [];
+    for (const archForm of archived.archivedForms || []) {
+      const fId = archForm.formId;
+      // Do not auto-restore a form that is still explicitly archived in archivedForms
+      if (this.platformData.archivedForms?.[fId]) continue;
+      this.clearDeletedForm(fId);
+      const restoredStatus =
+        archForm.previousStatus && archForm.previousStatus !== 'archived' ? archForm.previousStatus : 'draft';
+      const restoredFormObj = {
+        ...archForm.formSnapshot,
+        id: fId,
+        ownerId: cleanUid,
+        ownerEmail: resolvedEmail,
+        status: restoredStatus,
+        updatedAt: now,
+      };
+      this.platformData.forms[fId] = restoredFormObj;
+      restoredForms.push(restoredFormObj);
+
+      for (const r of archForm.archivedResponses || []) {
+        if (r?.id) {
+          this.clearDeletedResponse(r.id);
+          const restoredRespObj = {
+            ...r,
+            ownerId: cleanUid,
+            ownerEmail: resolvedEmail,
+          };
+          this.platformData.responses[r.id] = restoredRespObj;
+          restoredResponses.push(restoredRespObj);
+        }
+      }
+    }
+
+    // Restore SMTP snapshot if captured
+    if (archived.smtpSnapshot) {
+      this.platformData.smtpConfigs = this.platformData.smtpConfigs || {};
+      this.platformData.smtpConfigs[cleanUid] = {
+        ...archived.smtpSnapshot,
+        ownerId: cleanUid,
+        updatedAt: now,
+      };
+    }
+
+    this.persistPlatformData();
+    return {
+      user: restoredUser,
+      restoredFormsCount: restoredForms.length,
+      restoredResponsesCount: restoredResponses.length,
+      restoredForms,
+      restoredResponses,
+      smtpSnapshot: archived.smtpSnapshot,
+    };
+  }
+
+  public permanentlyDeleteArchivedUser(uid: string): ArchivedUserRecord | null {
+    const cleanUid = String(uid || '').trim();
+    const archived = this.platformData.archivedUsers?.[cleanUid] || null;
+    const email = (archived?.email || '').trim().toLowerCase();
+
+    if (this.platformData.archivedUsers?.[cleanUid]) {
+      delete this.platformData.archivedUsers[cleanUid];
+    }
+
+    // Also purge any individually archived forms belonging to this permanently deleted user
+    if (this.platformData.archivedForms) {
+      for (const [fId, fArch] of Object.entries(this.platformData.archivedForms)) {
+        if (
+          fArch?.ownerUid === cleanUid ||
+          (email && String(fArch?.ownerEmail || '').toLowerCase() === email)
+        ) {
+          delete this.platformData.archivedForms[fId];
+          this.recordDeletedForm(fId);
+        }
+      }
+    }
+
+    // Ensure revocation tombstones remain active so stale sessions/tokens can never re-enter
+    this.recordDeletedUser(cleanUid, email);
+    this.persistPlatformData();
+    return archived;
+  }
+
+  public archiveForm(params: {
+    formId: string;
+    existingForm: any;
+    archivedResponses: any[];
+    deletedByUid: string;
+    deletedByEmail: string;
+    deletionSource: ArchiveDeletionSource;
+  }): ArchivedFormRecord {
+    const cleanFormId = String(params.formId || '').trim();
+    const now = new Date().toISOString();
+    const formObj = params.existingForm || this.platformData.forms[cleanFormId] || {};
+    const ownerUid = String(formObj?.ownerId || params.deletedByUid || 'admin-1').trim();
+    const ownerRecord = this.platformData.users[ownerUid];
+    const ownerEmail = String(formObj?.ownerEmail || ownerRecord?.email || params.deletedByEmail || '').trim().toLowerCase();
+    const ownerName = ownerRecord?.displayName || (ownerEmail ? ownerEmail.split('@')[0] : ownerUid);
+
+    const responsesToArchive: any[] = [];
+    const seenRespIds = new Set<string>();
+    for (const r of params.archivedResponses || []) {
+      if (r?.id && !seenRespIds.has(r.id)) {
+        seenRespIds.add(r.id);
+        responsesToArchive.push({ ...r });
+      }
+    }
+    for (const [rId, r] of Object.entries(this.platformData.responses || {})) {
+      if (r?.formId === cleanFormId) {
+        if (!seenRespIds.has(rId)) {
+          seenRespIds.add(rId);
+          responsesToArchive.push({ ...r });
+        }
+        delete this.platformData.responses[rId];
+        this.recordDeletedResponse(rId);
+      }
+    }
+    for (const rId of seenRespIds) {
+      delete this.platformData.responses[rId];
+      this.recordDeletedResponse(rId);
+    }
+
+    delete this.platformData.forms[cleanFormId];
+    this.recordDeletedForm(cleanFormId);
+
+    const record: ArchivedFormRecord = {
+      formId: cleanFormId,
+      slug: String(formObj?.slug || cleanFormId),
+      title: String(formObj?.title || 'Untitled Form'),
+      previousStatus: formObj?.status || 'draft',
+      ownerUid,
+      ownerEmail,
+      ownerName,
+      deletedAt: now,
+      deletedByUid: params.deletedByUid,
+      deletedByEmail: params.deletedByEmail,
+      deletionSource: params.deletionSource,
+      formSnapshot: {
+        ...formObj,
+        id: cleanFormId,
+        ownerId: ownerUid,
+        ownerEmail,
+      },
+      archivedResponses: responsesToArchive,
+      archivedResponsesCount: responsesToArchive.length,
+      createdAt: String(formObj?.createdAt || now),
+      updatedAt: String(formObj?.updatedAt || now),
+    };
+
+    this.platformData.archivedForms = this.platformData.archivedForms || {};
+    this.platformData.archivedForms[cleanFormId] = record;
+    this.persistPlatformData();
+    return record;
+  }
+
+  public restoreArchivedForm(formId: string): {
+    form: any;
+    restoredResponses: any[];
+  } {
+    const cleanFormId = String(formId || '').trim();
+    const archived = this.platformData.archivedForms?.[cleanFormId];
+    if (!archived) {
+      throw new Error('Archived form record not found.');
+    }
+    if (this.isUserTombstoned(archived.ownerUid, archived.ownerEmail)) {
+      throw new Error('Cannot restore this form while its owner account is deleted or archived. Restore the owner account first.');
+    }
+
+    const now = new Date().toISOString();
+    delete this.platformData.archivedForms![cleanFormId];
+    this.clearDeletedForm(cleanFormId);
+
+    const restoredStatus =
+      archived.previousStatus && archived.previousStatus !== 'archived' ? archived.previousStatus : 'draft';
+    const restoredForm = {
+      ...(archived.formSnapshot || {}),
+      id: cleanFormId,
+      slug: archived.slug || archived.formSnapshot?.slug || cleanFormId,
+      title: archived.title || archived.formSnapshot?.title || 'Restored Form',
+      ownerId: archived.ownerUid,
+      ownerEmail: archived.ownerEmail,
+      status: restoredStatus,
+      updatedAt: now,
+    };
+    this.platformData.forms[cleanFormId] = restoredForm;
+
+    const restoredResponses: any[] = [];
+    for (const r of archived.archivedResponses || []) {
+      if (r?.id) {
+        this.clearDeletedResponse(r.id);
+        const restoredResp = { ...r, formId: cleanFormId, ownerId: archived.ownerUid, ownerEmail: archived.ownerEmail };
+        this.platformData.responses[r.id] = restoredResp;
+        restoredResponses.push(restoredResp);
+      }
+    }
+
+    this.persistPlatformData();
+    return { form: restoredForm, restoredResponses };
+  }
+
+  public permanentlyDeleteArchivedForm(formId: string): ArchivedFormRecord | null {
+    const cleanFormId = String(formId || '').trim();
+    const archived = this.platformData.archivedForms?.[cleanFormId] || null;
+    if (this.platformData.archivedForms?.[cleanFormId]) {
+      delete this.platformData.archivedForms[cleanFormId];
+    }
+    this.recordDeletedForm(cleanFormId);
+    this.persistPlatformData();
+    return archived;
   }
 
   public upsertUser(record: ServerUserRecord): ServerUserRecord {

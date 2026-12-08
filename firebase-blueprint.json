@@ -21,6 +21,8 @@
         "lockEnabled": { "type": "boolean" },
         "lockPinHash": { "type": "string", "maxLength": 128 },
         "lockAutoMinutes": { "type": "number" },
+        "requiresReactivation": { "type": "boolean" },
+        "restoredFromArchiveAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "loginCount": { "type": "number" },
         "lastLoginProvider": { "type": "string", "maxLength": 32 },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
@@ -304,6 +306,19 @@
       },
       "required": ["notificationId", "userId", "readAt"]
     },
+    "DeletedAccount": {
+      "title": "DeletedAccount",
+      "description": "Tombstone revocation record blocking deleted users from authenticating or mutating workspace resources.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "deletedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "deletionSource": { "type": "string", "enum": ["universal_admin", "account_owner"] },
+        "deletedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["uid", "deletedAt", "deletionSource"]
+    },
     "HealthCheck": {
       "title": "HealthCheck",
       "description": "Connectivity verification document.",
@@ -314,6 +329,10 @@
     }
   },
   "firestore": {
+    "/deleted_accounts/{userId}": {
+      "schema": { "$ref": "DeletedAccount" },
+      "description": "Account revocation tombstones enforced across security rules and active client listeners."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "UserAccount" },
       "description": "Workspace user account profiles and suspension statuses."

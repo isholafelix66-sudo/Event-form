@@ -34,11 +34,17 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function isNotDeletedAccount() {
+      return isSignedIn() && !exists(/databases/$(database)/documents/deleted_accounts/$(request.auth.uid));
+    }
+
     function isNotSuspended() {
-      return isSignedIn() && (
-        !exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'suspended'
-      );
+      return isSignedIn()
+        && isNotDeletedAccount()
+        && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'suspended'
+        );
     }
 
     function isOwner(data) {
@@ -88,6 +94,7 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'organizationName', 'status', 'role',
           'authProvider', 'emailVerified', 'hasPassword', 'credentialLabel',
           'smtpConfigured', 'smtpEmail', 'lockEnabled', 'lockPinHash', 'lockAutoMinutes',
+          'requiresReactivation', 'restoredFromArchiveAt',
           'loginCount', 'lastLoginProvider', 'createdAt', 'lastLogin', 'updatedAt', 'photoURL'
         ])
         && !('passwordHash' in data)
@@ -107,6 +114,8 @@ service cloud.firestore {
         && isOptStr(data, 'lockPinHash', 128)
         && isOptNum(data, 'lockAutoMinutes')
         && (!('lockAutoMinutes' in data) || data.lockAutoMinutes == null || (data.lockAutoMinutes >= 0 && data.lockAutoMinutes <= 1440))
+        && isOptBool(data, 'requiresReactivation')
+        && isOptStr(data, 'restoredFromArchiveAt', 64)
         && isOptNum(data, 'loginCount')
         && (!('loginCount' in data) || data.loginCount == null || (data.loginCount >= 0 && data.loginCount <= 1000000))
         && isOptStr(data, 'lastLoginProvider', 32)
@@ -114,6 +123,16 @@ service cloud.firestore {
         && isOptStr(data, 'lastLogin', 64)
         && isOptStr(data, 'updatedAt', 64)
         && isOptStr(data, 'photoURL', 1000);
+    }
+
+    function isValidDeletedAccount(data) {
+      return data.keys().hasAll(['uid', 'deletedAt', 'deletionSource'])
+        && data.keys().hasOnly(['uid', 'email', 'deletedAt', 'deletionSource', 'deletedBy'])
+        && isValidId(data.uid)
+        && isOptStr(data, 'email', 254)
+        && data.deletedAt is string && data.deletedAt.size() <= 64
+        && data.deletionSource in ['universal_admin', 'account_owner']
+        && isOptStr(data, 'deletedBy', 160);
     }
 
     function isValidForm(data) {
@@ -409,6 +428,24 @@ service cloud.firestore {
       allow get: if docId == 'connection';
     }
 
+    match /deleted_accounts/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isUniversalAdmin());
+      allow list: if isUniversalAdmin();
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidDeletedAccount(incoming())
+        && incoming().uid == userId
+        && (
+          isUniversalAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().deletionSource == 'account_owner'
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(userId) && isUniversalAdmin();
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isUniversalAdmin());
       allow list: if isUniversalAdmin();
@@ -419,9 +456,12 @@ service cloud.firestore {
           isUniversalAdmin()
           || (
             request.auth.uid == userId
+            && isNotDeletedAccount()
             && incoming().uid == request.auth.uid
             && incoming().status == 'active'
             && (!('role' in incoming()) || incoming().role == null || incoming().role == 'user')
+            && (!('requiresReactivation' in incoming()) || incoming().requiresReactivation == null || incoming().requiresReactivation == false)
+            && (!('restoredFromArchiveAt' in incoming()) || incoming().restoredFromArchiveAt == null)
           )
         );
       allow update: if isValidId(userId)
@@ -432,6 +472,7 @@ service cloud.firestore {
           || (
             request.auth.uid == userId
             && isNotSuspended()
+            && (!('requiresReactivation' in existing()) || existing().requiresReactivation != true)
             && incoming().uid == existing().uid
             && incoming().createdAt == existing().createdAt
             && incoming().status == existing().status

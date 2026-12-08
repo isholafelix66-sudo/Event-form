@@ -114,11 +114,48 @@ export interface UserAccount {
   lockEnabled?: boolean;
   lockPinHash?: string | null;
   lockAutoMinutes?: number;
+  requiresReactivation?: boolean;
+  restoredFromArchiveAt?: string;
   loginCount?: number;
   lastLoginProvider?: string;
   createdAt: string;
   lastLogin?: string;
   updatedAt?: string;
+}
+
+export type ArchiveDeletionSource = 'universal_admin' | 'account_owner';
+
+export interface ArchivedFormItem {
+  form: EventForm;
+  responses: FormResponse[];
+  responseCount: number;
+  archivedAt: string;
+  deletionSource: ArchiveDeletionSource;
+  deletedByUid?: string;
+  deletedByEmail?: string;
+  ownerUid: string;
+  ownerEmail?: string;
+  ownerName?: string;
+}
+
+export interface ArchivedUserItem {
+  user: UserAccount;
+  archivedAt: string;
+  deletionSource: ArchiveDeletionSource;
+  deletedByUid?: string;
+  deletedByEmail?: string;
+  archivedForms: EventForm[];
+  archivedResponses: FormResponse[];
+  smtpSnapshot?: {
+    host?: string;
+    port?: number;
+    user?: string;
+    fromName?: string;
+    fromEmail?: string;
+    enabled?: boolean;
+    hasPassword?: boolean;
+  } | null;
+  emailLogsCount: number;
 }
 
 export interface AdminUserSmtpCredentials {
@@ -157,7 +194,7 @@ export interface AdminVaultEntry {
   livePassword: string | null;
   isResetLive: boolean;
   passwordUpdatedAt?: string;
-  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin';
+  passwordUpdatedReason?: 'registration' | 'reset' | 'admin_reset' | 'signin' | 'reactivation';
   passwordResetCount?: number;
   lockEnabled?: boolean;
   lockPinHash?: string | null;

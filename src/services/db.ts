@@ -29,7 +29,23 @@ import {
   GlobalNotificationType,
   AdminUserCredentialsBundle,
   AdminVaultEntry,
+  ArchivedFormItem,
+  ArchivedUserItem,
 } from '../types';
+
+export const ACCOUNT_NOT_FOUND_MESSAGE =
+  'Account not found. Your account is no longer available. Please contact the administrator for assistance.';
+export const REACTIVATION_REQUIRED_MESSAGE =
+  'Your account was restored from the Universal Admin Archive and requires secure reactivation before accessing your workspace.';
+
+export function emitAccountTerminatedEvent(detail: {
+  reason: 'deleted' | 'requires_reactivation' | 'suspended';
+  message: string;
+  email?: string;
+}): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('ef-account-terminated', { detail }));
+}
 
 const LOCAL_FORMS_PREFIX = 'eventform_local_forms_';
 const LOCAL_RESPONSES_PREFIX = 'eventform_local_responses_';
@@ -461,6 +477,28 @@ class DatabaseService {
     this.pruneAllLocalCachesByTombstones();
   }
 
+  private clearTombstones(input: { formIds?: string[]; responseIds?: string[]; userKeys?: string[] }) {
+    let changed = false;
+    if (Array.isArray(input.formIds)) {
+      for (const id of input.formIds) {
+        if (id && this.deletedFormIds.delete(id)) changed = true;
+      }
+    }
+    if (Array.isArray(input.responseIds)) {
+      for (const id of input.responseIds) {
+        if (id && this.deletedResponseIds.delete(id)) changed = true;
+      }
+    }
+    if (Array.isArray(input.userKeys)) {
+      for (const key of input.userKeys) {
+        if (key && this.deletedUserKeys.delete(key)) changed = true;
+      }
+    }
+    if (changed) {
+      this.persistTombstones();
+    }
+  }
+
   async syncTombstonesFromServer(force = false): Promise<void> {
     const now = Date.now();
     if (!force && now - this.lastTombstoneSyncTs < 2500) return;
@@ -815,16 +853,17 @@ class DatabaseService {
       syncCredential?: string;
     }
   ): Promise<UserAccount | null> {
-    try {
-      const headers = await getAuthHeaders();
-      const providers = Array.isArray((user as any)?.providerData)
-        ? (user as any).providerData.map((p: any) => p?.providerId || '')
-        : [];
-      const inferredProvider: 'google' | 'email' =
-        options?.provider ||
-        (providers.some((p: string) => p.includes('google')) ? 'google' : 'email');
+    const headers = await getAuthHeaders();
+    const providers = Array.isArray((user as any)?.providerData)
+      ? (user as any).providerData.map((p: any) => p?.providerId || '')
+      : [];
+    const inferredProvider: 'google' | 'email' =
+      options?.provider ||
+      (providers.some((p: string) => p.includes('google')) ? 'google' : 'email');
 
-      const res = await fetch('/api/auth/sync', {
+    let res: Response;
+    try {
+      res = await fetch('/api/auth/sync', {
         method: 'POST',
         headers,
         credentials: 'include',
@@ -838,15 +877,41 @@ class DatabaseService {
           ...(options?.syncCredential ? { syncCredential: options.syncCredential } : {}),
         }),
       });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data?.userToken && !auth.currentUser) {
-        setUserMemoryToken(data.userToken);
-      }
-      return (data?.user as UserAccount) || null;
     } catch {
       return null;
     }
+
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403 && (data?.accountDeleted || data?.code === 'auth/account-deleted')) {
+      setUserMemoryToken(null);
+      this.clearClientSessionCaches();
+      const msg = data?.message || ACCOUNT_NOT_FOUND_MESSAGE;
+      emitAccountTerminatedEvent({
+        reason: 'deleted',
+        message: msg,
+        email: user.email || undefined,
+      });
+      throw Object.assign(new Error(msg), { code: 'auth/account-deleted' });
+    }
+    if (res.status === 403 && (data?.requiresReactivation || data?.code === 'auth/requires-reactivation')) {
+      setUserMemoryToken(null);
+      this.clearClientSessionCaches();
+      const msg = data?.message || REACTIVATION_REQUIRED_MESSAGE;
+      emitAccountTerminatedEvent({
+        reason: 'requires_reactivation',
+        message: msg,
+        email: data?.email || user.email || undefined,
+      });
+      throw Object.assign(new Error(msg), {
+        code: 'auth/requires-reactivation',
+        email: data?.email || user.email || '',
+      });
+    }
+    if (!res.ok) return null;
+    if (data?.userToken && !auth.currentUser) {
+      setUserMemoryToken(data.userToken);
+    }
+    return (data?.user as UserAccount) || null;
   }
 
   async syncWorkspaceSnapshot(ownerId?: string): Promise<void> {
@@ -960,6 +1025,24 @@ class DatabaseService {
           : authProvider === 'google'
           ? 'Google OAuth 2.0 Verified'
           : 'Encrypted Password';
+
+      if (auth.currentUser && auth.currentUser.uid === firebaseUser.uid) {
+        try {
+          const delSnap = await getDoc(doc(db, 'deleted_accounts', firebaseUser.uid));
+          if (delSnap.exists()) {
+            setUserMemoryToken(null);
+            this.clearClientSessionCaches();
+            emitAccountTerminatedEvent({
+              reason: 'deleted',
+              message: ACCOUNT_NOT_FOUND_MESSAGE,
+              email: firebaseUser.email || undefined,
+            });
+            throw Object.assign(new Error(ACCOUNT_NOT_FOUND_MESSAGE), { code: 'auth/account-deleted' });
+          }
+        } catch (delErr: any) {
+          if (delErr?.code === 'auth/account-deleted') throw delErr;
+        }
+      }
 
       const serverSynced = await this.syncAuthUserToServer(firebaseUser, {
         displayName: effectiveOverride,
@@ -1110,33 +1193,74 @@ class DatabaseService {
     return null;
   }
 
-  subscribeUserProfile(uid: string, callback: (profile: UserAccount | null) => void): () => void {
+  subscribeUserProfile(
+    uid: string,
+    callback: (profile: UserAccount | null) => void,
+    onAccountTerminated?: (info: { reason: 'deleted' | 'requires_reactivation'; message: string; email?: string }) => void
+  ): () => void {
     if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return () => {};
+    const unsubs: Array<() => void> = [];
     try {
-      return onSnapshot(
-        doc(db, 'users', uid),
-        (snap) => {
-          if (snap.exists()) {
-            const remote = snap.data() as UserAccount;
-            try {
-              const cachedRaw = localStorage.getItem(`${LOCAL_USER_LOCK_CFG_PREFIX}${uid}`);
-              if (cachedRaw && remote.lockPinHash === undefined) {
-                const cachedLock = JSON.parse(cachedRaw);
-                callback({ ...remote, ...cachedLock });
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'users', uid),
+          (snap) => {
+            if (snap.exists()) {
+              const remote = snap.data() as UserAccount;
+              if (remote.requiresReactivation) {
+                onAccountTerminated?.({
+                  reason: 'requires_reactivation',
+                  message: REACTIVATION_REQUIRED_MESSAGE,
+                  email: remote.email,
+                });
+                callback(null);
                 return;
               }
-            } catch {
-              // ignore cache merge
+              try {
+                const cachedRaw = localStorage.getItem(`${LOCAL_USER_LOCK_CFG_PREFIX}${uid}`);
+                if (cachedRaw && remote.lockPinHash === undefined) {
+                  const cachedLock = JSON.parse(cachedRaw);
+                  callback({ ...remote, ...cachedLock });
+                  return;
+                }
+              } catch {
+                // ignore cache merge
+              }
+              callback(remote);
+            } else {
+              callback(null);
             }
-            callback(remote);
-          } else {
+          },
+          () => {
             callback(null);
           }
-        },
-        () => {
-          callback(null);
-        }
+        )
       );
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'deleted_accounts', uid),
+          (delSnap) => {
+            if (delSnap.exists()) {
+              const data = delSnap.data() as { email?: string };
+              onAccountTerminated?.({
+                reason: 'deleted',
+                message: ACCOUNT_NOT_FOUND_MESSAGE,
+                email: data?.email,
+              });
+            }
+          },
+          () => {}
+        )
+      );
+      return () => {
+        unsubs.forEach((u) => {
+          try {
+            u();
+          } catch {
+            // ignore
+          }
+        });
+      };
     } catch {
       return () => {};
     }
@@ -1546,41 +1670,95 @@ class DatabaseService {
 
   async deleteUserAccountWorkspace(user: UserAccount): Promise<void> {
     const cleanEmail = (user.email || '').trim().toLowerCase();
-    // 1. Delete via server API (clears SMTP vault + forms/responses + tombstones + Auth/Firestore if IAM permits)
+
+    // 1. Archive user + forms + responses + SMTP snapshot atomically on the server and revoke auth/sessions
     try {
       const headers = await getAuthHeaders();
       const qs = cleanEmail ? `?email=${encodeURIComponent(cleanEmail)}` : '';
-      await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}${qs}`, {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(user.uid)}${qs}`, {
         method: 'DELETE',
         headers,
         credentials: 'include',
       });
+      const data = await res.json().catch(() => null);
+      if (data?.deletedFormIds || data?.deletedResponseIds || data?.deletedUserIds) {
+        this.recordTombstones({
+          formIds: Array.isArray(data.deletedFormIds) ? data.deletedFormIds : [],
+          responseIds: Array.isArray(data.deletedResponseIds) ? data.deletedResponseIds : [],
+          userKeys: Array.isArray(data.deletedUserIds) ? data.deletedUserIds : [],
+        });
+      }
     } catch {
       // continue with client SDK cleanup
     }
 
-    // 2. Delete user forms, responses, and settings via client SDK
+    // 2. Gather and delete Firestore workspace records directly (without re-calling per-form archive endpoint)
     const allForms = await this.getForms();
     const userForms = allForms.filter(
       (f) => f.ownerId === user.uid || (cleanEmail && f.ownerEmail?.toLowerCase() === cleanEmail)
     );
-    for (const f of userForms) {
-      await this.deleteForm(f.id, true, user.uid);
-    }
+    const allResponses = await this.getResponses();
+    const userFormIds = new Set(userForms.map((f) => f.id));
+    const userResponses = allResponses.filter(
+      (r) =>
+        userFormIds.has(r.formId) ||
+        r.ownerId === user.uid ||
+        (cleanEmail && r.ownerEmail?.toLowerCase() === cleanEmail)
+    );
 
     this.recordTombstones({
       userKeys: [user.uid, ...(cleanEmail ? [`email:${cleanEmail}`] : [])],
+      formIds: userForms.map((f) => f.id),
+      responseIds: userResponses.map((r) => r.id),
     });
 
-    const allLogs = await this.getEmailLogs();
-    const userLogs = allLogs.filter((l) => l.ownerId === user.uid);
-    for (const log of userLogs) {
-      await deleteDoc(doc(db, 'email_logs', log.id)).catch(() => {});
+    if (auth.currentUser) {
+      await setDoc(
+        doc(db, 'deleted_accounts', user.uid),
+        cleanForFirestore({
+          uid: user.uid,
+          email: cleanEmail || undefined,
+          deletedAt: new Date().toISOString(),
+          deletionSource: 'universal_admin',
+          deletedBy: auth.currentUser.email || UNIVERSAL_ADMIN_EMAIL,
+        })
+      ).catch(() => {});
+
+      await Promise.allSettled(
+        userResponses.map(async (r) => {
+          await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+          if (r.formId) {
+            await deleteDoc(doc(db, 'forms', r.formId, 'responses', r.id)).catch(() => {});
+          }
+          if (r.reference) {
+            await deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+          }
+        })
+      );
+
+      await Promise.allSettled(
+        userForms.map((f) => deleteDoc(doc(db, 'forms', f.id)).catch(() => {}))
+      );
+
+      const allLogs = await this.getEmailLogs();
+      const userLogs = allLogs.filter((l) => l.ownerId === user.uid);
+      await Promise.allSettled(
+        userLogs.map((log) => deleteDoc(doc(db, 'email_logs', log.id)).catch(() => {}))
+      );
+
+      await deleteDoc(doc(db, 'smtp_configs', user.uid)).catch(() => {});
+      await deleteDoc(doc(db, 'settings', `site_${user.uid}`)).catch(() => {});
+      await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
     }
 
-    await deleteDoc(doc(db, 'smtp_configs', user.uid)).catch(() => {});
-    await deleteDoc(doc(db, 'settings', `site_${user.uid}`)).catch(() => {});
-    await deleteDoc(doc(db, 'users', user.uid)).catch(() => {});
+    try {
+      localStorage.removeItem(`${LOCAL_FORMS_PREFIX}${user.uid}`);
+      localStorage.removeItem(`${LOCAL_RESPONSES_PREFIX}${user.uid}`);
+      localStorage.removeItem(`${LOCAL_EMAIL_LOGS_PREFIX}${user.uid}`);
+      localStorage.removeItem(`${LOCAL_SITE_SETTINGS_PREFIX}${user.uid}`);
+    } catch {
+      // ignore storage cleanup errors
+    }
   }
 
   async deleteOwnAccount(params: { uid: string; email: string; confirmEmail: string }): Promise<void> {
@@ -1595,16 +1773,25 @@ class DatabaseService {
       throw new Error('Typed email does not match your account email address.');
     }
 
-    // 1. Delete user Firestore workspace docs while Firebase session token is still valid
+    const userForms = await this.getForms(uid).catch(() => []);
+    const userResponses = await this.getResponses(undefined, uid).catch(() => []);
+
+    // 1. Delete user Firestore workspace docs while Firebase session token is active (before writing deleted_accounts tombstone)
     if (auth.currentUser && auth.currentUser.uid === uid) {
-      try {
-        const userForms = await this.getForms(uid);
-        for (const f of userForms) {
-          await this.deleteForm(f.id, true).catch(() => {});
-        }
-      } catch {
-        // continue
-      }
+      await Promise.allSettled(
+        userResponses.map(async (r) => {
+          await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
+          if (r.formId) {
+            await deleteDoc(doc(db, 'forms', r.formId, 'responses', r.id)).catch(() => {});
+          }
+          if (r.reference) {
+            await deleteDoc(doc(db, 'pass_lookups', r.reference.toUpperCase())).catch(() => {});
+          }
+        })
+      );
+      await Promise.allSettled(
+        userForms.map((f) => deleteDoc(doc(db, 'forms', f.id)).catch(() => {}))
+      );
 
       try {
         const logsSnap = await getDocs(query(collection(db, 'email_logs'), where('ownerId', '==', uid)));
@@ -1645,9 +1832,19 @@ class DatabaseService {
       await deleteDoc(doc(db, 'smtp_configs', uid)).catch(() => {});
       await deleteDoc(doc(db, 'settings', `site_${uid}`)).catch(() => {});
       await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+      await setDoc(
+        doc(db, 'deleted_accounts', uid),
+        cleanForFirestore({
+          uid,
+          email: email || undefined,
+          deletedAt: new Date().toISOString(),
+          deletionSource: 'account_owner',
+          deletedBy: email || uid,
+        })
+      ).catch(() => {});
     }
 
-    // 2. Delete from server persistent store & vault
+    // 2. Archive and permanently delete auth/session/workspace on the server (syncs with Universal Admin immediately)
     const headers = await getAuthHeaders();
     const res = await fetch('/api/auth/account', {
       method: 'DELETE',
@@ -1657,8 +1854,14 @@ class DatabaseService {
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok || payload?.success === false) {
-      throw new Error(payload?.error || 'Failed to delete your account.');
+      throw new Error(payload?.error || payload?.message || 'Failed to delete your account.');
     }
+
+    this.recordTombstones({
+      userKeys: [uid, ...(email ? [`email:${email}`] : [])],
+      formIds: userForms.map((f) => f.id),
+      responseIds: userResponses.map((r) => r.id),
+    });
 
     // 3. Delete Firebase Auth record if permitted without fresh re-auth prompt
     if (auth.currentUser && auth.currentUser.uid === uid) {
@@ -2014,15 +2217,15 @@ class DatabaseService {
   }
 
   getCachedForm(slugOrId: string, ownerId?: string): EventForm | null {
-    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId)) return null;
+    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId) || this.deletedFormIds.has(slugOrId)) return null;
     const scoped = this.getScopedForms(ownerId);
-    const hit = scoped.find((f) => f.id === slugOrId || f.slug === slugOrId);
+    const hit = scoped.find((f) => (f.id === slugOrId || f.slug === slugOrId) && !this.deletedFormIds.has(f.id));
     if (hit) return hit;
 
     // For public links, check any cached scope if same session previewing
     if (!ownerId) {
       for (const list of this.formsByScope.values()) {
-        const found = list.find((f) => f.id === slugOrId || f.slug === slugOrId);
+        const found = list.find((f) => (f.id === slugOrId || f.slug === slugOrId) && !this.deletedFormIds.has(f.id));
         if (found) return found;
       }
     }
@@ -2030,7 +2233,7 @@ class DatabaseService {
   }
 
   async getFormBySlug(slugOrId: string, ownerId?: string): Promise<EventForm | null> {
-    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId)) return null;
+    if (!slugOrId || FAKE_SEED_FORM_IDS.has(slugOrId) || this.deletedFormIds.has(slugOrId)) return null;
     const cached = this.getCachedForm(slugOrId, ownerId);
 
     const cacheForm = (found: EventForm): EventForm => {
@@ -2045,11 +2248,37 @@ class DatabaseService {
       return found;
     };
 
+    // Check authoritative public backend endpoint first/in parallel so archived or deleted forms are never served via stale cache
+    let serverArchivedOrDeleted = false;
+    const serverPublicPromise = fetch(`/api/public/forms/${encodeURIComponent(slugOrId)}`, {
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        if (res.status === 404 || res.status === 410) {
+          const data = await res.json().catch(() => null);
+          if (data?.archived) {
+            serverArchivedOrDeleted = true;
+            this.recordTombstones({
+              formIds: [slugOrId, ...(cached?.id ? [cached.id] : [])],
+            });
+          }
+          return null;
+        }
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        const f = data?.form as EventForm | undefined;
+        if (!f) return null;
+        if (ownerId && f.ownerId !== ownerId) return null;
+        return f;
+      })
+      .catch(() => null);
+
     // Run direct document read & public published slug query in parallel for fast loading
     const directReadPromise = getDoc(doc(db, 'forms', slugOrId))
       .then((snap) => {
         if (!snap.exists()) return null;
         const fetched = snap.data() as EventForm;
+        if (fetched.status === 'archived' && !ownerId) return null;
         return !ownerId || fetched.ownerId === ownerId ? fetched : null;
       })
       .catch(() => null);
@@ -2064,7 +2293,12 @@ class DatabaseService {
       .then((snap) => (!snap.empty ? (snap.docs[0].data() as EventForm) : null))
       .catch(() => null);
 
-    const parallelLookup = Promise.all([directReadPromise, pubSlugPromise]).then(([byId, bySlug]) => byId || bySlug);
+    const parallelLookup = Promise.all([serverPublicPromise, directReadPromise, pubSlugPromise]).then(
+      ([byServer, byId, bySlug]) => {
+        if (serverArchivedOrDeleted) return null;
+        return byId || bySlug || byServer;
+      }
+    );
 
     // If a cached copy exists, cap waiting on slow/offline networks at 4.5s
     const primaryResult = cached
@@ -2074,7 +2308,12 @@ class DatabaseService {
         ])
       : await parallelLookup;
 
+    if (serverArchivedOrDeleted || this.deletedFormIds.has(slugOrId)) {
+      return null;
+    }
+
     if (primaryResult) {
+      if (this.deletedFormIds.has(primaryResult.id)) return null;
       return cacheForm(primaryResult);
     }
 
@@ -2089,7 +2328,10 @@ class DatabaseService {
         );
         const ownerSnap = await getDocs(ownerQ);
         if (!ownerSnap.empty) {
-          return cacheForm(ownerSnap.docs[0].data() as EventForm);
+          const found = ownerSnap.docs[0].data() as EventForm;
+          if (found && !this.deletedFormIds.has(found.id) && found.status !== 'archived') {
+            return cacheForm(found);
+          }
         }
       } catch {
         // continue
@@ -2100,13 +2342,14 @@ class DatabaseService {
     if (!ownerId && !auth.currentUser) {
       try {
         const adminForms = await this.getForms();
-        const found = adminForms.find((f) => f.slug === slugOrId || f.id === slugOrId);
+        const found = adminForms.find((f) => (f.slug === slugOrId || f.id === slugOrId) && !this.deletedFormIds.has(f.id));
         if (found) return cacheForm(found);
       } catch {
         // ignore
       }
     }
 
+    if (cached && this.deletedFormIds.has(cached.id)) return null;
     return cached;
   }
 
@@ -2145,6 +2388,16 @@ class DatabaseService {
           headers,
           credentials: 'include',
           body: JSON.stringify({ form: cleaned }),
+        }).then(async (res) => {
+          if (res.status === 403) {
+            const payload = await res.json().catch(() => null);
+            if (payload?.accountDeleted || payload?.code === 'auth/account-deleted') {
+              emitAccountTerminatedEvent({
+                reason: 'deleted',
+                message: payload?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+              });
+            }
+          }
         })
       )
       .catch(() => {});
@@ -2163,6 +2416,18 @@ class DatabaseService {
   }
 
   async deleteForm(formId: string, deleteResponsesToo: boolean = true, ownerId?: string): Promise<boolean> {
+    let formSnapshot = this.getCachedForm(formId, ownerId);
+    if (!formSnapshot && auth.currentUser) {
+      try {
+        const fSnap = await getDoc(doc(db, 'forms', formId));
+        if (fSnap.exists()) {
+          formSnapshot = fSnap.data() as EventForm;
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+
     const cachedResp = [
       ...this.getScopedResponses(ownerId),
       ...this.getScopedResponses(undefined),
@@ -2191,6 +2456,34 @@ class DatabaseService {
     }
 
     const deletedRespIds = deleteResponsesToo ? Array.from(responseTargets.keys()) : [];
+    const responseSnapshots = Array.from(responseTargets.values());
+
+    try {
+      const headers = await getAuthHeaders();
+      const delRes = await fetch(`/api/workspace/forms/${encodeURIComponent(formId)}?deleteResponses=${deleteResponsesToo}`, {
+        method: 'DELETE',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          responseIds: deletedRespIds,
+          formSnapshot: formSnapshot ? cleanForFirestore(formSnapshot) : undefined,
+          responseSnapshots: responseSnapshots.map((r) => cleanForFirestore(r)),
+        }),
+      });
+      if (delRes.status === 403) {
+        const payload = await delRes.json().catch(() => null);
+        if (payload?.accountDeleted || payload?.code === 'auth/account-deleted') {
+          emitAccountTerminatedEvent({
+            reason: 'deleted',
+            message: payload?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+          });
+          return false;
+        }
+      }
+    } catch {
+      // non-blocking
+    }
+
     this.recordTombstones({
       formIds: [formId],
       responseIds: deletedRespIds,
@@ -2198,7 +2491,7 @@ class DatabaseService {
 
     if (deleteResponsesToo) {
       await Promise.allSettled(
-        Array.from(responseTargets.values()).map(async (r) => {
+        responseSnapshots.map(async (r) => {
           await deleteDoc(doc(db, 'responses', r.id)).catch(() => {});
           await deleteDoc(doc(db, 'forms', formId, 'responses', r.id)).catch(() => {});
           if (r.reference) {
@@ -2206,18 +2499,6 @@ class DatabaseService {
           }
         })
       );
-    }
-
-    try {
-      const headers = await getAuthHeaders();
-      await fetch(`/api/workspace/forms/${encodeURIComponent(formId)}?deleteResponses=${deleteResponsesToo}`, {
-        method: 'DELETE',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify({ responseIds: deletedRespIds }),
-      });
-    } catch {
-      // non-blocking
     }
 
     try {
@@ -2875,20 +3156,34 @@ class DatabaseService {
       createdAt,
     };
 
+    // Verify & mirror registration to encrypted server store (blocks archived/deleted forms & terminated callers)
+    try {
+      const headers = await getAuthHeaders();
+      const serverRes = await fetch('/api/public/responses', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ response: cleanForFirestore(newResponse) }),
+      });
+      if (serverRes.status === 410 || serverRes.status === 403) {
+        const errPayload = await serverRes.json().catch(() => null);
+        if (errPayload?.accountDeleted || errPayload?.code === 'auth/account-deleted') {
+          emitAccountTerminatedEvent({
+            reason: 'deleted',
+            message: errPayload?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+          });
+        }
+        throw new Error(errPayload?.error || errPayload?.message || 'This registration form is no longer accepting submissions.');
+      }
+    } catch (err: any) {
+      if (err instanceof Error && (err.message.includes('no longer accepting') || err.message.includes('archived') || err.message.includes('Account not found'))) {
+        throw err;
+      }
+      // Network offline fallback continues below
+    }
+
     scopedCached.unshift(newResponse);
     this.setScopedResponses(scopedCached, ownerId);
-
-    // Mirror registration to encrypted server store so Universal Admin tracks every public & agent submission
-    getAuthHeaders()
-      .then((headers) =>
-        fetch('/api/public/responses', {
-          method: 'POST',
-          headers,
-          credentials: 'include',
-          body: JSON.stringify({ response: cleanForFirestore(newResponse) }),
-        })
-      )
-      .catch(() => {});
 
     this.enqueueSubmission({
       id: newResponse.id,
@@ -4926,6 +5221,156 @@ class DatabaseService {
         )
       );
     }
+  }
+
+  // =========================================================================
+  // UNIVERSAL ADMIN ARCHIVE MANAGEMENT
+  // =========================================================================
+
+  async getAdminArchive(): Promise<{
+    archivedUsers: ArchivedUserItem[];
+    archivedForms: ArchivedFormItem[];
+    deletedUserIds: string[];
+    deletedFormIds: string[];
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/archive', {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Unable to load Universal Admin Archive.');
+    }
+    return {
+      archivedUsers: Array.isArray(data?.archivedUsers) ? data.archivedUsers : [],
+      archivedForms: Array.isArray(data?.archivedForms) ? data.archivedForms : [],
+      deletedUserIds: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
+      deletedFormIds: Array.isArray(data?.deletedFormIds) ? data.deletedFormIds : [],
+    };
+  }
+
+  async restoreArchivedUser(uid: string): Promise<{
+    restoredUser: UserAccount;
+    restoredFormsCount: number;
+    restoredResponsesCount: number;
+    restoredForms: EventForm[];
+    restoredResponses: FormResponse[];
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/archive/users/${encodeURIComponent(uid)}/restore`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || !data?.success || !data?.user) {
+      throw new Error(data?.error || 'Failed to restore archived user.');
+    }
+
+    const restoredUser = data.user as UserAccount;
+    const restoredForms: EventForm[] = Array.isArray(data.restoredForms) ? data.restoredForms : [];
+    const restoredResponses: FormResponse[] = Array.isArray(data.restoredResponses) ? data.restoredResponses : [];
+    const cleanEmail = (restoredUser.email || '').trim().toLowerCase();
+
+    this.clearTombstones({
+      userKeys: [restoredUser.uid, uid, ...(cleanEmail ? [`email:${cleanEmail}`] : [])],
+      formIds: restoredForms.map((f) => f.id),
+      responseIds: restoredResponses.map((r) => r.id),
+    });
+
+    if (auth.currentUser) {
+      await deleteDoc(doc(db, 'deleted_accounts', restoredUser.uid)).catch(() => {});
+      await deleteDoc(doc(db, 'deleted_accounts', uid)).catch(() => {});
+      await setDoc(doc(db, 'users', restoredUser.uid), cleanForFirestore(restoredUser), { merge: true }).catch(() => {});
+      await Promise.allSettled(
+        restoredForms.map((f) => setDoc(doc(db, 'forms', f.id), cleanForFirestore(f), { merge: true }).catch(() => {}))
+      );
+      await Promise.allSettled(
+        restoredResponses.map((r) => setDoc(doc(db, 'responses', r.id), cleanForFirestore(r), { merge: true }).catch(() => {}))
+      );
+    }
+
+    this.notifyAuthRefreshed();
+    return {
+      restoredUser,
+      restoredFormsCount: Number(data.restoredFormsCount || restoredForms.length),
+      restoredResponsesCount: Number(data.restoredResponsesCount || restoredResponses.length),
+      restoredForms,
+      restoredResponses,
+    };
+  }
+
+  async permanentlyDeleteArchivedUser(uid: string): Promise<void> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/archive/users/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Failed to permanently delete archived user.');
+    }
+    this.recordTombstones({
+      userKeys: [uid],
+    });
+  }
+
+  async restoreArchivedForm(formId: string): Promise<{
+    form: EventForm;
+    restoredResponsesCount: number;
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/archive/forms/${encodeURIComponent(formId)}/restore`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || !data?.success || !data?.form) {
+      throw new Error(data?.error || 'Failed to restore archived form.');
+    }
+
+    const restoredForm = data.form as EventForm;
+    const restoredResponses: FormResponse[] = Array.isArray(data.restoredResponses) ? data.restoredResponses : [];
+
+    this.clearTombstones({
+      formIds: [restoredForm.id, formId],
+      responseIds: restoredResponses.map((r) => r.id),
+    });
+
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'forms', restoredForm.id), cleanForFirestore(restoredForm), { merge: true }).catch(() => {});
+      await Promise.allSettled(
+        restoredResponses.map(async (r) => {
+          await setDoc(doc(db, 'responses', r.id), cleanForFirestore(r), { merge: true }).catch(() => {});
+          await setDoc(doc(db, 'forms', restoredForm.id, 'responses', r.id), cleanForFirestore(r), { merge: true }).catch(() => {});
+        })
+      );
+    }
+
+    this.notifyAuthRefreshed();
+    return {
+      form: restoredForm,
+      restoredResponsesCount: Number(data.restoredResponsesCount || restoredResponses.length),
+    };
+  }
+
+  async permanentlyDeleteArchivedForm(formId: string): Promise<void> {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/admin/archive/forms/${encodeURIComponent(formId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Failed to permanently delete archived form.');
+    }
+    this.recordTombstones({
+      formIds: [formId],
+    });
   }
 }
 

@@ -3,6 +3,8 @@ import {
   ActivityLogEntry,
   AdminUserCredentialsBundle,
   AdminVaultEntry,
+  ArchivedFormItem,
+  ArchivedUserItem,
   EventForm,
   FormResponse,
   GlobalNotification,
@@ -48,13 +50,23 @@ import {
   Unlock,
   ExternalLink,
   Copy,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 
 interface UsersManagerProps {
   onOpenPublicLink?: (slug: string) => void;
 }
 
-type AdminSectionTab = 'users' | 'vault' | 'forms' | 'responses' | 'activity' | 'visits' | 'notifications';
+type AdminSectionTab =
+  | 'users'
+  | 'vault'
+  | 'forms'
+  | 'responses'
+  | 'activity'
+  | 'visits'
+  | 'notifications'
+  | 'archive';
 
 export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) => {
   const { showToast } = useToast();
@@ -101,6 +113,18 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
   const [formToDelete, setFormToDelete] = useState<EventForm | null>(null);
   const [responseToDelete, setResponseToDelete] = useState<FormResponse | null>(null);
+
+  // Centralized Archive State
+  const [archivedUsers, setArchivedUsers] = useState<ArchivedUserItem[]>([]);
+  const [archivedForms, setArchivedForms] = useState<ArchivedFormItem[]>([]);
+  const [archiveTypeFilter, setArchiveTypeFilter] = useState<'all' | 'users' | 'forms'>('all');
+  const [archiveActionLoadingId, setArchiveActionLoadingId] = useState<string | null>(null);
+  const [archiveConfirmTarget, setArchiveConfirmTarget] = useState<{
+    kind: 'user' | 'form';
+    action: 'restore' | 'permanent_delete';
+    userItem?: ArchivedUserItem;
+    formItem?: ArchivedFormItem;
+  } | null>(null);
 
   // Credential Vault State (strictly locked in memory by Vault passcode)
   const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(() => dbService.isAdminVaultUnlocked());
@@ -232,9 +256,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setLoading(true);
     }
     try {
-      const [overview, allNotifications] = await Promise.all([
+      const [overview, allNotifications, archiveData] = await Promise.all([
         dbService.getAdminOverview(),
         dbService.getGlobalNotifications(true),
+        dbService.getAdminArchive().catch(() => null),
       ]);
       setUsers(overview.users);
       setForms(overview.forms);
@@ -242,6 +267,10 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setActivities(overview.activities);
       setVisits(overview.visits);
       setNotifications(allNotifications);
+      if (archiveData) {
+        setArchivedUsers(archiveData.archivedUsers);
+        setArchivedForms(archiveData.archivedForms);
+      }
       setSelectedUser((prev) => {
         if (!prev) return null;
         return (
@@ -352,10 +381,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           (r) => r.ownerId !== userToDelete.uid && r.ownerEmail?.toLowerCase() !== userToDelete.email.toLowerCase()
         )
       );
-      showToast(`Removed user ${userToDelete.email} and all associated records`, 'success');
+      showToast(`Deleted user ${userToDelete.email} and moved records to Archive.`, 'success');
       if (selectedUser?.uid === userToDelete.uid) {
         setSelectedUser(null);
       }
+      await loadAllData(true);
     } catch {
       showToast('Failed to remove user account', 'error');
     } finally {
@@ -371,9 +401,60 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       await dbService.deleteForm(target.id, true, target.ownerId);
       setForms((prev) => prev.filter((f) => f.id !== target.id));
       setResponses((prev) => prev.filter((r) => r.formId !== target.id));
-      showToast(`Form "${target.title}" permanently deleted across platform.`, 'success');
+      showToast(`Form "${target.title}" moved to Universal Admin Archive.`, 'success');
+      await loadAllData(true);
     } catch {
       showToast('Failed to delete form.', 'error');
+    }
+  };
+
+  const executeArchiveAction = async () => {
+    if (!archiveConfirmTarget) return;
+    const target = archiveConfirmTarget;
+    const loadingKey =
+      target.kind === 'user'
+        ? target.userItem?.user.uid || 'user'
+        : target.formItem?.form.id || 'form';
+
+    setArchiveActionLoadingId(loadingKey);
+    try {
+      if (target.kind === 'user' && target.userItem) {
+        const uid = target.userItem.user.uid;
+        if (target.action === 'restore') {
+          const result = await dbService.restoreArchivedUser(uid);
+          showToast(
+            `Restored ${result.restoredUser.email} (${result.restoredFormsCount} forms). Secure reactivation required on sign-in.`,
+            'success'
+          );
+        } else {
+          await dbService.permanentlyDeleteArchivedUser(uid);
+          showToast(
+            `Permanently deleted archived account ${target.userItem.user.email} and all stored records.`,
+            'success'
+          );
+        }
+      } else if (target.kind === 'form' && target.formItem) {
+        const formId = target.formItem.form.id;
+        if (target.action === 'restore') {
+          const result = await dbService.restoreArchivedForm(formId);
+          showToast(
+            `Restored form "${result.form.title}" and ${result.restoredResponsesCount} responses.`,
+            'success'
+          );
+        } else {
+          await dbService.permanentlyDeleteArchivedForm(formId);
+          showToast(
+            `Permanently deleted archived form "${target.formItem.form.title}".`,
+            'success'
+          );
+        }
+      }
+      setArchiveConfirmTarget(null);
+      await loadAllData(true);
+    } catch (err: any) {
+      showToast(err?.message || 'Archive operation failed.', 'error');
+    } finally {
+      setArchiveActionLoadingId(null);
     }
   };
 
@@ -627,6 +708,34 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     });
   }, [notifications, notificationStatusFilter, query]);
 
+  const filteredArchivedUsers = useMemo(() => {
+    return archivedUsers.filter((item) => {
+      if (!query) return true;
+      return (
+        (item.user.email || '').toLowerCase().includes(query) ||
+        (item.user.displayName || '').toLowerCase().includes(query) ||
+        (item.user.uid || '').toLowerCase().includes(query) ||
+        (item.deletedByEmail || '').toLowerCase().includes(query) ||
+        item.deletionSource.toLowerCase().includes(query)
+      );
+    });
+  }, [archivedUsers, query]);
+
+  const filteredArchivedForms = useMemo(() => {
+    return archivedForms.filter((item) => {
+      if (!query) return true;
+      return (
+        (item.form.title || '').toLowerCase().includes(query) ||
+        (item.form.slug || '').toLowerCase().includes(query) ||
+        (item.ownerEmail || '').toLowerCase().includes(query) ||
+        (item.ownerName || '').toLowerCase().includes(query) ||
+        (item.ownerUid || '').toLowerCase().includes(query) ||
+        (item.deletedByEmail || '').toLowerCase().includes(query) ||
+        item.deletionSource.toLowerCase().includes(query)
+      );
+    });
+  }, [archivedForms, query]);
+
   const selectedUserForms = selectedUser ? getFormsForUser(selectedUser) : [];
   const selectedUserResponses = selectedUser ? getResponsesForUser(selectedUser) : [];
 
@@ -718,7 +827,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3.5">
         <button
           type="button"
           onClick={() => switchSection('users')}
@@ -821,6 +930,22 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             {notifications.filter((n) => n.published).length} Published
           </div>
         </button>
+
+        <button
+          type="button"
+          onClick={() => switchSection('archive')}
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'archive' ? 'border-rose-500 ring-2 ring-rose-100' : 'border-gray-200 hover:border-lime-300'
+          }`}
+        >
+          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Archive</span>
+          <div className="text-2xl font-black text-rose-600 tabular-nums mt-1">
+            {archivedUsers.length + archivedForms.length}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-1">
+            {archivedUsers.length} Users • {archivedForms.length} Forms
+          </div>
+        </button>
       </div>
 
       {/* Sub-Navigation Tabs */}
@@ -838,6 +963,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           { id: 'activity' as const, label: 'User Activity Log', count: activities.length, icon: Activity },
           { id: 'visits' as const, label: 'Website Visits', count: visits.length, icon: Globe },
           { id: 'notifications' as const, label: 'Global Notifications', count: notifications.length, icon: Bell },
+          { id: 'archive' as const, label: 'Archive', count: archivedUsers.length + archivedForms.length, icon: Archive },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeSection === tab.id;
@@ -887,6 +1013,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 ? 'Search activity logs by actor, action, or details...'
                 : activeSection === 'notifications'
                 ? 'Search notifications by title, message, or type...'
+                : activeSection === 'archive'
+                ? 'Search archive by email, name, UID, form title, slug, or deletion source...'
                 : 'Search website visits by path, event slug, email, or session...'
             }
             className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 font-medium"
@@ -1021,6 +1149,30 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               <option value="published">Published Only</option>
               <option value="draft">Drafts Only</option>
             </select>
+          )}
+
+          {activeSection === 'archive' && (
+            <div className="flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-gray-400" />
+              {([
+                { id: 'all' as const, label: `All (${archivedUsers.length + archivedForms.length})` },
+                { id: 'users' as const, label: `Deleted Accounts (${archivedUsers.length})` },
+                { id: 'forms' as const, label: `Deleted Forms (${archivedForms.length})` },
+              ]).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setArchiveTypeFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    archiveTypeFilter === f.id
+                      ? 'bg-rose-50 text-rose-800 border-rose-300'
+                      : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           )}
         </div>
       </div>
@@ -2044,6 +2196,277 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
         </div>
       )}
 
+      {/* TAB 8: CENTRALIZED UNIVERSAL ADMIN ARCHIVE */}
+      {activeSection === 'archive' && (
+        <div className="space-y-6">
+          <div className="bg-[#0D110E] text-white rounded-2xl p-5 border border-lime-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Archive className="w-4 h-4 text-[#A3E635]" />
+                <h2 className="text-sm font-black uppercase tracking-wider text-[#A3E635]">
+                  Universal Admin Centralized Archive
+                </h2>
+              </div>
+              <p className="text-xs text-zinc-300 max-w-3xl leading-relaxed">
+                Deleted user accounts and forms are immediately revoked from active access and preserved here with deletion metadata. Restored accounts require secure reactivation before sign-in; permanently deleting an item irreversibly erases retained snapshots while keeping old credentials blocked.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-zinc-200">
+                {archivedUsers.length} Archived Accounts
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-zinc-200">
+                {archivedForms.length} Archived Forms
+              </span>
+            </div>
+          </div>
+
+          {(archiveTypeFilter === 'all' || archiveTypeFilter === 'users') && (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+              <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserX className="w-4 h-4 text-rose-600" />
+                  <h3 className="text-sm font-extrabold text-gray-900">
+                    Archived User Accounts ({filteredArchivedUsers.length})
+                  </h3>
+                </div>
+                <span className="text-[11px] font-semibold text-gray-500">
+                  Revoked Sessions & Retained Historical Snapshots
+                </span>
+              </div>
+
+              {filteredArchivedUsers.length > 0 ? (
+                <div className="divide-y divide-gray-100">
+                  {filteredArchivedUsers.map((item) => {
+                    const isBusy = archiveActionLoadingId === item.user.uid;
+                    return (
+                      <div
+                        key={`arch-user-${item.user.uid}`}
+                        className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50/70 transition"
+                      >
+                        <div className="space-y-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-gray-900 text-sm">
+                              {item.user.displayName || item.user.email}
+                            </span>
+                            <span className="text-xs font-mono text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
+                              {item.user.email}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border ${
+                                item.deletionSource === 'universal_admin'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {item.deletionSource === 'universal_admin'
+                                ? 'Deleted by Universal Admin'
+                                : 'Deleted by Account Owner'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+                            <span>
+                              UID: <span className="font-mono text-gray-800">{item.user.uid}</span>
+                            </span>
+                            <span>
+                              Deleted:{' '}
+                              <strong className="text-gray-800">
+                                {new Date(item.archivedAt).toLocaleString()}
+                              </strong>
+                            </span>
+                            {item.deletedByEmail && (
+                              <span>
+                                Initiated By: <strong className="text-gray-800">{item.deletedByEmail}</strong>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
+                            <span className="px-2 py-0.5 rounded-lg bg-lime-50 border border-lime-200 font-bold text-lime-900">
+                              {item.archivedForms.length} Forms Retained
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-900">
+                              {item.archivedResponses.length} Responses Retained
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-gray-100 border border-gray-200 font-semibold text-gray-700">
+                              {item.emailLogsCount} Email Logs
+                            </span>
+                            {item.smtpSnapshot?.host && (
+                              <span className="px-2 py-0.5 rounded-lg bg-gray-100 border border-gray-200 font-semibold text-gray-700">
+                                SMTP: {item.smtpSnapshot.user || item.smtpSnapshot.host}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setArchiveConfirmTarget({
+                                kind: 'user',
+                                action: 'restore',
+                                userItem: item,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-lime-50 hover:bg-lime-100 text-lime-900 border border-lime-300 inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Restore Account
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setArchiveConfirmTarget({
+                                kind: 'user',
+                                action: 'permanent_delete',
+                                userItem: item,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Permanently Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-10 text-center text-xs text-gray-500">
+                  No deleted user accounts in the Archive.
+                </div>
+              )}
+            </div>
+          )}
+
+          {(archiveTypeFilter === 'all' || archiveTypeFilter === 'forms') && (
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+              <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-rose-600" />
+                  <h3 className="text-sm font-extrabold text-gray-900">
+                    Archived Forms ({filteredArchivedForms.length})
+                  </h3>
+                </div>
+                <span className="text-[11px] font-semibold text-gray-500">
+                  Public Links Blocked & Submissions Disabled
+                </span>
+              </div>
+
+              {filteredArchivedForms.length > 0 ? (
+                <div className="divide-y divide-gray-100">
+                  {filteredArchivedForms.map((item) => {
+                    const isBusy = archiveActionLoadingId === item.form.id;
+                    return (
+                      <div
+                        key={`arch-form-${item.form.id}`}
+                        className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-gray-50/70 transition"
+                      >
+                        <div className="space-y-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-gray-900 text-sm">
+                              {item.form.title}
+                            </span>
+                            <span className="text-xs font-mono text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md">
+                              /{item.form.slug}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider border ${
+                                item.deletionSource === 'universal_admin'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {item.deletionSource === 'universal_admin'
+                                ? 'Deleted by Universal Admin'
+                                : 'Deleted by Account Owner'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+                            <span>
+                              Owner:{' '}
+                              <strong className="text-gray-800">
+                                {item.ownerName || item.ownerEmail || item.ownerUid}
+                              </strong>
+                              {item.ownerEmail && item.ownerName ? ` (${item.ownerEmail})` : ''}
+                            </span>
+                            <span>
+                              Owner UID: <span className="font-mono text-gray-800">{item.ownerUid}</span>
+                            </span>
+                            <span>
+                              Deleted:{' '}
+                              <strong className="text-gray-800">
+                                {new Date(item.archivedAt).toLocaleString()}
+                              </strong>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 font-bold text-emerald-900">
+                              {item.responseCount} Preserved Responses
+                            </span>
+                            {item.deletedByEmail && (
+                              <span className="px-2 py-0.5 rounded-lg bg-gray-100 border border-gray-200 font-semibold text-gray-700">
+                                Deleted By: {item.deletedByEmail}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setArchiveConfirmTarget({
+                                kind: 'form',
+                                action: 'restore',
+                                formItem: item,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-lime-50 hover:bg-lime-100 text-lime-900 border border-lime-300 inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Restore Form
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setArchiveConfirmTarget({
+                                kind: 'form',
+                                action: 'permanent_delete',
+                                formItem: item,
+                              })
+                            }
+                            className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-rose-600 hover:bg-rose-700 text-white inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Permanently Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-10 text-center text-xs text-gray-500">
+                  No deleted forms in the Archive.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* User Account & Sign-In Credential Inspector Modal */}
       {selectedUser && (
         <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
@@ -2604,6 +3027,101 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 Yes, Remove User
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Archive Action Confirmation Modal (Restore / Irreversible Permanent Delete) */}
+      {archiveConfirmTarget && (
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0D110E] text-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-400/25 space-y-4">
+            <div
+              className={`w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto ${
+                archiveConfirmTarget.action === 'restore'
+                  ? 'bg-lime-500/15 border-lime-400/30 text-[#A3E635]'
+                  : 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+              }`}
+            >
+              {archiveConfirmTarget.action === 'restore' ? (
+                <RotateCcw className="w-6 h-6" />
+              ) : (
+                <AlertTriangle className="w-6 h-6" />
+              )}
+            </div>
+
+            <div className="text-center space-y-2">
+              <h3 className="text-lg font-black text-white">
+                {archiveConfirmTarget.kind === 'user'
+                  ? archiveConfirmTarget.action === 'restore'
+                    ? 'Restore Archived Account?'
+                    : 'Permanently Delete Account?'
+                  : archiveConfirmTarget.action === 'restore'
+                  ? 'Restore Archived Form?'
+                  : 'Permanently Delete Form?'}
+              </h3>
+
+              {archiveConfirmTarget.kind === 'user' && archiveConfirmTarget.userItem && (
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {archiveConfirmTarget.action === 'restore' ? (
+                    <>
+                      Restore <strong className="text-[#A3E635]">{archiveConfirmTarget.userItem.user.email}</strong> along with{' '}
+                      <strong>{archiveConfirmTarget.userItem.archivedForms.length} forms</strong> and{' '}
+                      <strong>{archiveConfirmTarget.userItem.archivedResponses.length} responses</strong>. For security, the user must complete account reactivation before signing in.
+                    </>
+                  ) : (
+                    <>
+                      This action is <strong>irreversible</strong>. Permanently erase the archived snapshot for{' '}
+                      <strong className="text-rose-300">{archiveConfirmTarget.userItem.user.email}</strong>, including all retained forms, responses, and configurations. Authentication revocation remains enforced.
+                    </>
+                  )}
+                </p>
+              )}
+
+              {archiveConfirmTarget.kind === 'form' && archiveConfirmTarget.formItem && (
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  {archiveConfirmTarget.action === 'restore' ? (
+                    <>
+                      Restore <strong className="text-[#A3E635]">"{archiveConfirmTarget.formItem.form.title}"</strong> and{' '}
+                      <strong>{archiveConfirmTarget.formItem.responseCount} responses</strong> back to{' '}
+                      <strong>{archiveConfirmTarget.formItem.ownerEmail || archiveConfirmTarget.formItem.ownerUid}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      This action is <strong>irreversible</strong>. Permanently erase{' '}
+                      <strong className="text-rose-300">"{archiveConfirmTarget.formItem.form.title}"</strong> and all{' '}
+                      <strong>{archiveConfirmTarget.formItem.responseCount} archived responses</strong> from the database.
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={Boolean(archiveActionLoadingId)}
+                onClick={() => setArchiveConfirmTarget(null)}
+                className="flex-1 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-zinc-200 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(archiveActionLoadingId)}
+                onClick={() => void executeArchiveAction()}
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                  archiveConfirmTarget.action === 'restore'
+                    ? 'bg-[#A3E635] hover:bg-[#96D926] text-[#050706]'
+                    : 'bg-rose-600 hover:bg-rose-700 text-white'
+                }`}
+              >
+                {archiveActionLoadingId
+                  ? 'Processing...'
+                  : archiveConfirmTarget.action === 'restore'
+                  ? 'Confirm Restore'
+                  : 'Permanently Erase'}
               </button>
             </div>
           </div>
