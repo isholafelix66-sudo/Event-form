@@ -1122,7 +1122,7 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
       const verifiedUser = verifyUserSessionToken(token);
       if (verifiedUser) {
         const stored = serverStore.platformData.users[verifiedUser.uid];
-        if (stored?.status === 'suspended') return null;
+        if (stored?.status === 'suspended' || serverStore.isUserTombstoned(verifiedUser.uid, verifiedUser.email)) return null;
         const fb = await resolveVerifiedFirebaseHeader(req);
         const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedUser.uid;
         return {
@@ -1136,17 +1136,18 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
       const decoded = await verifyIdTokenWithFallback(token);
       if (decoded) {
         const email = (decoded.email || '').toLowerCase();
+        if (serverStore.isUserTombstoned(decoded.uid, email)) return null;
+        if (serverStore.platformData.users[decoded.uid]?.status === 'suspended') return null;
         const isUniversalAdmin =
           email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() && decoded.email_verified === true;
         return {
-          uid: decoded.uid,
+          uid: email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'admin-1' : decoded.uid,
           email: decoded.email || '',
           isUniversalAdmin,
           firebaseIdToken: token,
           firebaseUid: decoded.uid,
         };
       }
-      // Do not fall back to a stale admin cookie if an explicit Bearer header was invalid
       return null;
     }
   }
@@ -1171,7 +1172,7 @@ async function verifyCaller(req: express.Request): Promise<VerifiedCaller | null
     const verifiedCookieUser = verifyUserSessionToken(userCookie);
     if (verifiedCookieUser) {
       const stored = serverStore.platformData.users[verifiedCookieUser.uid];
-      if (stored?.status === 'suspended') return null;
+      if (stored?.status === 'suspended' || serverStore.isUserTombstoned(verifiedCookieUser.uid, verifiedCookieUser.email)) return null;
       const fb = await resolveVerifiedFirebaseHeader(req);
       const matchesFb = Boolean(fb) && fb!.decoded.uid === verifiedCookieUser.uid;
       return {
@@ -2121,6 +2122,14 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const existing = serverStore.findUserByEmail(rawEmail);
+    if (serverStore.isUserTombstoned(existing?.uid, rawEmail)) {
+      return res.status(403).json({
+        success: false,
+        code: 'auth/deleted-account',
+        message: 'This account has been deleted by an administrator and cannot be used.',
+      });
+    }
+
     if (!existing || !existing.passwordHash || !verifySecretScrypt(password, existing.passwordHash)) {
       serverStore.recordActivity({
         actorEmail: rawEmail,
@@ -2225,6 +2234,13 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     if (!verifiedUid || !verifiedEmail) {
       return res.status(401).json({ success: false, message: 'Verified authentication token is required.' });
+    }
+
+    if (serverStore.isUserTombstoned(verifiedUid, verifiedEmail)) {
+      return res.status(403).json({
+        success: false,
+        message: 'This account has been deleted by an administrator and cannot be used.',
+      });
     }
 
     const existing = serverStore.platformData.users[verifiedUid] || serverStore.findUserByEmail(verifiedEmail);
@@ -3775,34 +3791,62 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     const putUser = (u: any) => {
       if (!u) return;
-      const uid = String(u.uid || '').trim();
+      let uid = String(u.uid || '').trim();
       const email = String(u.email || '').trim().toLowerCase();
-      if (serverStore.isUserTombstoned(uid, email, u.createdAt)) return;
-      const key = email || uid;
+      const isUniversal = email === UNIVERSAL_ADMIN_EMAIL.toLowerCase() || uid === 'admin-1';
+      if (isUniversal) {
+        uid = 'admin-1';
+      }
+      if (serverStore.isUserTombstoned(uid, email, u.createdAt) && !isUniversal) return;
+
+      const key = isUniversal ? 'admin-1' : (email || uid);
       if (!key) return;
-      const prev = userMap.get(key);
+      const prev = userMap.get(key) || (isUniversal ? userMap.get('admin-1') : null);
+
+      const resolvedUid = isUniversal ? 'admin-1' : (uid || prev?.uid);
+      const resolvedRole = isUniversal ? 'universal_admin' : (u.role || prev?.role || 'user');
+      const resolvedEmail = isUniversal ? UNIVERSAL_ADMIN_EMAIL : (email || prev?.email || '');
+
       if (!prev) {
-        userMap.set(key, { ...u, uid: uid || prev?.uid });
+        const adminRec = {
+          ...u,
+          uid: resolvedUid,
+          email: resolvedEmail,
+          role: resolvedRole,
+          status: isUniversal ? 'active' : (u.status || 'active'),
+          emailVerified: true,
+          hasPassword: true,
+        };
+        userMap.set('admin-1', adminRec);
+        userMap.set(UNIVERSAL_ADMIN_EMAIL.toLowerCase(), adminRec);
         return;
       }
+
       const prevMs = prev.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
       const nextMs = u.updatedAt ? new Date(u.updatedAt).getTime() : 0;
       const preferNewUid = uid && !uid.startsWith('user-') && String(prev.uid || '').startsWith('user-');
-      userMap.set(key, {
+      const mergedRec = {
         ...prev,
         ...u,
-        uid: preferNewUid ? uid : prev.uid || uid,
-        email: email || prev.email,
+        uid: isUniversal ? 'admin-1' : (preferNewUid ? uid : prev.uid || uid),
+        email: resolvedEmail,
+        role: resolvedRole,
+        status: isUniversal ? 'active' : (u.status || prev.status || 'active'),
         emailVerified: prev.emailVerificationOverriddenByAdmin
           ? Boolean(prev.emailVerified)
           : u.emailVerificationOverriddenByAdmin
           ? Boolean(u.emailVerified)
           : true,
-        hasPassword: Boolean(prev.hasPassword || u.hasPassword || prev.passwordHash || u.passwordHash),
+        hasPassword: isUniversal || Boolean(prev.hasPassword || u.hasPassword || prev.passwordHash || u.passwordHash),
         passwordHash: u.passwordHash || prev.passwordHash,
         passwordEncrypted: u.passwordEncrypted || prev.passwordEncrypted,
         updatedAt: nextMs > prevMs ? u.updatedAt : prev.updatedAt || u.updatedAt,
-      });
+      };
+      userMap.set(key, mergedRec);
+      if (isUniversal) {
+        userMap.set('admin-1', mergedRec);
+        userMap.set(UNIVERSAL_ADMIN_EMAIL.toLowerCase(), mergedRec);
+      }
     };
 
     // Start with server encrypted store records

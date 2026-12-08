@@ -410,6 +410,24 @@ export class ServerStoreManager {
         // ignore corrupted/unavailable file
       }
     }
+    if (!this.platformData.users['admin-1']) {
+      this.platformData.users['admin-1'] = {
+        uid: 'admin-1',
+        email: 'isholafelix609@gmail.com',
+        displayName: 'Universal Administrator',
+        organizationName: 'Forgex Network Workspace',
+        status: 'active',
+        role: 'universal_admin',
+        authProvider: 'google+email',
+        emailVerified: true,
+        hasPassword: true,
+        credentialLabel: 'Universal Admin Root',
+        loginCount: 1,
+        createdAt: new Date().toISOString(),
+        lastLogin: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    }
   }
 
   public persistPlatformData() {
