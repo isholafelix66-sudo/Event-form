@@ -195,6 +195,19 @@ export interface ServerPasswordResetRecord {
   createdAt: string;
 }
 
+export interface ServerAccountAppeal {
+  id: string;
+  email: string;
+  name?: string;
+  uid?: string;
+  message: string;
+  status: 'pending' | 'reviewed' | 'resolved';
+  submittedAt: string;
+  reviewedAt?: string;
+  resolvedAt?: string;
+  adminNotes?: string;
+}
+
 export interface PlatformStoreData {
   users: Record<string, ServerUserRecord>;
   forms: Record<string, any>;
@@ -213,6 +226,7 @@ export interface PlatformStoreData {
   archivedUsers?: Record<string, ArchivedUserRecord>;
   archivedForms?: Record<string, ArchivedFormRecord>;
   passwordResets?: Record<string, ServerPasswordResetRecord>;
+  accountAppeals?: Record<string, ServerAccountAppeal>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -291,6 +305,7 @@ export class ServerStoreManager {
     archivedUsers: {},
     archivedForms: {},
     passwordResets: {},
+    accountAppeals: {},
   };
 
   private aesKey: Buffer;
@@ -621,7 +636,7 @@ export class ServerStoreManager {
     // 2. If an active account currently exists for this email, the email is active (reopened or restored)
     if (cleanEmail) {
       const activeUser = this.findUserByEmail(cleanEmail);
-      if (activeUser && activeUser.status === 'active' && (!cleanUid || activeUser.uid === cleanUid)) {
+      if (activeUser && activeUser.status === 'active') {
         return false;
       }
     }
@@ -1242,5 +1257,62 @@ export class ServerStoreManager {
     }
     this.persistPlatformData();
     return item;
+  }
+
+  public recordAppeal(params: { email: string; message: string; name?: string; uid?: string }): ServerAccountAppeal {
+    this.platformData.accountAppeals = this.platformData.accountAppeals || {};
+    const id = `appeal-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const cleanEmail = params.email.trim().toLowerCase();
+    const appeal: ServerAccountAppeal = {
+      id,
+      email: cleanEmail,
+      name: params.name?.trim() || '',
+      uid: params.uid || '',
+      message: params.message.trim(),
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+    };
+    this.platformData.accountAppeals[id] = appeal;
+    this.persistPlatformData();
+    return appeal;
+  }
+
+  public resolveAppealsForUser(uidOrEmail: string): void {
+    if (!this.platformData.accountAppeals) return;
+    const clean = uidOrEmail.trim().toLowerCase();
+    const now = new Date().toISOString();
+    let updated = false;
+    for (const appeal of Object.values(this.platformData.accountAppeals)) {
+      if ((appeal.email && appeal.email.toLowerCase() === clean) || (appeal.uid && appeal.uid === uidOrEmail)) {
+        if (appeal.status !== 'resolved') {
+          appeal.status = 'resolved';
+          appeal.resolvedAt = now;
+          updated = true;
+        }
+      }
+    }
+    if (updated) {
+      this.persistPlatformData();
+    }
+  }
+
+  public updateAppealStatus(
+    appealId: string,
+    status: 'pending' | 'reviewed' | 'resolved',
+    adminNotes?: string
+  ): ServerAccountAppeal | null {
+    if (!this.platformData.accountAppeals?.[appealId]) return null;
+    const appeal = this.platformData.accountAppeals[appealId];
+    appeal.status = status;
+    if (status === 'reviewed') {
+      appeal.reviewedAt = new Date().toISOString();
+    } else if (status === 'resolved') {
+      appeal.resolvedAt = new Date().toISOString();
+    }
+    if (adminNotes !== undefined) {
+      appeal.adminNotes = adminNotes;
+    }
+    this.persistPlatformData();
+    return appeal;
   }
 }

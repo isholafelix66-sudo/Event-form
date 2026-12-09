@@ -133,6 +133,15 @@ async function fetchGooglePublicCerts(url: string): Promise<Record<string, strin
   return certs;
 }
 
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 async function verifyIdTokenWithFallback(idToken: string): Promise<{
   uid: string;
   email: string;
@@ -4625,6 +4634,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       responses,
       activities: serverStore.platformData.activities,
       visits: serverStore.platformData.visits,
+      appeals: Object.values(serverStore.platformData.accountAppeals || {}),
       deletedFormIds: Object.keys(deletedFormIds),
       deletedResponseIds: Object.keys(deletedResponseIds),
       deletedUserIds: Object.keys(deletedUserIds),
@@ -4672,6 +4682,14 @@ If the question is outside this knowledge base, respond politely and include [FA
       serverStore.platformData.users[uid].status = status;
       serverStore.platformData.users[uid].updatedAt = new Date().toISOString();
       serverStore.persistPlatformData();
+    }
+
+    if (status === 'active') {
+      serverStore.resolveAppealsForUser(uid);
+      const userEmail = serverStore.platformData.users[uid]?.email;
+      if (userEmail) {
+        serverStore.resolveAppealsForUser(userEmail);
+      }
     }
 
     serverStore.recordActivity({
@@ -7100,6 +7118,322 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
 
     return res.status(200).json({ success: true });
+  });
+
+  // =========================================================================
+  // SUSPENSION APPEALS (User submits to "Support Team", delivered to Universal Admin)
+  // =========================================================================
+  async function dispatchSuspensionAppealNotification(
+    appeal: {
+      id: string;
+      email: string;
+      name?: string;
+      uid?: string;
+      message: string;
+      submittedAt: string;
+    },
+    req: express.Request
+  ): Promise<boolean> {
+    const hostHeader = req.headers.host || 'localhost:3000';
+    const protocol = req.headers['x-forwarded-proto'] || 'http';
+    const origin = req.headers.origin || `${protocol}://${hostHeader}`;
+    const adminUrl = `${origin}/admin`;
+
+    const appealSubject = `[Account Appeal] New Suspension Appeal Received - ${appeal.email}`;
+    const appealText = `A user has submitted an account suspension appeal to the Support Team.\n\nAccount Email: ${appeal.email}\nName: ${appeal.name || 'Not specified'}\nAccount UID: ${appeal.uid || 'Pending lookup'}\nSubmitted: ${new Date(appeal.submittedAt).toUTCString()}\n\nUser Appeal Statement:\n"${appeal.message}"\n\nReview this appeal and manage user status in the Universal Admin dashboard:\n${adminUrl}`;
+
+    const appealHtml = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; padding: 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; color: #1e293b;">
+        <div style="background: #0f172a; padding: 20px 24px; border-radius: 8px 8px 0 0; border-bottom: 3px solid #f59e0b;">
+          <span style="color: #f59e0b; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; display: block; margin-bottom: 4px;">User Account Operations</span>
+          <h1 style="color: #ffffff; font-size: 19px; margin: 0; font-weight: 700;">Account Suspension Appeal Received</h1>
+        </div>
+        <div style="padding: 24px; background: #fafafa; border: 1px solid #f1f5f9; border-top: none; border-radius: 0 0 8px 8px;">
+          <p style="font-size: 14px; line-height: 1.6; color: #334155; margin-top: 0;">
+            A user with a suspended account has submitted an appeal requesting account reinstatement:
+          </p>
+
+          <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
+            <tr>
+              <td style="padding: 8px 12px; background: #f1f5f9; font-weight: 600; color: #475569; width: 130px; border-radius: 6px 0 0 0;">Account Email</td>
+              <td style="padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-left: none; font-weight: bold; color: #0f172a;">${escapeHtml(appeal.email)}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px 12px; background: #f1f5f9; font-weight: 600; color: #475569;">Display Name</td>
+              <td style="padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-left: none; color: #334155;">${escapeHtml(appeal.name || 'Not specified')}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px 12px; background: #f1f5f9; font-weight: 600; color: #475569;">Account UID</td>
+              <td style="padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-left: none; font-family: monospace; font-size: 12px; color: #64748b;">${escapeHtml(appeal.uid || 'Pending lookup')}</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px 12px; background: #f1f5f9; font-weight: 600; color: #475569; border-radius: 0 0 0 6px;">Submitted At</td>
+              <td style="padding: 8px 12px; background: #ffffff; border: 1px solid #e2e8f0; border-left: none; color: #334155;">${new Date(appeal.submittedAt).toUTCString()}</td>
+            </tr>
+          </table>
+
+          <div style="margin: 20px 0; padding: 16px; background: #ffffff; border: 1px solid #e2e8f0; border-left: 4px solid #f59e0b; border-radius: 6px;">
+            <strong style="display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; margin-bottom: 8px;">User Appeal Statement:</strong>
+            <p style="font-size: 14px; line-height: 1.6; color: #0f172a; margin: 0; white-space: pre-wrap;">${escapeHtml(appeal.message)}</p>
+          </div>
+
+          <div style="text-align: center; margin-top: 24px;">
+            <a href="${adminUrl}" style="background-color: #0f172a; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block;">
+              Open Universal Admin Dashboard
+            </a>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const candidateRecords: StoredSmtpRecord[] = [];
+    const seenKeys = new Set<string>();
+    const pushCandidate = (rec: StoredSmtpRecord | null | undefined) => {
+      if (!rec || !isSmtpRecordActive(rec) || isDummySmokeSmtpRecord(rec)) return;
+      const pass = rec.passEncrypted ? normalizeSmtpPassword(rec.host || 'smtp.gmail.com', decryptSecret(rec.passEncrypted)) : '';
+      if (!pass) return;
+      const dedupeKey = `${String(rec.host || '').toLowerCase()}:${Number(rec.port || 587)}:${String(rec.user || '').toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      candidateRecords.push(rec);
+    };
+
+    pushCandidate(await getOwnerSmtpRecord('admin-1'));
+    if (appeal.uid) {
+      pushCandidate(await getOwnerSmtpRecord(appeal.uid));
+    }
+    for (const u of Object.values(serverStore.platformData.users || {})) {
+      if (u.role === 'universal_admin' || u.email?.toLowerCase() === UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+        pushCandidate(await getOwnerSmtpRecord(u.uid));
+      }
+    }
+    const envUser = (process.env.SMTP_USER || '').trim();
+    const envPass = (process.env.SMTP_PASS || '').trim();
+    if (envUser && envPass) {
+      const envHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+      pushCandidate({
+        ownerId: 'env-smtp',
+        host: envHost,
+        port: Number(process.env.SMTP_PORT || 587),
+        user: envUser,
+        passEncrypted: encryptSecret(normalizeSmtpPassword(envHost, envPass)),
+        fromName: (process.env.SMTP_FROM_NAME || 'Event Security Operations').trim(),
+        fromEmail: (process.env.SMTP_FROM_EMAIL || envUser).trim(),
+        enabled: true,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    for (const rec of Object.values(serverStore.platformData.smtpConfigs || {}) as StoredSmtpRecord[]) {
+      pushCandidate(rec);
+    }
+    for (const rec of memorySmtpVault.values()) {
+      pushCandidate(rec);
+    }
+
+    let emailDelivered = false;
+    for (const rec of candidateRecords) {
+      const host = (rec.host || 'smtp.gmail.com').trim();
+      const port = Number(rec.port || 587);
+      const user = (rec.user || '').trim();
+      const pass = normalizeSmtpPassword(host, decryptSecret(rec.passEncrypted));
+      if (!user || !pass) continue;
+
+      const result = await sendWithVerifiedOwnerSmtp(
+        {
+          host,
+          port,
+          user,
+          pass,
+          fromName: rec.fromName || 'Event Security Operations',
+          fromEmail: rec.fromEmail || user,
+        },
+        {
+          to: UNIVERSAL_ADMIN_EMAIL,
+          subject: appealSubject,
+          text: appealText,
+          html: appealHtml,
+          isTransactional: true,
+        }
+      );
+
+      if (result.success) {
+        emailDelivered = true;
+        break;
+      }
+    }
+
+    if (!emailDelivered && process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim()) {
+      try {
+        const resend = new Resend(process.env.RESEND_API_KEY.trim());
+        const fromAddress =
+          (process.env.RESEND_FROM || process.env.SMTP_FROM_EMAIL || '').trim() ||
+          'Event Security Operations <onboarding@resend.dev>';
+        const { error: resendErr } = await resend.emails.send({
+          from: fromAddress,
+          to: [UNIVERSAL_ADMIN_EMAIL],
+          subject: appealSubject,
+          text: appealText,
+          html: appealHtml,
+        });
+        if (!resendErr) {
+          emailDelivered = true;
+        }
+      } catch (err) {
+        console.warn('Resend appeal notification error:', err);
+      }
+    }
+
+    return emailDelivered;
+  }
+
+  // User-facing appeal endpoint: presented strictly as "Support Team"
+  app.post('/api/support/appeal', async (req, res) => {
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a valid account email address.',
+      });
+    }
+
+    if (!rawMessage || rawMessage.length < 10) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a detailed explanation of at least 10 characters for your appeal.',
+      });
+    }
+
+    if (rawMessage.length > 4000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Your appeal message is too long (maximum 4000 characters).',
+      });
+    }
+
+    const userRec = serverStore.findUserByEmail(rawEmail);
+    const caller = await verifyCaller(req).catch(() => null);
+    const matchedUid = caller?.uid || userRec?.uid || '';
+
+    const appeal = serverStore.recordAppeal({
+      email: rawEmail,
+      message: rawMessage,
+      name: rawName || userRec?.displayName || '',
+      uid: matchedUid,
+    });
+
+    serverStore.recordActivity({
+      ownerId: matchedUid || 'admin-1',
+      actorUid: matchedUid || 'appeal-submitter',
+      actorEmail: rawEmail,
+      actorName: rawName || rawEmail.split('@')[0],
+      action: 'SUSPENSION_APPEAL',
+      category: 'support',
+      details: `Account suspension appeal submitted to Support Team by ${rawEmail}.`,
+    });
+
+    dispatchSuspensionAppealNotification(appeal, req).catch((err) => {
+      console.warn('Background appeal notification error:', err);
+    });
+
+    return res.status(200).json({
+      success: true,
+      appealId: appeal.id,
+      message: 'Your appeal has been submitted to the Support Team. Our team will review your account status and respond directly to your email address.',
+    });
+  });
+
+  // Universal Admin Appeal Operations
+  app.get('/api/admin/appeals', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const appeals = Object.values(serverStore.platformData.accountAppeals || {}).sort(
+      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+    );
+    return res.status(200).json({ success: true, appeals });
+  });
+
+  app.post('/api/admin/appeals/:id/action', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Universal administrator authorization required.' });
+    }
+    const { id } = req.params;
+    const action = req.body?.action; // 'activate' | 'reviewed' | 'resolved'
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim() : undefined;
+
+    if (!serverStore.platformData.accountAppeals?.[id]) {
+      return res.status(404).json({ success: false, error: 'Appeal not found.' });
+    }
+
+    const appeal = serverStore.platformData.accountAppeals[id];
+    let userActivated = false;
+
+    if (action === 'activate') {
+      appeal.status = 'resolved';
+      appeal.resolvedAt = new Date().toISOString();
+      if (notes) appeal.adminNotes = notes;
+
+      const targetUser = appeal.uid
+        ? serverStore.platformData.users[appeal.uid]
+        : serverStore.findUserByEmail(appeal.email);
+
+      if (targetUser) {
+        targetUser.status = 'active';
+        targetUser.updatedAt = new Date().toISOString();
+        userActivated = true;
+
+        const { adminDb, adminAuth } = await getAdminServices();
+        if (adminDb) {
+          try {
+            await adminDb.collection('users').doc(targetUser.uid).set(
+              { status: 'active', updatedAt: new Date().toISOString() },
+              { merge: true }
+            );
+          } catch {}
+        }
+        if (adminAuth && targetUser.uid !== 'admin-1') {
+          try {
+            await adminAuth.updateUser(targetUser.uid, { disabled: false });
+          } catch {}
+        }
+      }
+
+      serverStore.recordActivity({
+        ownerId: targetUser?.uid || 'admin-1',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: 'Universal Administrator',
+        action: 'APPEAL_APPROVED_ACTIVATED',
+        category: 'support',
+        targetId: id,
+        details: `Appeal approved and account activated for ${appeal.email}.`,
+      });
+    } else {
+      const nextStatus = action === 'reviewed' ? 'reviewed' : 'resolved';
+      appeal.status = nextStatus;
+      if (nextStatus === 'reviewed') appeal.reviewedAt = new Date().toISOString();
+      if (nextStatus === 'resolved') appeal.resolvedAt = new Date().toISOString();
+      if (notes) appeal.adminNotes = notes;
+
+      serverStore.recordActivity({
+        ownerId: 'admin-1',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: 'Universal Administrator',
+        action: 'APPEAL_STATUS_UPDATED',
+        category: 'support',
+        targetId: id,
+        details: `Appeal for ${appeal.email} marked as ${nextStatus}.`,
+      });
+    }
+
+    serverStore.persistPlatformData();
+    return res.status(200).json({ success: true, appeal, userActivated });
   });
 
   // Always return JSON for unmatched /api/* endpoints instead of HTML/text fallback

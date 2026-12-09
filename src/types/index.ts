@@ -123,6 +123,19 @@ export interface UserAccount {
   updatedAt?: string;
 }
 
+export interface AccountAppeal {
+  id: string;
+  email: string;
+  name?: string;
+  uid?: string;
+  message: string;
+  status: 'pending' | 'reviewed' | 'resolved';
+  submittedAt: string;
+  reviewedAt?: string;
+  resolvedAt?: string;
+  adminNotes?: string;
+}
+
 export type ArchiveDeletionSource = 'universal_admin' | 'account_owner';
 
 export interface ArchivedFormItem {

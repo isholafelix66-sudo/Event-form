@@ -11,6 +11,7 @@ import {
   GlobalNotificationType,
   UserAccount,
   WebsiteVisitEntry,
+  AccountAppeal,
 } from '../types';
 import { dbService, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
 import { useToast } from '../context/ToastContext';
@@ -128,6 +129,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
   // Credential Vault State (strictly locked in memory by Vault passcode)
   const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(() => dbService.isAdminVaultUnlocked());
+  const [accountAppeals, setAccountAppeals] = useState<AccountAppeal[]>([]);
+  const [selectedAppeal, setSelectedAppeal] = useState<AccountAppeal | null>(null);
+  const [appealActionLoading, setAppealActionLoading] = useState(false);
   const [vaultEntries, setVaultEntries] = useState<AdminVaultEntry[]>([]);
   const [vaultLoading, setVaultLoading] = useState(false);
   const [vaultPasscodeInput, setVaultPasscodeInput] = useState('');
@@ -278,10 +282,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setLoading(true);
     }
     try {
-      const [overview, allNotifications, archiveData] = await Promise.all([
+      const [overview, allNotifications, archiveData, appealsData] = await Promise.all([
         dbService.getAdminOverview(),
         dbService.getGlobalNotifications(true),
         dbService.getAdminArchive().catch(() => null),
+        dbService.getAdminAppeals().catch(() => []),
       ]);
       if (seq !== loadAllSeqRef.current) return;
       setUsers(overview.users);
@@ -290,6 +295,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setActivities(overview.activities);
       setVisits(overview.visits);
       setNotifications(allNotifications);
+      setAccountAppeals(appealsData);
       if (archiveData) {
         setArchivedUsers(archiveData.archivedUsers);
         setArchivedForms(archiveData.archivedForms);

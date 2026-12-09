@@ -31,6 +31,7 @@ import {
   AdminVaultEntry,
   ArchivedFormItem,
   ArchivedUserItem,
+  AccountAppeal,
 } from '../types';
 
 export const ACCOUNT_NOT_FOUND_MESSAGE =
@@ -1714,6 +1715,59 @@ class DatabaseService {
     } catch (e) {
       handleFirestoreError(e, OperationType.UPDATE, `users/${uid}`);
     }
+  }
+
+  async submitSuspensionAppeal(params: {
+    email: string;
+    message: string;
+    name?: string;
+  }): Promise<{ success: boolean; message: string; appealId?: string }> {
+    const res = await fetch('/api/support/appeal', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'EventForm-Client',
+      },
+      credentials: 'include',
+      body: JSON.stringify(params),
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Failed to submit appeal.');
+    }
+    return data;
+  }
+
+  async getAdminAppeals(): Promise<AccountAppeal[]> {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/admin/appeals', { headers, credentials: 'include' });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || data?.message || 'Failed to load support appeals.');
+    }
+    return Array.isArray(data?.appeals) ? data.appeals : [];
+  }
+
+  async resolveAdminAppeal(
+    appealId: string,
+    action: 'activate' | 'reviewed' | 'resolved',
+    notes?: string
+  ): Promise<{ success: boolean; appeal: AccountAppeal; userActivated: boolean }> {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch(`/api/admin/appeals/${encodeURIComponent(appealId)}/action`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      credentials: 'include',
+      body: JSON.stringify({ action, notes }),
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || data?.message || 'Failed to process appeal action.');
+    }
+    return data;
   }
 
   async deleteUserAccountWorkspace(user: UserAccount): Promise<void> {

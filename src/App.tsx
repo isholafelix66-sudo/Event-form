@@ -24,7 +24,7 @@ import { Navbar } from './components/Navbar';
 import { AnimatedBottomNav } from './components/AnimatedBottomNav';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './context/ToastContext';
-import { ShieldAlert, LogOut } from 'lucide-react';
+import { ShieldAlert, LogOut, CheckCircle2, Send } from 'lucide-react';
 import { HomePage } from './components/HomePage';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardOverview } from './components/DashboardOverview';
@@ -1366,32 +1366,7 @@ function AppContent() {
     }
 
     if (userProfile?.status === 'suspended') {
-      return (
-        <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-4 sm:p-6">
-          <div className="max-w-md w-full bg-[#0F1B15] border border-red-400/45 rounded-3xl p-8 text-center shadow-2xl space-y-5">
-            <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-400/35 text-red-400 flex items-center justify-center mx-auto">
-              <ShieldAlert className="w-8 h-8" />
-            </div>
-            <div className="space-y-2">
-              <span className="inline-block px-3 py-1 rounded-full bg-red-500/20 text-red-300 text-[10px] font-black uppercase tracking-wider">
-                Account Suspended
-              </span>
-              <h1 className="text-2xl font-black text-[#E8E8E8]">Workspace Access Restricted</h1>
-              <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
-                Your account (<strong className="text-[#E8E8E8]">{authUser.email}</strong>) has been suspended by a Universal Administrator on Forgex Network. You cannot access your event dashboard while suspended.
-              </p>
-            </div>
-            <button
-              onClick={handleSignOut}
-              className="w-full py-3 bg-[#C0FD02] hover:bg-[#C0FD02]/90 text-[#0A140F] rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-[#C0FD02]/20"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out & Return to Login</span>
-            </button>
-            <p className="text-[11px] text-[#E8E8E8]/55">Powered by Forgex Network</p>
-          </div>
-        </div>
-      );
+      return <SuspendedWorkspaceView authUser={authUser} userProfile={userProfile} onSignOut={handleSignOut} />;
     }
   }
 
@@ -1792,3 +1767,120 @@ export default function App() {
     </ToastProvider>
   );
 }
+
+interface SuspendedWorkspaceViewProps {
+  authUser: any;
+  userProfile: any;
+  onSignOut: () => void;
+}
+
+const SuspendedWorkspaceView: React.FC<SuspendedWorkspaceViewProps> = ({
+  authUser,
+  userProfile,
+  onSignOut,
+}) => {
+  const [appealMessage, setAppealMessage] = useState('');
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
+  const [appealSubmitted, setAppealSubmitted] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmitAppeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appealMessage.trim() || appealMessage.trim().length < 10) {
+      setErrorMessage('Please provide a detailed explanation of at least 10 characters.');
+      return;
+    }
+    setSubmittingAppeal(true);
+    setErrorMessage(null);
+    try {
+      await dbService.submitSuspensionAppeal({
+        email: authUser.email,
+        message: appealMessage.trim(),
+        name: userProfile?.displayName || authUser.displayName || '',
+      });
+      setAppealSubmitted(true);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to submit appeal to Support Team.');
+    } finally {
+      setSubmittingAppeal(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
+      <div className="max-w-lg w-full bg-[#0F1B15] border border-red-400/35 rounded-3xl p-6 sm:p-8 text-center shadow-2xl space-y-6">
+        <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-400/35 text-red-400 flex items-center justify-center mx-auto shadow-lg shadow-red-500/10">
+          <ShieldAlert className="w-8 h-8" />
+        </div>
+        <div className="space-y-2">
+          <span className="inline-block px-3 py-1 rounded-full bg-red-500/20 text-red-300 text-[10px] font-black uppercase tracking-wider">
+            Account Suspended
+          </span>
+          <h1 className="text-2xl font-black text-[#E8E8E8]">Workspace Access Restricted</h1>
+          <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
+            Your account (<strong className="text-[#E8E8E8]">{authUser.email}</strong>) is currently suspended. If you believe this restriction was made in error, submit an appeal below to our Support Team for review.
+          </p>
+        </div>
+
+        {appealSubmitted ? (
+          <div className="p-5 bg-[#C0FD02]/10 border border-[#C0FD02]/30 rounded-2xl text-left space-y-2">
+            <div className="flex items-center gap-2 text-[#C0FD02] font-black text-sm">
+              <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
+              <span>Appeal Submitted Successfully</span>
+            </div>
+            <p className="text-xs text-[#E8E8E8]/80 leading-relaxed">
+              Your appeal has been submitted to the Support Team. Our team will review your account status and respond directly to your email address (<strong className="text-[#E8E8E8]">{authUser.email}</strong>).
+            </p>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmitAppeal} className="space-y-4 text-left">
+            <div>
+              <label className="block text-[11px] font-bold text-[#E8E8E8]/70 mb-1.5 uppercase tracking-wider">
+                Reason for Reinstatement Appeal
+              </label>
+              <textarea
+                value={appealMessage}
+                onChange={(e) => setAppealMessage(e.target.value)}
+                placeholder="Explain why your account should be reactivated (minimum 10 characters)..."
+                rows={4}
+                className="w-full bg-[#162920] border border-emerald-500/20 rounded-xl p-3 text-xs text-[#E8E8E8] placeholder-[#E8E8E8]/30 focus:outline-none focus:border-[#C0FD02] transition resize-none"
+                required
+              />
+            </div>
+            {errorMessage && (
+              <p className="text-[11px] text-red-400 font-medium bg-red-500/10 p-2.5 rounded-xl border border-red-500/20">
+                {errorMessage}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={submittingAppeal}
+              className="w-full py-3 bg-[#C0FD02] hover:bg-[#C0FD02]/90 disabled:opacity-50 text-[#0A140F] rounded-xl text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-[#C0FD02]/20"
+            >
+              {submittingAppeal ? (
+                <span>Submitting to Support Team...</span>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>Submit Appeal to Support Team</span>
+                </>
+              )}
+            </button>
+          </form>
+        )}
+
+        <div className="pt-2 border-t border-emerald-500/15 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <button
+            onClick={onSignOut}
+            className="w-full py-2.5 bg-[#162920] hover:bg-[#162920]/80 text-[#E8E8E8] border border-emerald-500/20 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Sign Out & Return to Login</span>
+          </button>
+        </div>
+        <p className="text-[11px] text-[#E8E8E8]/45">EventForm Support Operations</p>
+      </div>
+    </div>
+  );
+};
+
