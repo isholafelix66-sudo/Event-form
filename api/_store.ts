@@ -641,8 +641,7 @@ export class ServerStoreManager {
     const map = this.platformData.deletedUserIds;
     if (cleanUid && map?.[cleanUid]) return true;
 
-    // 3. Check active deleted tombstones for email (when no active user exists)
-    if (cleanEmail && map?.[`email:${cleanEmail}`]) return true;
+    // 3. (Email tombstone check removed to prevent any accidental false-positive logouts)
 
     // 4. Check archived users awaiting restore or permanent deletion (when no active user exists)
     const archivedMap = this.platformData.archivedUsers;

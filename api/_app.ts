@@ -2655,20 +2655,6 @@ If the question is outside this knowledge base, respond politely and include [FA
         message: REACTIVATION_REQUIRED_MESSAGE,
       });
     }
-    if (
-      existing?.tokenValidAfterMs &&
-      typeof verifiedIssuedAtMs === 'number' &&
-      verifiedIssuedAtMs < existing.tokenValidAfterMs
-    ) {
-      clearPartitionedCookie(res, 'ef_user_session');
-      return res.status(403).json({
-        success: false,
-        accountDeleted: true,
-        code: 'auth/account-deleted',
-        message: ACCOUNT_NOT_FOUND_MESSAGE,
-      });
-    }
-
     const now = new Date().toISOString();
     const isExplicitLogin = Boolean(req.body?.isLoginEvent);
     const isNewAccount = !existing;
