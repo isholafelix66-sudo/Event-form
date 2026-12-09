@@ -629,17 +629,17 @@ export class ServerStoreManager {
     const cleanUid = uid ? uid.trim() : '';
     const cleanEmail = email ? email.trim().toLowerCase() : '';
 
-    // 1. Check if this specific UID was deleted (UIDs are permanently tombstoned to protect past sessions)
-    const map = this.platformData.deletedUserIds;
-    if (cleanUid && map?.[cleanUid]) return true;
-
-    // 2. If an active account currently exists for this email, the email is active (reopened or restored)
+    // 1. If an active account currently exists for this email, the account is active regardless of old stale UID tombstones
     if (cleanEmail) {
       const activeUser = this.findUserByEmail(cleanEmail);
       if (activeUser && activeUser.status === 'active') {
         return false;
       }
     }
+
+    // 2. Check if this specific UID was deleted
+    const map = this.platformData.deletedUserIds;
+    if (cleanUid && map?.[cleanUid]) return true;
 
     // 3. Check active deleted tombstones for email (when no active user exists)
     if (cleanEmail && map?.[`email:${cleanEmail}`]) return true;
