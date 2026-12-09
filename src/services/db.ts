@@ -11,7 +11,15 @@ import {
   where,
   arrayUnion,
 } from 'firebase/firestore';
-import { User, onAuthStateChanged, deleteUser, signOut } from 'firebase/auth';
+import {
+  User,
+  onAuthStateChanged,
+  deleteUser,
+  signOut,
+  setPersistence,
+  browserLocalPersistence,
+  signInWithEmailAndPassword,
+} from 'firebase/auth';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   EventForm,
@@ -78,8 +86,10 @@ export function setAdminMemoryToken(token: string | null): void {
   try {
     if (adminMemoryToken) {
       sessionStorage.setItem(SESSION_ADMIN_TOKEN_KEY, adminMemoryToken);
+      localStorage.setItem(SESSION_ADMIN_TOKEN_KEY, adminMemoryToken);
     } else {
       sessionStorage.removeItem(SESSION_ADMIN_TOKEN_KEY);
+      localStorage.removeItem(SESSION_ADMIN_TOKEN_KEY);
     }
   } catch {
     // ignore storage errors
@@ -89,9 +99,12 @@ export function setAdminMemoryToken(token: string | null): void {
 export function getAdminMemoryToken(): string | null {
   if (!adminMemoryToken && typeof window !== 'undefined') {
     try {
-      const stored = sessionStorage.getItem(SESSION_ADMIN_TOKEN_KEY);
+      const stored =
+        sessionStorage.getItem(SESSION_ADMIN_TOKEN_KEY) ||
+        localStorage.getItem(SESSION_ADMIN_TOKEN_KEY);
       if (stored && stored.trim()) {
         adminMemoryToken = stored.trim();
+        sessionStorage.setItem(SESSION_ADMIN_TOKEN_KEY, adminMemoryToken);
       }
     } catch {
       // ignore storage errors
@@ -1094,24 +1107,7 @@ class DatabaseService {
           ? 'Google OAuth 2.0 Verified'
           : 'Encrypted Password';
 
-      if (auth.currentUser && auth.currentUser.uid === firebaseUser.uid) {
-        try {
-          const delSnap = await getDoc(doc(db, 'deleted_accounts', firebaseUser.uid));
-          if (delSnap.exists()) {
-            setUserMemoryToken(null);
-            this.clearClientSessionCaches();
-            emitAccountTerminatedEvent({
-              reason: 'deleted',
-              message: ACCOUNT_NOT_FOUND_MESSAGE,
-              email: firebaseUser.email || undefined,
-            });
-            throw Object.assign(new Error(ACCOUNT_NOT_FOUND_MESSAGE), { code: 'auth/account-deleted' });
-          }
-        } catch (delErr: any) {
-          if (delErr?.code === 'auth/account-deleted') throw delErr;
-        }
-      }
-
+      // Check authoritative server status FIRST before trusting any cached Firestore tombstone
       const serverSynced = await this.syncAuthUserToServer(firebaseUser, {
         displayName: effectiveOverride,
         provider: hasGoogle ? 'google' : 'email',
@@ -1132,14 +1128,51 @@ class DatabaseService {
       const now = new Date().toISOString();
       let existing: UserAccount | null = null;
 
-      if (auth.currentUser) {
+      if (auth.currentUser && auth.currentUser.uid === firebaseUser.uid) {
         try {
-          const snap = await getDoc(ref);
+          const [snap, delSnap] = await Promise.all([
+            getDoc(ref),
+            getDoc(doc(db, 'deleted_accounts', firebaseUser.uid)).catch(() => null),
+          ]);
           if (snap.exists()) {
             existing = snap.data() as UserAccount;
           }
-        } catch {
-          // ignore read failure; attempt creation
+          if (delSnap && delSnap.exists()) {
+            const delData = delSnap.data() as { deletedAt?: string };
+            const deletedAtMs = new Date(delData?.deletedAt || 0).getTime() || 0;
+            const fbCreatedMs = firebaseUser?.metadata?.creationTime
+              ? new Date(firebaseUser.metadata.creationTime).getTime()
+              : 0;
+            const activeSinceMs = Math.max(
+              fbCreatedMs,
+              new Date((serverSynced as any)?.restoredFromArchiveAt || 0).getTime() || 0,
+              new Date((serverSynced as any)?.reactivatedAt || 0).getTime() || 0,
+              existing?.status === 'active'
+                ? Math.max(
+                    new Date(existing?.updatedAt || 0).getTime() || 0,
+                    new Date((existing as any)?.restoredFromArchiveAt || 0).getTime() || 0
+                  )
+                : 0
+            );
+            const isSuperseded =
+              (serverSynced.status as string) !== 'deleted' &&
+              (activeSinceMs >= deletedAtMs || deletedAtMs === 0 || Boolean((serverSynced as any)?.restoredFromArchiveAt));
+            if (isSuperseded) {
+              // Stale deleted_accounts marker leftover from prior deletion/restore — ignore and clean up best-effort
+              await deleteDoc(doc(db, 'deleted_accounts', firebaseUser.uid)).catch(() => {});
+            } else {
+              setUserMemoryToken(null);
+              this.clearClientSessionCaches();
+              emitAccountTerminatedEvent({
+                reason: 'deleted',
+                message: ACCOUNT_NOT_FOUND_MESSAGE,
+                email: firebaseUser.email || undefined,
+              });
+              throw Object.assign(new Error(ACCOUNT_NOT_FOUND_MESSAGE), { code: 'auth/account-deleted' });
+            }
+          }
+        } catch (delErr: any) {
+          if (delErr?.code === 'auth/account-deleted') throw delErr;
         }
       }
 
@@ -1312,14 +1345,32 @@ class DatabaseService {
       unsubs.push(
         onSnapshot(
           doc(db, 'deleted_accounts', uid),
-          (delSnap) => {
-            if (delSnap.exists()) {
-              const data = delSnap.data() as { email?: string };
-              onAccountTerminated?.({
-                reason: 'deleted',
-                message: ACCOUNT_NOT_FOUND_MESSAGE,
-                email: data?.email,
-              });
+          async (delSnap) => {
+            if (!delSnap.exists()) return;
+            const data = delSnap.data() as { email?: string; deletedAt?: string };
+            const deletedAtMs = new Date(data?.deletedAt || 0).getTime() || 0;
+            const fbCreatedMs = auth.currentUser?.metadata?.creationTime
+              ? new Date(auth.currentUser.metadata.creationTime).getTime()
+              : 0;
+            // Confirm against authoritative server session before logging any user out so stale markers never misfire
+            try {
+              const headers = await getAuthHeaders();
+              const res = await fetch('/api/auth/session', { headers, credentials: 'include' });
+              const sessionData = await res.json().catch(() => null);
+              if (sessionData?.accountDeleted) {
+                onAccountTerminated?.({
+                  reason: 'deleted',
+                  message: sessionData?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+                  email: data?.email,
+                });
+              } else if (res.ok && sessionData?.authenticated) {
+                // Stale deleted_accounts doc still present while server confirms user is active
+                if (fbCreatedMs >= deletedAtMs || deletedAtMs === 0) {
+                  await deleteDoc(doc(db, 'deleted_accounts', uid)).catch(() => {});
+                }
+              }
+            } catch {
+              // On transient network failure, never terminate an active session prematurely
             }
           },
           () => {}
@@ -1569,6 +1620,31 @@ class DatabaseService {
               dataMs > prevMs ? udata.updatedAt : prev?.updatedAt || udata.updatedAt || new Date().toISOString(),
           });
         });
+
+        // Clean up any stale deleted_accounts docs for users who are currently active
+        try {
+          const delAccountsSnap = await getDocs(collection(db, 'deleted_accounts')).catch(() => null);
+          if (delAccountsSnap) {
+            await Promise.allSettled(
+              delAccountsSnap.docs.map(async (dd) => {
+                const delUid = dd.id;
+                const delData = dd.data() as { email?: string; deletedAt?: string };
+                const delEmail = (delData?.email || '').trim().toLowerCase();
+                if (this.deletedUserKeys.has(delUid) || (delEmail && this.deletedUserKeys.has(`email:${delEmail}`))) {
+                  return;
+                }
+                const activeMatch = Array.from(userMap.values()).find(
+                  (u) => u.uid === delUid || (delEmail && u.email?.toLowerCase() === delEmail)
+                );
+                if (activeMatch && activeMatch.status !== 'suspended') {
+                  await deleteDoc(doc(db, 'deleted_accounts', delUid)).catch(() => {});
+                }
+              })
+            );
+          }
+        } catch {
+          // ignore cleanup failure
+        }
       } catch {
         // ignore if Firestore rules or IAM reject client listing
       }
@@ -1768,6 +1844,73 @@ class DatabaseService {
       throw new Error(data?.error || data?.message || 'Failed to process appeal action.');
     }
     return data;
+  }
+
+  async getAdminFirebaseStatus(): Promise<{
+    connected: boolean;
+    email: string;
+    uid: string | null;
+    connectedAt: string | null;
+  }> {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/admin/firebase-status', { headers, credentials: 'include' });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Failed to read Admin Firebase connection status.');
+    }
+    return {
+      connected: Boolean(data?.connected),
+      email: String(data?.email || UNIVERSAL_ADMIN_EMAIL),
+      uid: data?.uid ? String(data.uid) : null,
+      connectedAt: data?.connectedAt ? String(data.connectedAt) : null,
+    };
+  }
+
+  async connectAdminFirebase(password: string): Promise<{
+    connected: boolean;
+    email: string;
+    uid: string | null;
+    connectedAt: string | null;
+    message: string;
+  }> {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/admin/firebase-connect', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ email: UNIVERSAL_ADMIN_EMAIL, password }),
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || data?.error || 'Failed to connect Admin Firebase account.');
+    }
+    // Also sign into client Firebase Auth with persistent local storage so Firestore SDK stays connected
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      await signInWithEmailAndPassword(auth, UNIVERSAL_ADMIN_EMAIL, password);
+    } catch {
+      // Server-side encrypted refresh token remains active even if client Firebase auth skips
+    }
+    return {
+      connected: Boolean(data?.connected),
+      email: String(data?.email || UNIVERSAL_ADMIN_EMAIL),
+      uid: data?.uid ? String(data.uid) : null,
+      connectedAt: data?.connectedAt ? String(data.connectedAt) : null,
+      message: String(data?.message || 'Admin Firebase database connected.'),
+    };
+  }
+
+  async disconnectAdminFirebase(): Promise<void> {
+    const headers = await getAdminAuthHeaders();
+    const res = await fetch('/api/admin/firebase-disconnect', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<any>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.message || 'Failed to disconnect Admin Firebase connection.');
+    }
   }
 
   async deleteUserAccountWorkspace(user: UserAccount): Promise<void> {

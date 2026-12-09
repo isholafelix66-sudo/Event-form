@@ -790,6 +790,8 @@ function AppContent() {
             });
           } else if (data?.suspended) {
             setUserProfile((prev) => (prev ? { ...prev, status: 'suspended' } : prev));
+          } else if (data?.authenticated && data.userToken && !auth.currentUser) {
+            setUserMemoryToken(data.userToken);
           }
         }
       } catch {

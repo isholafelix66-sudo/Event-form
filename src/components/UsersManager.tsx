@@ -53,6 +53,7 @@ import {
   Copy,
   Archive,
   RotateCcw,
+  MessageSquare,
 } from 'lucide-react';
 
 interface UsersManagerProps {
@@ -61,6 +62,7 @@ interface UsersManagerProps {
 
 type AdminSectionTab =
   | 'users'
+  | 'appeals'
   | 'vault'
   | 'forms'
   | 'responses'
@@ -130,8 +132,13 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   // Credential Vault State (strictly locked in memory by Vault passcode)
   const [vaultUnlocked, setVaultUnlocked] = useState<boolean>(() => dbService.isAdminVaultUnlocked());
   const [accountAppeals, setAccountAppeals] = useState<AccountAppeal[]>([]);
-  const [selectedAppeal, setSelectedAppeal] = useState<AccountAppeal | null>(null);
-  const [appealActionLoading, setAppealActionLoading] = useState(false);
+  const [appealAdminNotes, setAppealAdminNotes] = useState<Record<string, string>>({});
+  const [appealActionLoadingId, setAppealActionLoadingId] = useState<string | null>(null);
+  const [adminFbConnected, setAdminFbConnected] = useState<boolean>(false);
+  const [showAdminFbModal, setShowAdminFbModal] = useState<boolean>(false);
+  const [adminFbPassInput, setAdminFbPassInput] = useState<string>('');
+  const [showAdminFbPass, setShowAdminFbPass] = useState<boolean>(false);
+  const [connectingAdminFb, setConnectingAdminFb] = useState<boolean>(false);
   const [vaultEntries, setVaultEntries] = useState<AdminVaultEntry[]>([]);
   const [vaultLoading, setVaultLoading] = useState(false);
   const [vaultPasscodeInput, setVaultPasscodeInput] = useState('');
@@ -282,11 +289,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setLoading(true);
     }
     try {
-      const [overview, allNotifications, archiveData, appealsData] = await Promise.all([
+      const [overview, allNotifications, archiveData, appealsData, fbStatus] = await Promise.all([
         dbService.getAdminOverview(),
         dbService.getGlobalNotifications(true),
         dbService.getAdminArchive().catch(() => null),
         dbService.getAdminAppeals().catch(() => []),
+        dbService.getAdminFirebaseStatus().catch(() => null),
       ]);
       if (seq !== loadAllSeqRef.current) return;
       setUsers(overview.users);
@@ -296,6 +304,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setVisits(overview.visits);
       setNotifications(allNotifications);
       setAccountAppeals(appealsData);
+      if (fbStatus) {
+        setAdminFbConnected(fbStatus.connected);
+      }
       if (archiveData) {
         setArchivedUsers(archiveData.archivedUsers);
         setArchivedForms(archiveData.archivedForms);
@@ -772,6 +783,47 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
     });
   }, [archivedForms, query]);
 
+  const pendingAppealsCount = useMemo(
+    () => accountAppeals.filter((a) => a.status === 'pending').length,
+    [accountAppeals]
+  );
+
+  const filteredAppeals = useMemo(() => {
+    return accountAppeals.filter((a) => {
+      if (!query) return true;
+      return (
+        (a.email || '').toLowerCase().includes(query) ||
+        (a.name || '').toLowerCase().includes(query) ||
+        (a.message || '').toLowerCase().includes(query) ||
+        (a.status || '').toLowerCase().includes(query)
+      );
+    });
+  }, [accountAppeals, query]);
+
+  const handleResolveAppeal = async (appeal: AccountAppeal, action: 'activate' | 'reviewed' | 'resolved') => {
+    setAppealActionLoadingId(appeal.id);
+    try {
+      const notes = (appealAdminNotes[appeal.id] || '').trim() || undefined;
+      const result = await dbService.resolveAdminAppeal(appeal.id, action, notes);
+      setAccountAppeals((prev) =>
+        prev.map((item) => (item.id === appeal.id ? result.appeal : item))
+      );
+      showToast(
+        action === 'activate'
+          ? `Appeal approved and account activated (${appeal.email}).`
+          : `Appeal marked as ${action}.`,
+        'success'
+      );
+      if (action === 'activate') {
+        void loadAllData(true, true);
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update appeal status.', 'error');
+    } finally {
+      setAppealActionLoadingId(null);
+    }
+  };
+
   const selectedUserForms = selectedUser ? getFormsForUser(selectedUser) : [];
   const selectedUserResponses = selectedUser ? getResponsesForUser(selectedUser) : [];
 
@@ -844,6 +896,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
+            type="button"
+            onClick={() => setShowAdminFbModal(true)}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer border ${
+              adminFbConnected
+                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-400/35'
+                : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-400/35'
+            }`}
+            title="Manage persistent Admin Firebase database connection"
+          >
+            <Database className="w-4 h-4" />
+            {adminFbConnected ? 'Firebase DB: Kept Signed In' : 'Connect Admin Firebase DB'}
+          </button>
+
+          <button
             onClick={handleRunMigration}
             disabled={migrating}
             className="px-4 py-2.5 bg-white hover:bg-lime-50 text-gray-800 border border-lime-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-2xs cursor-pointer disabled:opacity-50"
@@ -861,6 +927,29 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           </button>
         </div>
       </div>
+
+      {pendingAppealsCount > 0 && activeSection !== 'appeals' && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-950 shadow-xs">
+          <div className="flex items-start gap-2.5 text-xs">
+            <MessageSquare className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <strong className="font-extrabold">
+                {pendingAppealsCount} Pending Account Suspension {pendingAppealsCount === 1 ? 'Appeal' : 'Appeals'}
+              </strong>
+              <p className="text-amber-800 mt-0.5">
+                Suspended users have submitted reinstatement appeals awaiting Universal Admin review.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => switchSection('appeals')}
+            className="px-4 py-2 bg-[#050706] hover:bg-zinc-800 text-[#A3E635] rounded-xl text-xs font-extrabold shrink-0 cursor-pointer transition"
+          >
+            Review Appeals ({pendingAppealsCount})
+          </button>
+        </div>
+      )}
 
       {/* KPI Summary Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3.5">
@@ -988,6 +1077,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       <div className="bg-white p-2 rounded-2xl border border-lime-200/80 shadow-xs flex flex-wrap gap-1.5">
         {[
           { id: 'users' as const, label: 'Users & Sign-In Credentials', count: users.length, icon: Users },
+          { id: 'appeals' as const, label: 'Support Appeals', count: pendingAppealsCount || accountAppeals.length, icon: MessageSquare },
           {
             id: 'vault' as const,
             label: vaultUnlocked ? 'Credential Vault (Unlocked)' : 'Credential Vault',
@@ -1039,6 +1129,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
             placeholder={
               activeSection === 'users'
                 ? 'Search users by email, name, workspace, or UID...'
+                : activeSection === 'appeals'
+                ? 'Search appeals by user email, name, status, or statement...'
                 : activeSection === 'vault'
                 ? 'Search vault by email, account name, or UID...'
                 : activeSection === 'forms'
@@ -2500,6 +2592,218 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: SUSPENSION APPEALS INBOX */}
+      {activeSection === 'appeals' && (
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 bg-amber-50/70 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <span className="font-semibold flex items-center gap-1.5">
+              <MessageSquare className="w-4 h-4 text-amber-700" />
+              Account Suspension Appeals: Review user reinstatement requests routed silently from the Support Team interface.
+            </span>
+            <span className="font-extrabold text-amber-900">
+              {pendingAppealsCount} Pending • {accountAppeals.length} Total
+            </span>
+          </div>
+
+          {filteredAppeals.length > 0 ? (
+            <div className="divide-y divide-gray-100">
+              {filteredAppeals.map((appeal) => {
+                const isBusy = appealActionLoadingId === appeal.id;
+                const badgeClass =
+                  appeal.status === 'resolved'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : appeal.status === 'reviewed'
+                    ? 'bg-lime-100 text-lime-800 border-lime-200'
+                    : 'bg-amber-100 text-amber-800 border-amber-300';
+                return (
+                  <div key={appeal.id} className="p-5 space-y-3 hover:bg-lime-50/20 transition">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-sm text-gray-900">
+                          {appeal.name || appeal.email}
+                        </span>
+                        <span className="text-xs font-mono text-gray-600">({appeal.email})</span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${badgeClass}`}
+                        >
+                          {appeal.status}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-gray-400">
+                        Submitted: {new Date(appeal.submittedAt).toLocaleString()}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-800 leading-relaxed whitespace-pre-wrap">
+                      {appeal.message}
+                    </div>
+
+                    {appeal.adminNotes && (
+                      <div className="text-[11px] text-gray-600 bg-lime-50/60 border border-lime-200 rounded-lg px-3 py-2">
+                        <strong>Admin Notes:</strong> {appeal.adminNotes}
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={appealAdminNotes[appeal.id] ?? ''}
+                        onChange={(e) =>
+                          setAppealAdminNotes((prev) => ({ ...prev, [appeal.id]: e.target.value }))
+                        }
+                        placeholder="Optional review note..."
+                        disabled={isBusy}
+                        className="flex-1 px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleResolveAppeal(appeal, 'activate')}
+                          className="px-3.5 py-2 rounded-xl bg-[#A3E635] hover:bg-[#96D926] text-[#050706] border border-lime-500/40 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {isBusy ? 'Processing...' : 'Approve & Activate Account'}
+                        </button>
+                        {appeal.status === 'pending' && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleResolveAppeal(appeal, 'reviewed')}
+                            className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Mark Reviewed
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-12 text-center text-xs text-gray-500">
+              No support suspension appeals found.
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Persistent Admin Firebase Database Connection Modal */}
+      {showAdminFbModal && (
+        <div className="fixed inset-0 z-50 bg-[#050706]/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-white text-gray-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-lime-300 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-gray-900 flex items-center gap-2">
+                  <Database className="w-5 h-5 text-lime-700" />
+                  Admin Firebase DB Link
+                </h3>
+                <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                  Enter the Firebase password for <strong>{UNIVERSAL_ADMIN_EMAIL}</strong> once so Admin stays permanently signed into Firebase across restarts.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdminFbModal(false)}
+                className="p-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!adminFbPassInput.trim()) return;
+                setConnectingAdminFb(true);
+                try {
+                  const res = await dbService.connectAdminFirebase(adminFbPassInput.trim());
+                  setAdminFbConnected(res.connected);
+                  setAdminFbPassInput('');
+                  setShowAdminFbModal(false);
+                  showToast(res.message, 'success');
+                  void loadAllData(true, true);
+                } catch (err: any) {
+                  showToast(err?.message || 'Failed to connect Admin Firebase DB.', 'error');
+                } finally {
+                  setConnectingAdminFb(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  Admin Firebase Email
+                </label>
+                <input
+                  type="email"
+                  value={UNIVERSAL_ADMIN_EMAIL}
+                  disabled
+                  className="w-full px-3.5 py-2.5 text-xs bg-gray-100 border border-gray-200 rounded-xl text-gray-600 font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  Firebase Account Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showAdminFbPass ? 'text' : 'password'}
+                    value={adminFbPassInput}
+                    onChange={(e) => setAdminFbPassInput(e.target.value)}
+                    placeholder="Enter password for isholafelix609@gmail.com"
+                    autoFocus
+                    className="w-full px-3.5 py-2.5 pr-10 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminFbPass((p) => !p)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                  >
+                    {showAdminFbPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={connectingAdminFb || !adminFbPassInput.trim()}
+                  className="flex-1 py-2.5 px-4 bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] rounded-xl text-xs font-extrabold cursor-pointer"
+                >
+                  {connectingAdminFb ? 'Connecting...' : 'Connect & Keep Signed In'}
+                </button>
+                {adminFbConnected && (
+                  <button
+                    type="button"
+                    disabled={connectingAdminFb}
+                    onClick={async () => {
+                      setConnectingAdminFb(true);
+                      try {
+                        await dbService.disconnectAdminFirebase();
+                        setAdminFbConnected(false);
+                        setShowAdminFbModal(false);
+                        showToast('Admin Firebase link disconnected.', 'info');
+                      } catch (err: any) {
+                        showToast(err?.message || 'Failed to disconnect.', 'error');
+                      } finally {
+                        setConnectingAdminFb(false);
+                      }
+                    }}
+                    className="py-2.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

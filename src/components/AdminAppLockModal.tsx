@@ -7,9 +7,12 @@ import {
   EyeOff,
   AlertTriangle,
   RefreshCw,
+  Database,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { setAdminMemoryToken } from '../services/db';
+import { setAdminMemoryToken, dbService, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
 import {
   verifyAdminAppLockLocal,
   saveCustomAdminAppLockHash,
@@ -44,6 +47,9 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
 }) => {
   const [passcode, setPasscode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showFirebaseInput, setShowFirebaseInput] = useState(false);
+  const [firebasePassword, setFirebasePassword] = useState('');
+  const [showFirebasePass, setShowFirebasePass] = useState(false);
   const [errorShake, setErrorShake] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverMessage, setServerMessage] = useState<string | null>(null);
@@ -53,6 +59,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setPasscode('');
+    setFirebasePassword('');
     setServerMessage(null);
 
     // Warm up status endpoint without blocking or overriding App Lock UI
@@ -69,14 +76,30 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     showToast(msg, 'error');
   };
 
-  const completeUnlock = (adminToken?: string) => {
+  const completeUnlock = async (adminToken?: string) => {
     if (adminToken) {
       setAdminMemoryToken(adminToken);
     }
     setAdminAppLockUnlockedSession(true);
     setPasscode('');
     setServerMessage(null);
-    showToast('Universal Admin App Lock unlocked.', 'success');
+
+    const fbPass = firebasePassword.trim();
+    if (fbPass) {
+      try {
+        await dbService.connectAdminFirebase(fbPass);
+        showToast('Universal Admin unlocked & Admin Firebase Database permanently linked.', 'success');
+      } catch (fbErr: any) {
+        showToast(
+          fbErr?.message || 'Admin unlocked, but Admin Firebase password was incorrect. Link it in Settings.',
+          'info'
+        );
+      }
+      setFirebasePassword('');
+    } else {
+      showToast('Universal Admin App Lock unlocked.', 'success');
+    }
+
     onSuccess();
   };
 
@@ -111,7 +134,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
         if (!localValid) {
           await saveCustomAdminAppLockHash(cleanedPass);
         }
-        completeUnlock(data.adminToken);
+        await completeUnlock(data.adminToken);
         return;
       }
 
@@ -122,7 +145,7 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
     } catch {
       clearTimeout(timeoutId);
       if (localValid && typeof navigator !== 'undefined' && !navigator.onLine) {
-        completeUnlock();
+        await completeUnlock();
         showToast('Unlocked offline; credential vault requires server connection.', 'info');
       } else {
         triggerPasscodeError('Unable to verify admin passcode with server. Please retry.');
@@ -199,6 +222,50 @@ export const AdminAppLockModal: React.FC<AdminAppLockModalProps> = ({
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-gray-50/70 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowFirebaseInput((prev) => !prev)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between text-left text-[11px] font-bold text-gray-700 hover:bg-gray-100/70 transition cursor-pointer"
+            >
+              <span className="flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-lime-700" />
+                Link Persistent Admin Firebase DB Password (Optional)
+              </span>
+              {showFirebaseInput ? (
+                <ChevronUp className="w-3.5 h-3.5 text-gray-400" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
+              )}
+            </button>
+            {showFirebaseInput && (
+              <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-gray-200/80 bg-white">
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  Enter the Firebase password for <strong className="text-gray-800">{UNIVERSAL_ADMIN_EMAIL}</strong> once so the Admin Firebase database stays permanently signed in without re-entering credentials.
+                </p>
+                <div className="relative">
+                  <input
+                    type={showFirebasePass ? 'text' : 'password'}
+                    value={firebasePassword}
+                    onChange={(e) => setFirebasePassword(e.target.value)}
+                    placeholder="Admin Firebase account password"
+                    disabled={isSubmitting}
+                    autoComplete="off"
+                    className="w-full px-3.5 py-2.5 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500 text-gray-900 pr-9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFirebasePass((p) => !p)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                    title={showFirebasePass ? 'Hide password' : 'Show password'}
+                  >
+                    {showFirebasePass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <button

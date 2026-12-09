@@ -176,6 +176,10 @@ export interface AdminAuthPersistedState {
   isSuspended: boolean;
   recoveryTokenHash: string | null;
   recoveryTokenExpires: number | null;
+  adminFirebaseEmail?: string;
+  adminFirebaseUid?: string;
+  adminFirebaseRefreshTokenEncrypted?: string;
+  adminFirebaseConnectedAt?: string;
   logs: Array<{ timestamp: string; event: string; ip?: string; details?: string }>;
 }
 
@@ -387,6 +391,14 @@ export class ServerStoreManager {
               isSuspended: Boolean(parsed.isSuspended),
               recoveryTokenHash: parsed.recoveryTokenHash || null,
               recoveryTokenExpires: parsed.recoveryTokenExpires ? Number(parsed.recoveryTokenExpires) : null,
+              adminFirebaseEmail: typeof parsed.adminFirebaseEmail === 'string' ? parsed.adminFirebaseEmail : undefined,
+              adminFirebaseUid: typeof parsed.adminFirebaseUid === 'string' ? parsed.adminFirebaseUid : undefined,
+              adminFirebaseRefreshTokenEncrypted:
+                typeof parsed.adminFirebaseRefreshTokenEncrypted === 'string'
+                  ? parsed.adminFirebaseRefreshTokenEncrypted
+                  : undefined,
+              adminFirebaseConnectedAt:
+                typeof parsed.adminFirebaseConnectedAt === 'string' ? parsed.adminFirebaseConnectedAt : undefined,
               logs: Array.isArray(parsed.logs) ? parsed.logs.slice(0, 200) : [],
             };
           }
@@ -489,6 +501,10 @@ export class ServerStoreManager {
               passwordResets:
                 parsed.passwordResets && typeof parsed.passwordResets === 'object'
                   ? parsed.passwordResets
+                  : {},
+              accountAppeals:
+                parsed.accountAppeals && typeof parsed.accountAppeals === 'object'
+                  ? parsed.accountAppeals
                   : {},
             };
           }
@@ -629,7 +645,10 @@ export class ServerStoreManager {
     const cleanUid = uid ? uid.trim() : '';
     const cleanEmail = email ? email.trim().toLowerCase() : '';
 
-    // 1. If an active account currently exists for this email, the account is active regardless of old stale UID tombstones
+    // 1. If an active account currently exists for this UID or email, the account is active
+    if (cleanUid && this.platformData.users[cleanUid]?.status === 'active') {
+      return false;
+    }
     if (cleanEmail) {
       const activeUser = this.findUserByEmail(cleanEmail);
       if (activeUser && activeUser.status === 'active') {
@@ -885,7 +904,7 @@ export class ServerStoreManager {
       status: 'active',
       requiresReactivation: true,
       restoredFromArchiveAt: now,
-      tokenValidAfterMs: Date.now(),
+      tokenValidAfterMs: undefined,
       updatedAt: now,
     };
 

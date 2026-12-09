@@ -28,6 +28,8 @@ import {
   Check,
   Clock,
   RefreshCw,
+  Send,
+  CheckCircle2,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
@@ -96,6 +98,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [isQueuing, setIsQueuing] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(suspendedMessage);
+  const [isSuspendedAccount, setIsSuspendedAccount] = useState<boolean>(
+    Boolean(suspendedMessage && /suspended/i.test(suspendedMessage))
+  );
+  const [showAppealForm, setShowAppealForm] = useState(false);
+  const [appealName, setAppealName] = useState('');
+  const [appealMessage, setAppealMessage] = useState('');
+  const [appealSubmitting, setAppealSubmitting] = useState(false);
+  const [appealSubmittedMsg, setAppealSubmittedMsg] = useState<string | null>(null);
   const { showToast } = useToast();
 
   // Failed Attempts & 5-Minute Lockout State
@@ -148,6 +158,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setEmail(initialEmail);
     }
     setErrorBanner(suspendedMessage);
+    setIsSuspendedAccount(Boolean(suspendedMessage && /suspended/i.test(suspendedMessage)));
   }, [initialMode, initialEmail, suspendedMessage]);
 
   const isSignUp = mode === 'signup';
@@ -177,6 +188,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorBanner(nextMode === 'reactivate' ? REACTIVATION_REQUIRED_MESSAGE : null);
+    setIsSuspendedAccount(false);
+    setShowAppealForm(false);
+    setAppealMessage('');
+    setAppealSubmittedMsg(null);
     setResetStep('request');
     setResetCodeInput('');
     setNewResetPassword('');
@@ -221,7 +236,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setUserMemoryToken(null);
       dbService.clearClientSessionCaches();
       const msg =
-        'Your Forgex Network account has been suspended by an administrator. Contact support for assistance.';
+        'Your Forgex Network account is currently suspended. You can submit a review appeal to our Support Team below.';
+      setIsSuspendedAccount(true);
       setErrorBanner(msg);
       showToast(msg, 'error');
       return false;
@@ -376,6 +392,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     });
     const data = await safeParseAuthJson(res);
     if (!res.ok || !data?.success) {
+      if (data?.suspended || /suspended/i.test(String(data?.code || data?.message || ''))) {
+        throw {
+          code: 'auth/account-suspended',
+          message:
+            data?.message ||
+            'Your Forgex Network account is currently suspended. Submit an appeal below to our Support Team.',
+        };
+      }
       throw { code: data?.code, message: data?.message || 'Invalid email or password.' };
     }
     if (data.userToken) {
@@ -392,6 +416,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     setErrorBanner(null);
+    setIsSuspendedAccount(false);
+    setShowAppealForm(false);
+    setAppealSubmittedMsg(null);
 
     const trimmedEmail = email.trim();
     const trimmedName = displayName.trim();
@@ -584,6 +611,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             try {
               user = await handleServerSignin(trimmedEmail, password);
             } catch (serverErr: any) {
+              if (serverErr?.code === 'auth/account-suspended') {
+                throw {
+                  code: 'auth/account-suspended',
+                  message:
+                    serverErr?.message ||
+                    'Your Forgex Network account is currently suspended. Submit an appeal below to our Support Team.',
+                };
+              }
               if (serverErr?.code === 'auth/account-deleted') {
                 throw {
                   code: 'auth/account-deleted',
@@ -614,6 +649,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       }
     } catch (error: any) {
       dbService.setPendingSignupDisplayName(null);
+      if (error?.code === 'auth/account-suspended') {
+        await signOut(auth).catch(() => {});
+        setUserMemoryToken(null);
+        setIsSuspendedAccount(true);
+        setErrorBanner(
+          error?.message ||
+            'Your Forgex Network account is currently suspended. Submit an appeal below to our Support Team.'
+        );
+        return;
+      }
       if (error?.code === 'auth/requires-reactivation') {
         await signOut(auth).catch(() => {});
         setUserMemoryToken(null);
@@ -815,6 +860,94 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                         <span>{errorBanner}</span>
                       </div>
+
+                      {isSuspendedAccount && !appealSubmittedMsg && !showAppealForm && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAppealForm(true)}
+                          className="w-full py-2 px-3 rounded-lg bg-[#A3E635] hover:bg-[#B4F71E] text-[#050706] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Appeal Account Status to Support Team
+                        </button>
+                      )}
+
+                      {isSuspendedAccount && appealSubmittedMsg && (
+                        <div className="p-2.5 rounded-lg bg-lime-400/15 border border-lime-400/35 text-lime-200 text-[11px] flex items-start gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-[#A3E635] shrink-0 mt-0.5" />
+                          <span>{appealSubmittedMsg}</span>
+                        </div>
+                      )}
+
+                      {isSuspendedAccount && showAppealForm && !appealSubmittedMsg && (
+                        <div className="pt-2 border-t border-rose-500/30 space-y-2.5">
+                          <div className="text-[11px] font-bold text-white">
+                            Submit Appeal to Support Team
+                          </div>
+                          <input
+                            type="text"
+                            value={appealName}
+                            onChange={(e) => setAppealName(e.target.value)}
+                            placeholder="Your name (optional)"
+                            className="w-full bg-[#050706] border border-white/15 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635]"
+                          />
+                          <textarea
+                            rows={3}
+                            value={appealMessage}
+                            onChange={(e) => setAppealMessage(e.target.value)}
+                            placeholder="Explain why your workspace should be reinstated (min 10 chars)..."
+                            className="w-full bg-[#050706] border border-white/15 rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[#A3E635] resize-none"
+                          />
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={appealSubmitting}
+                              onClick={async () => {
+                                const trimmedEmail = email.trim();
+                                const trimmedMsg = appealMessage.trim();
+                                if (!trimmedEmail) {
+                                  showToast('Enter your suspended account email first.', 'error');
+                                  return;
+                                }
+                                if (trimmedMsg.length < 10) {
+                                  showToast('Please provide at least 10 characters explaining your appeal.', 'error');
+                                  return;
+                                }
+                                setAppealSubmitting(true);
+                                try {
+                                  const res = await dbService.submitSuspensionAppeal({
+                                    email: trimmedEmail,
+                                    name: appealName.trim() || undefined,
+                                    message: trimmedMsg,
+                                  });
+                                  setAppealSubmittedMsg(
+                                    res.message ||
+                                      'Your appeal has been submitted to our Support Team for review.'
+                                  );
+                                  setShowAppealForm(false);
+                                  showToast('Appeal submitted to Support Team.', 'success');
+                                } catch (err: any) {
+                                  showToast(err?.message || 'Failed to submit appeal to Support Team.', 'error');
+                                } finally {
+                                  setAppealSubmitting(false);
+                                }
+                              }}
+                              className="flex-1 py-2 px-3 rounded-lg bg-[#A3E635] hover:bg-[#B4F71E] disabled:opacity-50 text-[#050706] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              {appealSubmitting ? 'Submitting...' : 'Send Appeal to Support Team'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={appealSubmitting}
+                              onClick={() => setShowAppealForm(false)}
+                              className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-zinc-200 font-bold text-xs cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 )}

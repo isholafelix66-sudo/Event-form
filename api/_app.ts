@@ -391,13 +391,229 @@ function normalizeSmtpPassword(host: string, rawPass: string): string {
   return trimmed;
 }
 
-function getFirestoreDocUrl(collectionPath: string, docId: string): string {
+const ADMIN_SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const ADMIN_SESSION_TTL_SEC = 365 * 24 * 60 * 60;
+
+function getFirestoreCollectionUrl(collectionPath: string): string {
   const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${collectionPath}/${encodeURIComponent(docId)}`;
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${collectionPath}`;
+}
+
+function getFirestoreDocUrl(collectionPath: string, docId: string): string {
+  return `${getFirestoreCollectionUrl(collectionPath)}/${encodeURIComponent(docId)}`;
 }
 
 function getSmtpFirestoreDocUrl(ownerId: string): string {
   return getFirestoreDocUrl('smtp_configs', ownerId);
+}
+
+function parseFirestoreValue(v: any): any {
+  if (!v || typeof v !== 'object') return undefined;
+  if ('nullValue' in v) return null;
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return String(v.timestampValue);
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('arrayValue' in v) {
+    const vals = Array.isArray(v.arrayValue?.values) ? v.arrayValue.values : [];
+    return vals.map(parseFirestoreValue);
+  }
+  if ('mapValue' in v) {
+    return parseFirestoreFields(v.mapValue?.fields);
+  }
+  return undefined;
+}
+
+function parseFirestoreFields(fields: Record<string, any> | undefined): Record<string, any> {
+  const out: Record<string, any> = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, v] of Object.entries(fields)) {
+    const parsed = parseFirestoreValue(v);
+    if (parsed !== undefined) {
+      out[k] = parsed;
+    }
+  }
+  return out;
+}
+
+function toFirestoreValue(v: any): Record<string, any> {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') {
+    return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  }
+  if (Array.isArray(v)) {
+    return { arrayValue: { values: v.map((item) => toFirestoreValue(item)) } };
+  }
+  if (typeof v === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (val !== undefined) fields[k] = toFirestoreValue(val);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(v) };
+}
+
+let cachedAdminFbToken: {
+  idToken: string;
+  uid: string;
+  email: string;
+  expiresAtMs: number;
+} | null = null;
+
+async function getStoredAdminFirebaseIdToken(forceRefresh = false): Promise<string | undefined> {
+  const encryptedRefresh = serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted;
+  if (!encryptedRefresh || !firebaseConfig.apiKey) return undefined;
+
+  if (!forceRefresh && cachedAdminFbToken && cachedAdminFbToken.expiresAtMs > Date.now() + 5 * 60 * 1000) {
+    return cachedAdminFbToken.idToken;
+  }
+
+  const refreshToken = decryptSecret(encryptedRefresh);
+  if (!refreshToken) return undefined;
+
+  try {
+    const resp = await fetch(`https://securetoken.googleapis.com/v1/token?key=${firebaseConfig.apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      }).toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = (await resp.json().catch(() => null)) as any;
+    if (!resp.ok || !data?.id_token) {
+      const errMsg = String(data?.error?.message || '');
+      if (errMsg === 'TOKEN_EXPIRED' || errMsg === 'USER_DISABLED' || errMsg === 'INVALID_REFRESH_TOKEN') {
+        serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted = undefined;
+        serverStore.persistAdminAuthState();
+        cachedAdminFbToken = null;
+      }
+      return undefined;
+    }
+
+    const rotatedRefresh = typeof data.refresh_token === 'string' && data.refresh_token.trim() ? data.refresh_token.trim() : '';
+    if (rotatedRefresh && rotatedRefresh !== refreshToken) {
+      serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted = encryptSecret(rotatedRefresh);
+      serverStore.persistAdminAuthState();
+    }
+
+    const expiresInMs = Math.max(60, Number(data.expires_in || 3600)) * 1000;
+    cachedAdminFbToken = {
+      idToken: String(data.id_token),
+      uid: String(data.user_id || serverStore.adminAuthState.adminFirebaseUid || 'admin-1'),
+      email: serverStore.adminAuthState.adminFirebaseEmail || UNIVERSAL_ADMIN_EMAIL,
+      expiresAtMs: Date.now() + expiresInMs,
+    };
+    return cachedAdminFbToken.idToken;
+  } catch {
+    return undefined;
+  }
+}
+
+async function firestoreRestGetDoc(
+  collectionPath: string,
+  docId: string,
+  idToken: string
+): Promise<Record<string, any> | null> {
+  if (!idToken || !docId) return null;
+  try {
+    const resp = await fetch(getFirestoreDocUrl(collectionPath, docId), {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as { fields?: Record<string, any> };
+    if (!json?.fields) return null;
+    return parseFirestoreFields(json.fields);
+  } catch {
+    return null;
+  }
+}
+
+async function firestoreRestPatchDoc(
+  collectionPath: string,
+  docId: string,
+  dataObj: Record<string, any>,
+  idToken: string,
+  updateMaskFields?: string[]
+): Promise<boolean> {
+  if (!idToken || !docId) return false;
+  try {
+    const fields: Record<string, any> = {};
+    for (const [k, v] of Object.entries(dataObj)) {
+      if (v !== undefined) fields[k] = toFirestoreValue(v);
+    }
+    const maskQuery =
+      Array.isArray(updateMaskFields) && updateMaskFields.length > 0
+        ? `?${updateMaskFields.map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&')}`
+        : '';
+    const resp = await fetch(`${getFirestoreDocUrl(collectionPath, docId)}${maskQuery}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ fields }),
+      signal: AbortSignal.timeout(4500),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function firestoreRestDeleteDoc(collectionPath: string, docId: string, idToken: string): Promise<boolean> {
+  if (!idToken || !docId) return false;
+  try {
+    const resp = await fetch(getFirestoreDocUrl(collectionPath, docId), {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    return resp.ok || resp.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+async function firestoreRestListCollection(
+  collectionPath: string,
+  idToken: string
+): Promise<Array<{ id: string; data: Record<string, any> }>> {
+  if (!idToken) return [];
+  const results: Array<{ id: string; data: Record<string, any> }> = [];
+  let pageToken = '';
+  for (let page = 0; page < 5; page++) {
+    try {
+      const url = `${getFirestoreCollectionUrl(collectionPath)}?pageSize=300${
+        pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''
+      }`;
+      const resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${idToken}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!resp.ok) break;
+      const json = (await resp.json()) as {
+        documents?: Array<{ name?: string; fields?: Record<string, any> }>;
+        nextPageToken?: string;
+      };
+      for (const doc of json.documents || []) {
+        const docId = doc.name ? doc.name.split('/').pop() || '' : '';
+        if (docId && doc.fields) {
+          results.push({ id: docId, data: parseFirestoreFields(doc.fields) });
+        }
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
+    } catch {
+      break;
+    }
+  }
+  return results;
 }
 
 async function readSmtpViaCallerToken(ownerId: string, firebaseIdToken: string): Promise<StoredSmtpRecord | null> {
@@ -939,7 +1155,7 @@ function signAdminSessionToken(): string {
   const payload = {
     role: 'universal_admin',
     email: UNIVERSAL_ADMIN_EMAIL,
-    exp: Date.now() + 12 * 60 * 60 * 1000,
+    exp: Date.now() + ADMIN_SESSION_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', HMAC_SECRET).update(encoded).digest('base64url');
@@ -1226,6 +1442,13 @@ async function verifyCaller(
         firebaseUid = decoded.uid;
       }
     }
+    if (!firebaseIdToken) {
+      const storedAdminToken = await getStoredAdminFirebaseIdToken();
+      if (storedAdminToken) {
+        firebaseIdToken = storedAdminToken;
+        firebaseUid = firebaseUid || serverStore.adminAuthState.adminFirebaseUid;
+      }
+    }
     return {
       uid: 'admin-1',
       email: UNIVERSAL_ADMIN_EMAIL,
@@ -1264,11 +1487,6 @@ async function verifyCaller(
     }
     if (stored?.requiresReactivation) {
       (req as any)._terminatedReason = 'requires_reactivation';
-      (req as any)._terminatedEmail = stored.email || cleanEmail;
-      return false;
-    }
-    if (stored?.tokenValidAfterMs && typeof params.issuedAtMs === 'number' && params.issuedAtMs < stored.tokenValidAfterMs) {
-      (req as any)._terminatedReason = 'session_revoked';
       (req as any)._terminatedEmail = stored.email || cleanEmail;
       return false;
     }
@@ -1719,7 +1937,7 @@ export function createApiApp(): express.Express {
     async (req, res, next) => {
       const caller = await verifyCaller(req);
       const termReason = (req as any)._terminatedReason;
-      if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+      if (!caller && termReason === 'deleted') {
         clearPartitionedCookie(res, 'ef_user_session');
         return res.status(403).json({
           success: false,
@@ -1942,15 +2160,16 @@ If the question is outside this knowledge base, respond politely and include [FA
   });
 
   app.get('/api/admin/session', async (req, res) => {
-    const caller = await verifyCaller(req);
+    const caller = await verifyCaller(req, { preferAdmin: true });
     if (caller?.isUniversalAdmin) {
       const refreshedToken = signAdminSessionToken();
-      setPartitionedCookie(res, 'ef_admin_session', refreshedToken, 12 * 60 * 60);
+      setPartitionedCookie(res, 'ef_admin_session', refreshedToken, ADMIN_SESSION_TTL_SEC);
       return res.status(200).json({
         success: true,
         authenticated: true,
         email: UNIVERSAL_ADMIN_EMAIL,
         adminToken: refreshedToken,
+        firebaseConnected: Boolean(serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted),
       });
     }
     return res.status(200).json({
@@ -2000,7 +2219,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
 
     const adminToken = signAdminSessionToken();
-    setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+    setPartitionedCookie(res, 'ef_admin_session', adminToken, ADMIN_SESSION_TTL_SEC);
     return res.status(200).json({
       success: true,
       adminToken,
@@ -2060,7 +2279,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
 
       const adminToken = signAdminSessionToken();
-      setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+      setPartitionedCookie(res, 'ef_admin_session', adminToken, ADMIN_SESSION_TTL_SEC);
       return res.status(200).json({
         success: true,
         adminToken,
@@ -2175,13 +2394,150 @@ If the question is outside this knowledge base, respond politely and include [FA
     });
 
     const adminToken = signAdminSessionToken();
-    setPartitionedCookie(res, 'ef_admin_session', adminToken, 12 * 60 * 60);
+    setPartitionedCookie(res, 'ef_admin_session', adminToken, ADMIN_SESSION_TTL_SEC);
 
     return res.status(200).json({
       success: true,
       adminToken,
       message: 'Universal Administrator passcode updated securely.',
     });
+  });
+
+  app.get('/api/admin/firebase-status', async (req, res) => {
+    const caller = await verifyCaller(req, { preferAdmin: true });
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an authenticated Universal Administrator can view Firebase connection status.',
+      });
+    }
+    const hasRefresh = Boolean(serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted);
+    const activeToken = hasRefresh ? await getStoredAdminFirebaseIdToken() : undefined;
+    return res.status(200).json({
+      success: true,
+      connected: Boolean(serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted && (activeToken || hasRefresh)),
+      email: serverStore.adminAuthState.adminFirebaseEmail || UNIVERSAL_ADMIN_EMAIL,
+      uid: serverStore.adminAuthState.adminFirebaseUid || null,
+      connectedAt: serverStore.adminAuthState.adminFirebaseConnectedAt || null,
+    });
+  });
+
+  app.post('/api/admin/firebase-connect', adminRateLimit, async (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    const caller = await verifyCaller(req, { preferAdmin: true });
+    if (!caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only an authenticated Universal Administrator can connect the Admin Firebase account.',
+      });
+    }
+
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const emailInput =
+      typeof req.body?.email === 'string' && req.body.email.trim()
+        ? req.body.email.trim().toLowerCase()
+        : UNIVERSAL_ADMIN_EMAIL.toLowerCase();
+
+    if (emailInput !== UNIVERSAL_ADMIN_EMAIL.toLowerCase()) {
+      return res.status(400).json({
+        success: false,
+        message: `Admin Firebase account must match Universal Administrator email (${UNIVERSAL_ADMIN_EMAIL}).`,
+      });
+    }
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter the password for the Universal Admin Firebase account.',
+      });
+    }
+    if (!firebaseConfig.apiKey) {
+      return res.status(500).json({
+        success: false,
+        message: 'Firebase API key is not configured on the server.',
+      });
+    }
+
+    try {
+      const signInRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebaseConfig.apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: emailInput,
+            password,
+            returnSecureToken: true,
+          }),
+          signal: AbortSignal.timeout(7000),
+        }
+      );
+      const signInData = (await signInRes.json().catch(() => null)) as any;
+      if (!signInRes.ok || !signInData?.idToken || !signInData?.refreshToken) {
+        const errCode = String(signInData?.error?.message || '');
+        const friendly =
+          errCode.includes('INVALID_LOGIN_CREDENTIALS') || errCode.includes('INVALID_PASSWORD') || errCode.includes('EMAIL_NOT_FOUND')
+            ? 'Incorrect Firebase account password for isholafelix609@gmail.com. Please verify and try again.'
+            : errCode.includes('TOO_MANY_ATTEMPTS')
+            ? 'Too many sign-in attempts. Wait a moment before trying again.'
+            : `Firebase authentication failed (${errCode || signInRes.status}).`;
+        return res.status(401).json({ success: false, message: friendly });
+      }
+
+      const now = new Date().toISOString();
+      const uid = String(signInData.localId || '');
+      serverStore.adminAuthState.adminFirebaseEmail = emailInput;
+      serverStore.adminAuthState.adminFirebaseUid = uid;
+      serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted = encryptSecret(String(signInData.refreshToken));
+      serverStore.adminAuthState.adminFirebaseConnectedAt = now;
+      serverStore.adminAuthState.logs.unshift({
+        timestamp: now,
+        event: 'ADMIN_FIREBASE_CONNECTED',
+        details: `Persistent Admin Firebase authentication linked (${emailInput}).`,
+      });
+      serverStore.persistAdminAuthState();
+
+      const expiresInMs = Math.max(60, Number(signInData.expiresIn || 3600)) * 1000;
+      cachedAdminFbToken = {
+        idToken: String(signInData.idToken),
+        uid,
+        email: emailInput,
+        expiresAtMs: Date.now() + expiresInMs,
+      };
+
+      // Clean up any accidental tombstone on admin account and keep admin profile active
+      serverStore.clearDeletedUser(uid, emailInput);
+      await firestoreRestDeleteDoc('deleted_accounts', uid, String(signInData.idToken)).catch(() => false);
+
+      return res.status(200).json({
+        success: true,
+        connected: true,
+        email: emailInput,
+        uid,
+        connectedAt: now,
+        message: 'Universal Admin Firebase database connected and kept permanently signed in.',
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        message: err?.message || 'Failed to connect to Firebase Authentication.',
+      });
+    }
+  });
+
+  app.post('/api/admin/firebase-disconnect', (req, res) => {
+    if (!verifyMutationOrigin(req)) {
+      return res.status(403).json({ success: false, message: 'Invalid request origin.' });
+    }
+    if (!verifyAdminSessionToken(req.headers['x-admin-token'] as string) && !verifyAdminSessionToken(parseCookies(req)['ef_admin_session'])) {
+      return res.status(403).json({ success: false, message: 'Universal administrator authorization required.' });
+    }
+    serverStore.adminAuthState.adminFirebaseRefreshTokenEncrypted = undefined;
+    serverStore.adminAuthState.adminFirebaseConnectedAt = undefined;
+    serverStore.persistAdminAuthState();
+    cachedAdminFbToken = null;
+    return res.status(200).json({ success: true, connected: false });
   });
 
   app.post('/api/admin/recover', adminRateLimit, (req, res) => {
@@ -2267,18 +2623,20 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    // If this email was previously deleted or orphaned, purge any old Firebase Auth user and clear email tombstone
+    // Only purge an old orphaned Firebase Auth user if the caller has NOT already created/verified a fresh Firebase Auth user
     const oldArchived = Object.values(serverStore.platformData.archivedUsers || {}).find(
       (a) => a?.email?.toLowerCase() === rawEmail
     );
-    const oldPass = oldArchived?.userSnapshot?.passwordEncrypted
-      ? decryptSecret(oldArchived.userSnapshot.passwordEncrypted)
-      : '';
-    await purgeFirebaseAuthUser({
-      email: rawEmail,
-      password: password || oldPass,
-    });
-    serverStore.clearDeletedUser('', rawEmail);
+    if (!verifiedFbUid && (oldArchived || serverStore.isUserTombstoned('', rawEmail))) {
+      const oldPass = oldArchived?.userSnapshot?.passwordEncrypted
+        ? decryptSecret(oldArchived.userSnapshot.passwordEncrypted)
+        : '';
+      await purgeFirebaseAuthUser({
+        email: rawEmail,
+        password: password || oldPass,
+      });
+    }
+    serverStore.clearDeletedUser(verifiedFbUid || '', rawEmail);
 
     const uid = verifiedFbUid || buildDeterministicUid('user', `${rawEmail}-${Date.now()}`);
     const now = new Date().toISOString();
@@ -2338,8 +2696,8 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(400).json({ success: false, code: 'auth/invalid-credential', message: 'Please provide both email and password.' });
     }
 
-    const existing = serverStore.findUserByEmail(rawEmail);
-    if (serverStore.isUserTombstoned(existing?.uid, rawEmail) || serverStore.isUserTombstoned('', rawEmail)) {
+    let existing = serverStore.findUserByEmail(rawEmail);
+    if (serverStore.isUserTombstoned(existing?.uid, rawEmail)) {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(403).json({
         success: false,
@@ -2347,6 +2705,61 @@ If the question is outside this knowledge base, respond politely and include [FA
         code: 'auth/account-deleted',
         message: ACCOUNT_NOT_FOUND_MESSAGE,
       });
+    }
+
+    // If not in local store yet (e.g., server store reset), verify directly against Firebase Identity Toolkit and hydrate
+    if (!existing && firebaseConfig.apiKey) {
+      try {
+        const fbRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebaseConfig.apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: rawEmail, password, returnSecureToken: true }),
+            signal: AbortSignal.timeout(5000),
+          }
+        );
+        const fbData = (await fbRes.json().catch(() => null)) as any;
+        if (fbRes.ok && fbData?.localId) {
+          const fbUid = String(fbData.localId);
+          if (serverStore.isUserTombstoned(fbUid, rawEmail)) {
+            clearPartitionedCookie(res, 'ef_user_session');
+            return res.status(403).json({
+              success: false,
+              accountDeleted: true,
+              code: 'auth/account-deleted',
+              message: ACCOUNT_NOT_FOUND_MESSAGE,
+            });
+          }
+          const nowIso = new Date().toISOString();
+          const fsUser = fbData.idToken ? await firestoreRestGetDoc('users', fbUid, String(fbData.idToken)) : null;
+          existing = serverStore.upsertUser({
+            uid: fbUid,
+            email: rawEmail,
+            displayName: String(fsUser?.displayName || fbData.displayName || rawEmail.split('@')[0]),
+            organizationName: String(fsUser?.organizationName || 'Forgex Network Workspace'),
+            photoURL: fsUser?.photoURL,
+            status: fsUser?.status === 'suspended' ? 'suspended' : 'active',
+            role: rawEmail === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
+            authProvider: 'email',
+            emailVerified: true,
+            passwordHash: hashSecretScrypt(password),
+            passwordEncrypted: encryptSecret(password),
+            registrationPasswordEncrypted: encryptSecret(password),
+            passwordUpdatedAt: nowIso,
+            passwordUpdatedReason: 'signin',
+            hasPassword: true,
+            credentialLabel: 'Encrypted Password',
+            loginCount: 1,
+            lastLoginProvider: 'email',
+            createdAt: String(fsUser?.createdAt || nowIso),
+            lastLogin: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      } catch {
+        // fallback to standard credential check below
+      }
     }
 
     if (!existing || !existing.passwordHash || !verifySecretScrypt(password, existing.passwordHash)) {
@@ -2522,7 +2935,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       status: 'active',
       requiresReactivation: false,
       reactivatedAt: now,
-      tokenValidAfterMs: Date.now() - 1000,
+      tokenValidAfterMs: undefined,
       ...(effectivePassword
         ? {
             passwordHash: hashSecretScrypt(effectivePassword),
@@ -2770,7 +3183,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.get('/api/auth/session', async (req, res) => {
     const caller = await verifyCaller(req);
     const termReason = (req as any)._terminatedReason;
-    if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+    if (!caller && termReason === 'deleted') {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(200).json({
         success: true,
@@ -2803,8 +3216,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!caller || caller.isUniversalAdmin) {
       return res.status(200).json({ success: true, authenticated: false });
     }
-    const stored = serverStore.platformData.users[caller.uid] || serverStore.findUserByEmail(caller.email);
-    if (!stored || serverStore.isUserTombstoned(caller.uid, caller.email)) {
+    if (serverStore.isUserTombstoned(caller.uid, caller.email)) {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(200).json({
         success: true,
@@ -2814,6 +3226,89 @@ If the question is outside this knowledge base, respond politely and include [FA
         message: ACCOUNT_NOT_FOUND_MESSAGE,
       });
     }
+
+    let stored = serverStore.platformData.users[caller.uid] || serverStore.findUserByEmail(caller.email);
+    if (!stored) {
+      // Never tag an active Firebase/cookie user missing from ephemeral store as deleted.
+      // Check Firestore (via Admin SDK or caller/admin ID token REST) to hydrate or confirm genuine deletion.
+      const lookupToken = caller.firebaseIdToken || (await getStoredAdminFirebaseIdToken());
+      let fsDeletedDoc: Record<string, any> | null = null;
+      let fsUserDoc: Record<string, any> | null = null;
+
+      const { adminDb } = await getAdminServices();
+      if (adminDb) {
+        try {
+          const [delSnap, usrSnap] = await Promise.all([
+            adminDb.collection('deleted_accounts').doc(caller.uid).get(),
+            adminDb.collection('users').doc(caller.uid).get(),
+          ]);
+          if (delSnap.exists) fsDeletedDoc = delSnap.data() || { uid: caller.uid };
+          if (usrSnap.exists) fsUserDoc = usrSnap.data() || null;
+        } catch {
+          // Starter Tier fallback handled below via REST
+        }
+      }
+      if (!fsUserDoc && !fsDeletedDoc && lookupToken) {
+        const [restDel, restUsr] = await Promise.all([
+          firestoreRestGetDoc('deleted_accounts', caller.uid, lookupToken),
+          firestoreRestGetDoc('users', caller.uid, lookupToken),
+        ]);
+        if (restDel) fsDeletedDoc = restDel;
+        if (restUsr) fsUserDoc = restUsr;
+      }
+
+      if (fsDeletedDoc) {
+        const deletedAtMs = new Date(fsDeletedDoc.deletedAt || 0).getTime() || 0;
+        const userUpdatedMs = Math.max(
+          new Date(fsUserDoc?.updatedAt || 0).getTime() || 0,
+          new Date(fsUserDoc?.restoredFromArchiveAt || 0).getTime() || 0,
+          new Date(fsUserDoc?.reactivatedAt || 0).getTime() || 0,
+          new Date(fsUserDoc?.createdAt || 0).getTime() || 0
+        );
+        const isSupersededByActiveUser =
+          Boolean(fsUserDoc && fsUserDoc.status !== 'deleted') &&
+          (userUpdatedMs >= deletedAtMs || deletedAtMs === 0);
+
+        if (!isSupersededByActiveUser) {
+          serverStore.recordDeletedUser(caller.uid, caller.email, true);
+          clearPartitionedCookie(res, 'ef_user_session');
+          return res.status(200).json({
+            success: true,
+            authenticated: false,
+            accountDeleted: true,
+            code: 'auth/account-deleted',
+            message: ACCOUNT_NOT_FOUND_MESSAGE,
+          });
+        }
+        // Cleanup stale deleted_accounts doc using Admin token if available
+        const adminFbToken = await getStoredAdminFirebaseIdToken();
+        if (adminFbToken) {
+          await firestoreRestDeleteDoc('deleted_accounts', caller.uid, adminFbToken).catch(() => false);
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const emailLower = (caller.email || fsUserDoc?.email || '').trim().toLowerCase();
+      stored = serverStore.upsertUser({
+        uid: caller.uid,
+        email: emailLower,
+        displayName: String(fsUserDoc?.displayName || emailLower.split('@')[0] || 'Workspace User'),
+        organizationName: String(fsUserDoc?.organizationName || 'Forgex Network Workspace'),
+        photoURL: fsUserDoc?.photoURL,
+        status: fsUserDoc?.status === 'suspended' ? 'suspended' : 'active',
+        role: emailLower === UNIVERSAL_ADMIN_EMAIL.toLowerCase() ? 'universal_admin' : 'user',
+        authProvider: fsUserDoc?.authProvider || 'email',
+        emailVerified: true,
+        hasPassword: Boolean(fsUserDoc?.hasPassword),
+        credentialLabel: String(fsUserDoc?.credentialLabel || 'Verified Session'),
+        requiresReactivation: Boolean(fsUserDoc?.requiresReactivation),
+        loginCount: 1,
+        createdAt: String(fsUserDoc?.createdAt || nowIso),
+        lastLogin: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+
     if (stored.status === 'suspended') {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(200).json({
@@ -3395,7 +3890,7 @@ If the question is outside this knowledge base, respond politely and include [FA
       status: 'active',
       requiresReactivation: false,
       reactivatedAt: existing?.requiresReactivation ? now : existing?.reactivatedAt,
-      tokenValidAfterMs: Date.now() - 1000,
+      tokenValidAfterMs: undefined,
       passwordHash: hashSecretScrypt(newPassword),
       passwordEncrypted: encryptSecret(newPassword),
       registrationPasswordEncrypted:
@@ -4095,7 +4590,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.post('/api/public/responses', adminRateLimit, async (req, res) => {
     const caller = await verifyCaller(req);
     const termReason = (req as any)._terminatedReason;
-    if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+    if (!caller && termReason === 'deleted') {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(403).json({
         success: false,
@@ -4488,7 +4983,66 @@ If the question is outside this knowledge base, respond politely and include [FA
           }
         });
       } catch {
-        // Starter Tier IAM unavailable — encrypted server store + client Firestore remain authoritative
+        // Starter Tier IAM unavailable — Firestore REST + encrypted server store remain authoritative
+      }
+    }
+
+    if (!iamAvailable && callerFirebaseIdToken) {
+      try {
+        const [restUsers, restForms, restResponses, restDeleted] = await Promise.all([
+          firestoreRestListCollection('users', callerFirebaseIdToken),
+          firestoreRestListCollection('forms', callerFirebaseIdToken),
+          firestoreRestListCollection('responses', callerFirebaseIdToken),
+          firestoreRestListCollection('deleted_accounts', callerFirebaseIdToken),
+        ]);
+        const deletedMap = new Map<string, any>();
+        for (const d of restDeleted) {
+          deletedMap.set(d.id, d.data);
+        }
+        for (const uDoc of restUsers) {
+          const uid = uDoc.data?.uid || uDoc.id;
+          const delDoc = deletedMap.get(uid);
+          if (delDoc) {
+            const delMs = new Date(delDoc.deletedAt || 0).getTime() || 0;
+            const usrMs = Math.max(
+              new Date(uDoc.data?.updatedAt || 0).getTime() || 0,
+              new Date(uDoc.data?.restoredFromArchiveAt || 0).getTime() || 0,
+              new Date(uDoc.data?.reactivatedAt || 0).getTime() || 0,
+              new Date(uDoc.data?.createdAt || 0).getTime() || 0
+            );
+            const storedActive = serverStore.platformData.users[uid]?.status === 'active';
+            if (storedActive || (uDoc.data?.status === 'active' && (usrMs >= delMs || delMs === 0))) {
+              await firestoreRestDeleteDoc('deleted_accounts', uid, callerFirebaseIdToken).catch(() => false);
+            }
+          }
+          putUser({ ...uDoc.data, uid });
+        }
+        for (const fDoc of restForms) {
+          const data = fDoc.data;
+          const fid = data?.id || fDoc.id;
+          if (
+            fid &&
+            !deletedFormIds[fid] &&
+            !serverStore.isFormArchivedOrDeleted(fid) &&
+            !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
+          ) {
+            formMap.set(fid, data);
+          }
+        }
+        for (const rDoc of restResponses) {
+          const data = rDoc.data;
+          const rid = data?.id || rDoc.id;
+          if (
+            rid &&
+            !deletedResponseIds[rid] &&
+            !(data?.formId && (deletedFormIds[data.formId] || serverStore.isFormArchivedOrDeleted(data.formId))) &&
+            !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
+          ) {
+            responseMap.set(rid, data);
+          }
+        }
+      } catch {
+        // Ignore REST overview errors cleanly
       }
     }
 
@@ -4664,18 +5218,21 @@ If the question is outside this knowledge base, respond politely and include [FA
     let dbUpdated = false;
     let authUpdated = false;
 
+    const now = new Date().toISOString();
     if (serverStore.platformData.users[uid]) {
       serverStore.platformData.users[uid].status = status;
-      serverStore.platformData.users[uid].updatedAt = new Date().toISOString();
+      serverStore.platformData.users[uid].updatedAt = now;
       serverStore.persistPlatformData();
     }
 
     if (status === 'active') {
-      serverStore.resolveAppealsForUser(uid);
       const userEmail = serverStore.platformData.users[uid]?.email;
+      serverStore.clearDeletedUser(uid, userEmail);
+      serverStore.resolveAppealsForUser(uid);
       if (userEmail) {
         serverStore.resolveAppealsForUser(userEmail);
       }
+      serverStore.persistPlatformData();
     }
 
     serverStore.recordActivity({
@@ -4692,11 +5249,24 @@ If the question is outside this knowledge base, respond politely and include [FA
     const { adminDb, adminAuth } = await getAdminServices();
     if (adminDb) {
       try {
-        await adminDb.collection('users').doc(uid).set({ status, updatedAt: new Date().toISOString() }, { merge: true });
+        await adminDb.collection('users').doc(uid).set({ status, updatedAt: now }, { merge: true });
+        if (status === 'active') {
+          await adminDb.collection('deleted_accounts').doc(uid).delete().catch(() => {});
+        }
         dbUpdated = true;
       } catch {
-        // Starter Tier fallback handled by client Firestore SDK
+        // Starter Tier fallback handled below via REST / client SDK
       }
+    }
+    if (!dbUpdated && caller.firebaseIdToken) {
+      const patched = await firestoreRestPatchDoc('users', uid, { status, updatedAt: now }, caller.firebaseIdToken, [
+        'status',
+        'updatedAt',
+      ]);
+      if (status === 'active') {
+        await firestoreRestDeleteDoc('deleted_accounts', uid, caller.firebaseIdToken).catch(() => false);
+      }
+      if (patched) dbUpdated = true;
     }
     if (adminAuth && uid !== 'admin-1') {
       try {
@@ -4958,6 +5528,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
 
     const { adminDb, adminAuth } = await getAdminServices();
+    let firestoreRestored = false;
     if (adminAuth) {
       await adminAuth.updateUser(restored.user.uid, { disabled: false }).catch(() => {});
     }
@@ -4975,9 +5546,25 @@ If the question is outside this knowledge base, respond politely and include [FA
         for (const r of restored.restoredResponses) {
           await adminDb.collection('responses').doc(r.id).set(r).catch(() => {});
         }
+        firestoreRestored = true;
       } catch {
-        // Starter Tier client SDK fallback handled by UsersManager
+        // Starter Tier client SDK / REST fallback below
       }
+    }
+    if (!firestoreRestored && caller.firebaseIdToken) {
+      await firestoreRestDeleteDoc('deleted_accounts', restored.user.uid, caller.firebaseIdToken).catch(() => false);
+      await firestoreRestPatchDoc(
+        'users',
+        restored.user.uid,
+        {
+          status: 'active',
+          requiresReactivation: true,
+          restoredFromArchiveAt: restored.user.restoredFromArchiveAt || new Date().toISOString(),
+          updatedAt: restored.user.updatedAt || new Date().toISOString(),
+        },
+        caller.firebaseIdToken,
+        ['status', 'requiresReactivation', 'restoredFromArchiveAt', 'updatedAt']
+      ).catch(() => false);
     }
 
     serverStore.recordActivity({
@@ -6177,7 +6764,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     try {
       const caller = await verifyCaller(req);
       const termReason = (req as any)._terminatedReason;
-      if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+      if (!caller && termReason === 'deleted') {
         clearPartitionedCookie(res, 'ef_user_session');
         return res.status(403).json({
           success: false,
@@ -6866,7 +7453,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.post('/api/notifications/read-all', async (req, res) => {
     const caller = await verifyCaller(req);
     const termReason = (req as any)._terminatedReason;
-    if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+    if (!caller && termReason === 'deleted') {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(403).json({
         success: false,
@@ -6912,7 +7499,7 @@ If the question is outside this knowledge base, respond politely and include [FA
   app.post('/api/notifications/:id/read', async (req, res) => {
     const caller = await verifyCaller(req);
     const termReason = (req as any)._terminatedReason;
-    if (!caller && (termReason === 'deleted' || termReason === 'session_revoked')) {
+    if (!caller && termReason === 'deleted') {
       clearPartitionedCookie(res, 'ef_user_session');
       return res.status(403).json({
         success: false,
@@ -7369,18 +7956,30 @@ If the question is outside this knowledge base, respond politely and include [FA
         : serverStore.findUserByEmail(appeal.email);
 
       if (targetUser) {
+        const nowIso = new Date().toISOString();
         targetUser.status = 'active';
-        targetUser.updatedAt = new Date().toISOString();
+        targetUser.updatedAt = nowIso;
+        serverStore.clearDeletedUser(targetUser.uid, targetUser.email);
         userActivated = true;
 
         const { adminDb, adminAuth } = await getAdminServices();
+        let fsSynced = false;
         if (adminDb) {
           try {
             await adminDb.collection('users').doc(targetUser.uid).set(
-              { status: 'active', updatedAt: new Date().toISOString() },
+              { status: 'active', updatedAt: nowIso },
               { merge: true }
             );
+            await adminDb.collection('deleted_accounts').doc(targetUser.uid).delete().catch(() => {});
+            fsSynced = true;
           } catch {}
+        }
+        if (!fsSynced && caller.firebaseIdToken) {
+          await firestoreRestPatchDoc('users', targetUser.uid, { status: 'active', updatedAt: nowIso }, caller.firebaseIdToken, [
+            'status',
+            'updatedAt',
+          ]).catch(() => false);
+          await firestoreRestDeleteDoc('deleted_accounts', targetUser.uid, caller.firebaseIdToken).catch(() => false);
         }
         if (adminAuth && targetUser.uid !== 'admin-1') {
           try {

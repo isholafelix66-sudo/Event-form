@@ -117,12 +117,16 @@ export async function saveCustomAdminAppLockHash(passcode: string): Promise<void
   }
 }
 
+export const ADMIN_APPLOCK_PERSISTENT_KEY = 'ef_admin_applock_persistent';
+
 export function setAdminAppLockUnlockedSession(unlocked: boolean): void {
   try {
     if (unlocked) {
       sessionStorage.setItem(ADMIN_APPLOCK_SESSION_KEY, 'unlocked');
+      localStorage.setItem(ADMIN_APPLOCK_PERSISTENT_KEY, 'unlocked');
     } else {
       sessionStorage.removeItem(ADMIN_APPLOCK_SESSION_KEY);
+      localStorage.removeItem(ADMIN_APPLOCK_PERSISTENT_KEY);
     }
   } catch {
     // ignore storage errors
@@ -131,7 +135,10 @@ export function setAdminAppLockUnlockedSession(unlocked: boolean): void {
 
 export function isAdminAppLockUnlockedSession(): boolean {
   try {
-    return sessionStorage.getItem(ADMIN_APPLOCK_SESSION_KEY) === 'unlocked';
+    return (
+      sessionStorage.getItem(ADMIN_APPLOCK_SESSION_KEY) === 'unlocked' ||
+      localStorage.getItem(ADMIN_APPLOCK_PERSISTENT_KEY) === 'unlocked'
+    );
   } catch {
     return false;
   }

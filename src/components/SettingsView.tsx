@@ -121,6 +121,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showAdminPasscodeFields, setShowAdminPasscodeFields] = useState(false);
   const [savingAdminPasscode, setSavingAdminPasscode] = useState(false);
 
+  // Universal Admin Persistent Firebase Database Connection State
+  const [adminFirebaseConnected, setAdminFirebaseConnected] = useState(false);
+  const [adminFirebaseConnectedAt, setAdminFirebaseConnectedAt] = useState<string | null>(null);
+  const [adminFirebasePasswordInput, setAdminFirebasePasswordInput] = useState('');
+  const [showAdminFirebasePass, setShowAdminFirebasePass] = useState(false);
+  const [connectingAdminFirebase, setConnectingAdminFirebase] = useState(false);
+
   // Account Admin Sign-In Password View & Change State
   const [accountHasPassword, setAccountHasPassword] = useState(false);
   const [currentAccountPassword, setCurrentAccountPassword] = useState<string | null>(null);
@@ -178,6 +185,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         .getAdminGatewayPasscode()
         .then((res) => {
           setAdminCurrentPasscode(res.currentPasscode);
+        })
+        .catch(() => {});
+      dbService
+        .getAdminFirebaseStatus()
+        .then((status) => {
+          setAdminFirebaseConnected(status.connected);
+          setAdminFirebaseConnectedAt(status.connectedAt);
         })
         .catch(() => {});
     } else if (ownerId || userProfile?.uid) {
@@ -1448,6 +1462,146 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* UNIVERSAL ADMIN PERSISTENT FIREBASE DATABASE LOGIN */}
+      {isUniversalAdmin && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!adminFirebasePasswordInput.trim()) {
+              showToast('Please enter the Firebase password for ' + UNIVERSAL_ADMIN_EMAIL, 'error');
+              return;
+            }
+            setConnectingAdminFirebase(true);
+            try {
+              const result = await dbService.connectAdminFirebase(adminFirebasePasswordInput.trim());
+              setAdminFirebaseConnected(result.connected);
+              setAdminFirebaseConnectedAt(result.connectedAt);
+              setAdminFirebasePasswordInput('');
+              showToast(result.message, 'success');
+            } catch (err: any) {
+              showToast(err?.message || 'Unable to connect Admin Firebase account.', 'error');
+            } finally {
+              setConnectingAdminFirebase(false);
+            }
+          }}
+          className="bg-white rounded-3xl p-6 sm:p-8 border border-lime-200/80 shadow-xs space-y-5 text-gray-900"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
+            <div>
+              <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                <Database className="w-5 h-5 text-lime-700" />
+                Universal Admin Firebase Database Connection
+              </h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Sign in once with your Admin Firebase password ({UNIVERSAL_ADMIN_EMAIL}) so the database remains permanently connected without logging Admin out.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold border shrink-0 self-start ${
+                adminFirebaseConnected
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border-amber-200'
+              }`}
+            >
+              {adminFirebaseConnected ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  Connected &amp; Kept Signed In
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                  Not Linked Yet
+                </>
+              )}
+            </span>
+          </div>
+
+          {adminFirebaseConnected && adminFirebaseConnectedAt && (
+            <div className="p-3.5 rounded-2xl bg-[#F8FAF6] border border-lime-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div>
+                <span className="font-bold text-gray-800">Persistent Link Active: </span>
+                <span className="text-gray-600">
+                  {UNIVERSAL_ADMIN_EMAIL} (linked {new Date(adminFirebaseConnectedAt).toLocaleString()})
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={connectingAdminFirebase}
+                onClick={async () => {
+                  setConnectingAdminFirebase(true);
+                  try {
+                    await dbService.disconnectAdminFirebase();
+                    setAdminFirebaseConnected(false);
+                    setAdminFirebaseConnectedAt(null);
+                    showToast('Admin Firebase link disconnected.', 'info');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Failed to disconnect.', 'error');
+                  } finally {
+                    setConnectingAdminFirebase(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl font-bold cursor-pointer self-start"
+              >
+                Disconnect Link
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Admin Firebase Email
+              </label>
+              <input
+                type="email"
+                value={UNIVERSAL_ADMIN_EMAIL}
+                disabled
+                className="w-full px-4 py-2.5 text-xs bg-gray-100 border border-gray-200 rounded-2xl text-gray-600 font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                Firebase Account Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showAdminFirebasePass ? 'text' : 'password'}
+                  value={adminFirebasePasswordInput}
+                  onChange={(e) => setAdminFirebasePasswordInput(e.target.value)}
+                  placeholder={adminFirebaseConnected ? 'Enter password to refresh link' : 'Enter Firebase password'}
+                  disabled={connectingAdminFirebase}
+                  className="w-full px-4 py-2.5 pr-10 text-xs bg-gray-50 border border-gray-200 rounded-2xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-lime-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowAdminFirebasePass((p) => !p)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                  title={showAdminFirebasePass ? 'Hide password' : 'Show password'}
+                >
+                  {showAdminFirebasePass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={connectingAdminFirebase || !adminFirebasePasswordInput.trim()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#A3E635] hover:bg-[#96D926] disabled:opacity-50 text-[#050706] rounded-2xl text-xs font-extrabold shadow-xs border border-lime-500/40 transition cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              {connectingAdminFirebase
+                ? 'Connecting Firebase DB...'
+                : adminFirebaseConnected
+                ? 'Update & Keep Signed In'
+                : 'Connect & Stay Signed In'}
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* UNIVERSAL ADMIN GATEWAY PASSCODE MANAGEMENT */}
       {isUniversalAdmin && (
