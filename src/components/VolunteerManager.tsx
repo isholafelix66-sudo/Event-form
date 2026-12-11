@@ -37,10 +37,7 @@ import {
   ShieldCheck,
   FileJson,
   Calendar,
-  Crop,
-  Upload,
 } from 'lucide-react';
-import { ImageCropperModal } from './ImageCropperModal';
 
 interface VolunteerManagerProps {
   ownerId?: string;
@@ -123,63 +120,6 @@ function buildEditableStarterFields(categories: string[]): Question[] {
   ];
 }
 
-function compressVolunteerImageDataUrl(
-  srcDataUrl: string,
-  maxWidth = 1200,
-  maxHeight = 720,
-  maxChars = 420000
-): Promise<string> {
-  return new Promise((resolve) => {
-    if (!srcDataUrl) {
-      resolve('');
-      return;
-    }
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let scale = Math.min(1, maxWidth / Math.max(1, img.width), maxHeight / Math.max(1, img.height));
-        const qualities = [0.84, 0.72, 0.62, 0.5];
-        for (let pass = 0; pass < 3; pass++) {
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) break;
-          ctx.fillStyle = '#0A140F';
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          for (const q of qualities) {
-            const candidate = canvas.toDataURL('image/jpeg', q);
-            if (candidate.length <= maxChars) {
-              resolve(candidate);
-              return;
-            }
-          }
-          scale *= 0.78;
-        }
-        const fallbackCanvas = document.createElement('canvas');
-        fallbackCanvas.width = Math.max(1, Math.round(img.width * scale));
-        fallbackCanvas.height = Math.max(1, Math.round(img.height * scale));
-        const fCtx = fallbackCanvas.getContext('2d');
-        if (fCtx) {
-          fCtx.fillStyle = '#0A140F';
-          fCtx.fillRect(0, 0, fallbackCanvas.width, fallbackCanvas.height);
-          fCtx.drawImage(img, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
-          resolve(fallbackCanvas.toDataURL('image/jpeg', 0.45));
-          return;
-        }
-      } catch {
-        // fallback below
-      }
-      resolve(srcDataUrl);
-    };
-    img.onerror = () => resolve(srcDataUrl);
-    img.src = srcDataUrl;
-  });
-}
-
 export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   ownerId,
   ownerEmail,
@@ -232,9 +172,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [formEmailSubject, setFormEmailSubject] = useState('');
   const [formConfirmationMsg, setFormConfirmationMsg] = useState('');
-  const [formHeaderImage, setFormHeaderImage] = useState('');
-  const [headerImgPreviewError, setHeaderImgPreviewError] = useState(false);
-  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
   const [formQuestions, setFormQuestions] = useState<Question[]>([]);
 
   // Delete Modals
@@ -428,9 +365,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setNewCategoryInput('');
     setFormEmailSubject('');
     setFormConfirmationMsg('');
-    setFormHeaderImage('');
-    setHeaderImgPreviewError(false);
-    setCropImageSrc(null);
     setFormQuestions(buildEditableStarterFields(starterCats));
     setBuilderOpen(true);
   };
@@ -459,9 +393,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setNewCategoryInput('');
     setFormEmailSubject(form.confirmationEmailSubject || '');
     setFormConfirmationMsg(form.confirmationMessage || '');
-    setFormHeaderImage(form.headerImage || '');
-    setHeaderImgPreviewError(false);
-    setCropImageSrc(null);
     setFormQuestions(
       usesCustomQuestionsOnly
         ? existingQuestions
@@ -575,52 +506,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setFormQuestions((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleHeaderImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      showToast('Please select a valid image file (PNG, JPG, WebP).', 'error');
-      return;
-    }
-    if (file.size > 15 * 1024 * 1024) {
-      showToast('Please choose an image smaller than 15MB.', 'error');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const rawDataUrl = typeof event.target?.result === 'string' ? event.target.result : '';
-      if (!rawDataUrl) {
-        showToast('Could not read the selected image file.', 'error');
-        return;
-      }
-      const compressed = await compressVolunteerImageDataUrl(rawDataUrl, 1200, 720, 420000);
-      setFormHeaderImage(compressed);
-      setHeaderImgPreviewError(false);
-      setCropImageSrc(compressed);
-      void dbService
-        .uploadMediaDataUrl(
-          compressed,
-          {
-            resourceType: 'volunteer_header',
-            resourceId: editingFormId || undefined,
-            ownerId: formOwnerTargetId || ownerId,
-          },
-          isUniversalAdmin
-        )
-        .then((persistentUrl) => {
-          if (persistentUrl && persistentUrl !== compressed) {
-            setFormHeaderImage((curr) => (curr === compressed ? persistentUrl : curr));
-          }
-        })
-        .catch(() => {});
-    };
-    reader.onerror = () => {
-      showToast('Failed to load the selected image file.', 'error');
-    };
-    reader.readAsDataURL(file);
-  };
-
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim()) {
@@ -663,7 +548,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           categories: finalCategories,
           confirmationEmailSubject: formEmailSubject.trim(),
           confirmationMessage: formConfirmationMsg.trim(),
-          headerImage: formHeaderImage.trim(),
           questions: formQuestions,
           customQuestionsOnly: true,
           ownerId: isUniversalAdmin ? formOwnerTargetId || 'admin-1' : ownerId,
@@ -1953,70 +1837,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                   </div>
                 )}
 
-                <div className="sm:col-span-2 space-y-2">
-                  <label className="block text-xs font-bold text-[#E8E8E8]">
-                    Header Banner / Event Picture
-                  </label>
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <input
-                      type="text"
-                      inputMode="url"
-                      value={formHeaderImage}
-                      onChange={(e) => {
-                        setFormHeaderImage(e.target.value);
-                        setHeaderImgPreviewError(false);
-                      }}
-                      placeholder="https://example.com/event-banner.jpg or upload from device"
-                      className="flex-1 px-4 py-2.5 bg-[#0A140F] border border-white/15 rounded-xl text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02]"
-                    />
-                    <label className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-[#C0FD02] cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>Upload from Device</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={handleHeaderImageFileChange}
-                      />
-                    </label>
-                  </div>
-                  {formHeaderImage && (
-                    <div className="relative mt-2 rounded-xl overflow-hidden border border-white/15 h-40 bg-black/40 flex items-center justify-center">
-                      {!headerImgPreviewError ? (
-                        <img
-                          src={formHeaderImage}
-                          alt="Header preview"
-                          className="w-full h-full object-cover"
-                          onError={() => setHeaderImgPreviewError(true)}
-                        />
-                      ) : (
-                        <div className="text-xs text-amber-300 px-4 text-center">
-                          Preview could not load from this URL. Try uploading an image file from your device instead.
-                        </div>
-                      )}
-                      <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setCropImageSrc(formHeaderImage)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#C0FD02] text-[#0A140F] text-[11px] font-black transition cursor-pointer shadow-md inline-flex items-center gap-1"
-                        >
-                          <Crop className="w-3 h-3" />
-                          <span>Crop &amp; Adjust</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormHeaderImage('');
-                            setHeaderImgPreviewError(false);
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-black/80 hover:bg-rose-600 text-white text-[11px] font-bold transition cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-[#E8E8E8] mb-1.5">
@@ -2318,34 +2138,6 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
         </div>
       )}
 
-      <ImageCropperModal
-        isOpen={Boolean(cropImageSrc)}
-        imageSrc={cropImageSrc || ''}
-        title="Crop Event Header Picture"
-        defaultAspect="16:9"
-        maxOutputWidth={1200}
-        onCancel={() => setCropImageSrc(null)}
-        onError={(msg) => showToast(msg, 'error')}
-        onApply={async (croppedDataUrl) => {
-          const optimized = await compressVolunteerImageDataUrl(croppedDataUrl, 1200, 720, 420000);
-          setFormHeaderImage(optimized);
-          setHeaderImgPreviewError(false);
-          setCropImageSrc(null);
-          const persistentUrl = await dbService.uploadMediaDataUrl(
-            optimized,
-            {
-              resourceType: 'volunteer_header',
-              resourceId: editingFormId || undefined,
-              ownerId: formOwnerTargetId || ownerId,
-            },
-            isUniversalAdmin
-          );
-          if (persistentUrl && persistentUrl !== optimized) {
-            setFormHeaderImage(persistentUrl);
-          }
-          showToast('Header picture cropped and saved persistently!', 'success');
-        }}
-      />
 
       {/* Delete Volunteer Form Confirmation */}
       {formToDelete && (
