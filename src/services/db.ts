@@ -40,6 +40,10 @@ import {
   ArchivedFormItem,
   ArchivedUserItem,
   AccountAppeal,
+  VolunteerForm,
+  VolunteerRegistration,
+  VolunteerProductSettings,
+  VolunteerEmailLog,
 } from '../types';
 
 export const ACCOUNT_NOT_FOUND_MESSAGE =
@@ -67,6 +71,9 @@ const SESSION_USER_ACTIVITY_PREFIX = 'eventform_user_last_activity_';
 const LOCAL_GLOBAL_NOTIFICATIONS_KEY = 'eventform_global_notifications_v1';
 const LOCAL_READ_NOTIFS_PREFIX = 'eventform_read_notifs_';
 const LOCAL_TOMBSTONES_KEY = 'eventform_deleted_tombstones_v1';
+const LOCAL_VOLUNTEER_FORMS_PREFIX = 'ef_volunteer_forms_';
+const LOCAL_VOLUNTEER_REGS_PREFIX = 'ef_volunteer_regs_';
+const LOCAL_VOLUNTEER_SETTINGS_PREFIX = 'ef_volunteer_settings_';
 const SESSION_ADMIN_TOKEN_KEY = 'ef_admin_session_token';
 const SESSION_USER_TOKEN_KEY = 'ef_user_session_token';
 
@@ -815,6 +822,23 @@ class DatabaseService {
     this.responsesByScope.clear();
     this.emailLogsByScope.clear();
     this.siteSettingsByScope.clear();
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const k = localStorage.key(i);
+          if (
+            k &&
+            (k.startsWith(LOCAL_VOLUNTEER_FORMS_PREFIX) ||
+              k.startsWith(LOCAL_VOLUNTEER_REGS_PREFIX) ||
+              k.startsWith(LOCAL_VOLUNTEER_SETTINGS_PREFIX))
+          ) {
+            localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
   }
 
   private initQueue() {
@@ -5627,6 +5651,523 @@ class DatabaseService {
     this.recordTombstones({
       formIds: [formId],
     });
+  }
+
+  // =========================================================================
+  // INDEPENDENT VOLUNTEER REGISTRATION PRODUCT SERVICE
+  // Strictly isolated from Event Forms, Attendees, Tickets, QR Passes & Event Emails
+  // =========================================================================
+
+  sanitizeVolunteerHttpUrl(raw?: string): string {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      // invalid URL
+    }
+    return '';
+  }
+
+  sanitizeVolunteerCsvCell(value: unknown): string {
+    const raw =
+      value === null || value === undefined
+        ? ''
+        : Array.isArray(value)
+        ? value.join('; ')
+        : typeof value === 'object'
+        ? JSON.stringify(value)
+        : String(value);
+    const trimmed = raw.replace(/\r?\n/g, ' ');
+    const neutralized = /^[=+\-@\t\r]/.test(trimmed) ? `'${trimmed}` : trimmed;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  }
+
+  exportVolunteerRegistrationsCsv(rows: VolunteerRegistration[], filename = 'volunteer-registrations.csv'): void {
+    const dynamicKeys = new Set<string>();
+    rows.forEach((r) => {
+      Object.keys(r.answers || {}).forEach((k) => dynamicKeys.add(k));
+    });
+    const extraCols = Array.from(dynamicKeys);
+    const headers = [
+      'Registration ID',
+      'Full Name',
+      'Email',
+      'Phone',
+      'Category / Team',
+      'Volunteer Form',
+      'Form Slug',
+      'Owner Email',
+      'Confirmation Email Status',
+      'Registered At',
+      ...extraCols,
+    ];
+    const lines = [
+      headers.map((h) => this.sanitizeVolunteerCsvCell(h)).join(','),
+      ...rows.map((r) => {
+        const base = [
+          r.id,
+          r.fullName,
+          r.email,
+          r.phone || '',
+          r.category,
+          r.formTitle,
+          r.formSlug,
+          r.ownerEmail || '',
+          r.confirmationEmailStatus || 'SKIPPED',
+          r.createdAt,
+        ];
+        const extras = extraCols.map((k) => r.answers?.[k] ?? '');
+        return [...base, ...extras].map((c) => this.sanitizeVolunteerCsvCell(c)).join(',');
+      }),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  exportVolunteerRegistrationsJson(rows: VolunteerRegistration[], filename = 'volunteer-registrations.json'): void {
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  async getVolunteerForms(options?: { ownerId?: string; isUniversalAdmin?: boolean }): Promise<VolunteerForm[]> {
+    const ownerId = options?.ownerId?.trim();
+    const isUniversalAdmin = Boolean(options?.isUniversalAdmin);
+    const scope = getScopeKey(isUniversalAdmin ? ownerId || undefined : ownerId || auth.currentUser?.uid);
+    const mergedMap = new Map<string, VolunteerForm>();
+
+    // 1. Server API (authoritative multi-tenant volunteer store + Firestore REST merge)
+    try {
+      const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+      const qs = isUniversalAdmin && ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : '';
+      const res = await fetch(`/api/volunteers/forms${qs}`, {
+        headers,
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const data = await parseApiJson<{ forms?: VolunteerForm[] }>(res);
+        (data?.forms || []).forEach((f) => {
+          if (f?.id) mergedMap.set(f.id, f);
+        });
+      }
+    } catch {
+      // Fall back to Firestore / local cache
+    }
+
+    // 2. Direct Firestore read when signed into Firebase
+    if (auth.currentUser) {
+      try {
+        const snap =
+          !isUniversalAdmin && (ownerId || auth.currentUser.uid)
+            ? await getDocs(
+                query(collection(db, 'volunteer_forms'), where('ownerId', '==', ownerId || auth.currentUser.uid))
+              )
+            : isUniversalAdmin && ownerId
+            ? await getDocs(query(collection(db, 'volunteer_forms'), where('ownerId', '==', ownerId)))
+            : await getDocs(collection(db, 'volunteer_forms'));
+        snap.docs.forEach((d) => {
+          const f = { ...(d.data() as VolunteerForm), id: d.id };
+          if (f?.id && !mergedMap.has(f.id)) {
+            mergedMap.set(f.id, f);
+          }
+        });
+      } catch (err) {
+        if (!isPermissionDeniedError(err)) {
+          console.warn('Firestore volunteer_forms read notice:', err);
+        }
+      }
+    }
+
+    let list = Array.from(mergedMap.values());
+    if (list.length === 0) {
+      try {
+        const cachedRaw = localStorage.getItem(`${LOCAL_VOLUNTEER_FORMS_PREFIX}${scope}`);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (Array.isArray(parsed)) list = parsed;
+        }
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        localStorage.setItem(`${LOCAL_VOLUNTEER_FORMS_PREFIX}${scope}`, JSON.stringify(list));
+      } catch {
+        // ignore quota errors
+      }
+    }
+
+    return list.sort(
+      (a, b) =>
+        new Date(b.updatedAt || b.createdAt || 0).getTime() -
+        new Date(a.updatedAt || a.createdAt || 0).getTime()
+    );
+  }
+
+  async getPublicVolunteerForm(slugOrId: string): Promise<{ form: VolunteerForm | null; error?: string }> {
+    const clean = String(slugOrId || '').trim();
+    if (!clean) {
+      return { form: null, error: 'Volunteer form link is invalid.' };
+    }
+
+    // 1. Authoritative public backend endpoint
+    let authoritativeError: string | undefined;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/public/volunteer-forms/${encodeURIComponent(clean)}`, {
+        headers,
+        credentials: 'include',
+      });
+      const data = await parseApiJson<{ success?: boolean; form?: VolunteerForm; error?: string }>(res);
+      if (res.ok && data?.form) {
+        return { form: data.form };
+      }
+      if (res.status === 403) {
+        return { form: null, error: data?.error || 'Volunteer registration is currently paused platform-wide.' };
+      }
+      if (res.status === 404 && data?.error) {
+        authoritativeError = data.error;
+      }
+    } catch {
+      // Fallback to Firestore
+    }
+
+    // 2. Direct Firestore public fallback (published forms only unless owner/admin signed in)
+    try {
+      const directSnap = await getDoc(doc(db, 'volunteer_forms', clean));
+      if (directSnap.exists()) {
+        const f = { ...(directSnap.data() as VolunteerForm), id: directSnap.id };
+        if (f.status === 'published' || auth.currentUser?.uid === f.ownerId) {
+          return { form: f };
+        }
+      }
+    } catch {
+      // ignore direct permission notice; check published slug query
+    }
+
+    try {
+      const slugSnap = await getDocs(
+        query(
+          collection(db, 'volunteer_forms'),
+          where('slug', '==', clean.toLowerCase()),
+          where('status', '==', 'published')
+        )
+      );
+      if (!slugSnap.empty) {
+        const d = slugSnap.docs[0];
+        return { form: { ...(d.data() as VolunteerForm), id: d.id } };
+      }
+    } catch {
+      // ignore
+    }
+
+    return { form: null, error: authoritativeError || 'Volunteer registration form not found.' };
+  }
+
+  async saveVolunteerForm(
+    form: Partial<VolunteerForm>,
+    isUniversalAdmin = false
+  ): Promise<VolunteerForm> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch('/api/volunteers/forms', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ form }),
+    });
+    const data = await parseApiJson<{ success?: boolean; form?: VolunteerForm; error?: string }>(res);
+    if (!res.ok || !data?.form) {
+      throw new Error(data?.error || 'Unable to save volunteer registration form.');
+    }
+
+    const saved = data.form;
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'volunteer_forms', saved.id), cleanForFirestore(saved));
+      } catch (err) {
+        if (!isUniversalAdmin && !userMemoryToken && !adminMemoryToken) {
+          handleFirestoreError(err, OperationType.WRITE, `volunteer_forms/${saved.id}`);
+        }
+      }
+    }
+
+    return saved;
+  }
+
+  async deleteVolunteerForm(
+    formId: string,
+    deleteRegistrations = true,
+    isUniversalAdmin = false
+  ): Promise<{ deletedRegistrationsCount: number }> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch(
+      `/api/volunteers/forms/${encodeURIComponent(formId)}?deleteRegistrations=${deleteRegistrations ? 'true' : 'false'}`,
+      {
+        method: 'DELETE',
+        headers,
+        credentials: 'include',
+      }
+    );
+    const data = await parseApiJson<{
+      success?: boolean;
+      deletedRegistrationsCount?: number;
+      error?: string;
+    }>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Failed to delete volunteer form.');
+    }
+
+    if (auth.currentUser) {
+      await deleteDoc(doc(db, 'volunteer_forms', formId)).catch(() => {});
+    }
+
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LOCAL_VOLUNTEER_FORMS_PREFIX)) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return { deletedRegistrationsCount: Number(data?.deletedRegistrationsCount || 0) };
+  }
+
+  async submitVolunteerRegistration(payload: {
+    formId: string;
+    fullName: string;
+    email: string;
+    phone?: string;
+    category: string;
+    answers: Record<string, any>;
+  }): Promise<{
+    registration: VolunteerRegistration;
+    whatsappLink: string;
+    emailDelivery?: { status: 'SENT' | 'FAILED' | 'SKIPPED'; error?: string; provider?: string };
+  }> {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/public/volunteer-registrations', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    const data = await parseApiJson<{
+      success?: boolean;
+      registration?: VolunteerRegistration;
+      whatsappLink?: string;
+      emailDelivery?: { status: 'SENT' | 'FAILED' | 'SKIPPED'; error?: string; provider?: string };
+      error?: string;
+    }>(res);
+
+    if (!res.ok || !data?.success || !data?.registration) {
+      throw new Error(data?.error || 'Could not complete volunteer registration.');
+    }
+
+    const registration = data.registration;
+    // Mirror to Firestore client SDK quietly so public Firestore collection matches server store even without Admin IAM
+    try {
+      await setDoc(doc(db, 'volunteer_registrations', registration.id), cleanForFirestore(registration));
+    } catch {
+      // Server store + REST sync already recorded registration
+    }
+
+    return {
+      registration,
+      whatsappLink: this.sanitizeVolunteerHttpUrl(data.whatsappLink || registration.whatsappLinkShown),
+      emailDelivery: data.emailDelivery,
+    };
+  }
+
+  async getVolunteerRegistrations(
+    filters?: {
+      ownerId?: string;
+      formId?: string;
+      category?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      q?: string;
+    },
+    isUniversalAdmin = false
+  ): Promise<VolunteerRegistration[]> {
+    const params = new URLSearchParams();
+    if (filters?.ownerId) params.set('ownerId', filters.ownerId);
+    if (filters?.formId) params.set('formId', filters.formId);
+    if (filters?.category) params.set('category', filters.category);
+    if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom);
+    if (filters?.dateTo) params.set('dateTo', filters.dateTo);
+    if (filters?.q) params.set('q', filters.q);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+
+    const mergedMap = new Map<string, VolunteerRegistration>();
+    try {
+      const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+      const res = await fetch(`/api/volunteers/registrations${qs}`, {
+        headers,
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const data = await parseApiJson<{ registrations?: VolunteerRegistration[] }>(res);
+        (data?.registrations || []).forEach((r) => {
+          if (r?.id) mergedMap.set(r.id, r);
+        });
+      }
+    } catch {
+      // Fallback below
+    }
+
+    if (mergedMap.size === 0 && auth.currentUser) {
+      try {
+        const uidFilter = isUniversalAdmin ? filters?.ownerId : filters?.ownerId || auth.currentUser.uid;
+        const snap = uidFilter
+          ? await getDocs(query(collection(db, 'volunteer_registrations'), where('ownerId', '==', uidFilter)))
+          : isUniversalAdmin
+          ? await getDocs(collection(db, 'volunteer_registrations'))
+          : null;
+        snap?.docs.forEach((d) => {
+          const r = { ...(d.data() as VolunteerRegistration), id: d.id };
+          if (r?.id) mergedMap.set(r.id, r);
+        });
+      } catch (err) {
+        if (!isPermissionDeniedError(err)) {
+          console.warn('Firestore volunteer_registrations read notice:', err);
+        }
+      }
+    }
+
+    const fromTs = filters?.dateFrom ? new Date(filters.dateFrom).getTime() : NaN;
+    const toTs = filters?.dateTo ? new Date(`${filters.dateTo}T23:59:59.999Z`).getTime() : NaN;
+    const qLower = (filters?.q || '').trim().toLowerCase();
+    const catLower = (filters?.category || '').trim().toLowerCase();
+
+    return Array.from(mergedMap.values())
+      .filter((r) => {
+        if (filters?.ownerId && r.ownerId !== filters.ownerId) return false;
+        if (filters?.formId && r.formId !== filters.formId) return false;
+        if (catLower && String(r.category || '').toLowerCase() !== catLower) return false;
+        if (Number.isFinite(fromTs) || Number.isFinite(toTs)) {
+          const ts = new Date(r.createdAt || 0).getTime();
+          if (Number.isFinite(fromTs) && ts < fromTs) return false;
+          if (Number.isFinite(toTs) && ts > toTs) return false;
+        }
+        if (qLower) {
+          const hay = [r.fullName, r.email, r.phone, r.category, r.formTitle, r.ownerEmail, JSON.stringify(r.answers || {})]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(qLower)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  }
+
+  async deleteVolunteerRegistration(registrationId: string, isUniversalAdmin = false): Promise<void> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch(`/api/volunteers/registrations/${encodeURIComponent(registrationId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<{ success?: boolean; error?: string }>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Failed to delete volunteer registration.');
+    }
+    if (auth.currentUser) {
+      await deleteDoc(doc(db, 'volunteer_registrations', registrationId)).catch(() => {});
+    }
+  }
+
+  async getVolunteerSettings(options?: {
+    scope?: 'global' | 'owner';
+    ownerId?: string;
+    isUniversalAdmin?: boolean;
+  }): Promise<{ globalSettings: VolunteerProductSettings; settings: VolunteerProductSettings }> {
+    const params = new URLSearchParams();
+    if (options?.scope) params.set('scope', options.scope);
+    if (options?.ownerId) params.set('ownerId', options.ownerId);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const headers = options?.isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch(`/api/volunteers/settings${qs}`, {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<{
+      success?: boolean;
+      globalSettings?: VolunteerProductSettings;
+      settings?: VolunteerProductSettings;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data?.settings || !data?.globalSettings) {
+      throw new Error(data?.error || 'Unable to load Volunteer Registration settings.');
+    }
+    return {
+      globalSettings: data.globalSettings,
+      settings: data.settings,
+    };
+  }
+
+  async saveVolunteerSettings(
+    settings: Partial<VolunteerProductSettings> & { scope?: 'global' | 'owner' },
+    isUniversalAdmin = false
+  ): Promise<VolunteerProductSettings> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch('/api/volunteers/settings', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ settings }),
+    });
+    const data = await parseApiJson<{
+      success?: boolean;
+      settings?: VolunteerProductSettings;
+      error?: string;
+    }>(res);
+    if (!res.ok || !data?.settings) {
+      throw new Error(data?.error || 'Failed to save Volunteer Registration settings.');
+    }
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'volunteer_settings', data.settings.id), cleanForFirestore(data.settings)).catch(() => {});
+    }
+    return data.settings;
+  }
+
+  async getVolunteerEmailLogs(ownerId?: string, isUniversalAdmin = false): Promise<VolunteerEmailLog[]> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const qs = isUniversalAdmin && ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : '';
+    const res = await fetch(`/api/volunteers/email-logs${qs}`, {
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<{
+      success?: boolean;
+      logs?: VolunteerEmailLog[];
+      error?: string;
+    }>(res);
+    if (!res.ok) {
+      throw new Error(data?.error || 'Unable to load volunteer email logs.');
+    }
+    return Array.isArray(data?.logs) ? data.logs : [];
   }
 }
 

@@ -54,10 +54,13 @@ import {
   Archive,
   RotateCcw,
   MessageSquare,
+  HeartHandshake,
 } from 'lucide-react';
+import { VolunteerManager } from './VolunteerManager';
 
 interface UsersManagerProps {
   onOpenPublicLink?: (slug: string) => void;
+  onOpenPublicVolunteerLink?: (slug: string) => void;
 }
 
 type AdminSectionTab =
@@ -66,12 +69,16 @@ type AdminSectionTab =
   | 'vault'
   | 'forms'
   | 'responses'
+  | 'volunteers'
   | 'activity'
   | 'visits'
   | 'notifications'
   | 'archive';
 
-export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) => {
+export const UsersManager: React.FC<UsersManagerProps> = ({
+  onOpenPublicLink,
+  onOpenPublicVolunteerLink,
+}) => {
   const { showToast } = useToast();
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [forms, setForms] = useState<EventForm[]>([]);
@@ -79,6 +86,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
   const [activities, setActivities] = useState<ActivityLogEntry[]>([]);
   const [visits, setVisits] = useState<WebsiteVisitEntry[]>([]);
   const [notifications, setNotifications] = useState<GlobalNotification[]>([]);
+  const [volunteerFormsCount, setVolunteerFormsCount] = useState(0);
+  const [volunteerRegsCount, setVolunteerRegsCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [migrating, setMigrating] = useState(false);
 
@@ -289,12 +298,14 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setLoading(true);
     }
     try {
-      const [overview, allNotifications, archiveData, appealsData, fbStatus] = await Promise.all([
+      const [overview, allNotifications, archiveData, appealsData, fbStatus, vForms, vRegs] = await Promise.all([
         dbService.getAdminOverview(),
         dbService.getGlobalNotifications(true),
         dbService.getAdminArchive().catch(() => null),
         dbService.getAdminAppeals().catch(() => []),
         dbService.getAdminFirebaseStatus().catch(() => null),
+        dbService.getVolunteerForms({ isUniversalAdmin: true }).catch(() => []),
+        dbService.getVolunteerRegistrations(undefined, true).catch(() => []),
       ]);
       if (seq !== loadAllSeqRef.current) return;
       setUsers(overview.users);
@@ -304,6 +315,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       setVisits(overview.visits);
       setNotifications(allNotifications);
       setAccountAppeals(appealsData);
+      setVolunteerFormsCount(vForms.length);
+      setVolunteerRegsCount(vRegs.length);
       if (fbStatus) {
         setAdminFbConnected(fbStatus.connected);
       }
@@ -952,7 +965,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       )}
 
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3.5">
         <button
           type="button"
           onClick={() => switchSection('users')}
@@ -1013,6 +1026,20 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           <div className="text-2xl font-black text-gray-900 tabular-nums mt-1">{responses.length}</div>
           <div className="text-[11px] text-gray-500 mt-1">
             {stats.checkedInCount} Checked-In
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => switchSection('volunteers')}
+          className={`text-left bg-white p-5 rounded-2xl border shadow-xs transition cursor-pointer ${
+            activeSection === 'volunteers' ? 'border-lime-500 ring-2 ring-lime-100' : 'border-gray-200 hover:border-lime-300'
+          }`}
+        >
+          <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Volunteers</span>
+          <div className="text-2xl font-black text-lime-700 tabular-nums mt-1">{volunteerRegsCount}</div>
+          <div className="text-[11px] text-gray-500 mt-1">
+            {volunteerFormsCount} Volunteer Forms
           </div>
         </button>
 
@@ -1086,6 +1113,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           },
           { id: 'forms' as const, label: 'All Created Forms', count: forms.length, icon: Layers },
           { id: 'responses' as const, label: 'All Responses', count: responses.length, icon: ClipboardList },
+          { id: 'volunteers' as const, label: 'Volunteer Registration', count: volunteerRegsCount, icon: HeartHandshake },
           { id: 'activity' as const, label: 'User Activity Log', count: activities.length, icon: Activity },
           { id: 'visits' as const, label: 'Website Visits', count: visits.length, icon: Globe },
           { id: 'notifications' as const, label: 'Global Notifications', count: notifications.length, icon: Bell },
@@ -1119,6 +1147,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
       </div>
 
       {/* Contextual Search & Filter Bar */}
+      {activeSection !== 'volunteers' && (
       <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 text-gray-900">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -1232,6 +1261,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
               <option value="auth">Sign-In & Auth</option>
               <option value="form">Forms</option>
               <option value="registration">Registrations</option>
+              <option value="volunteer">Volunteer Registration</option>
               <option value="checkin">Check-Ins</option>
               <option value="security">Security</option>
             </select>
@@ -1248,6 +1278,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
                 <option value="home">Home</option>
                 <option value="auth">Auth</option>
                 <option value="public_form">Public Forms</option>
+                <option value="volunteer_form">Volunteer Forms</option>
                 <option value="portal">Attendee Portal</option>
                 <option value="helpdesk">Help Desk</option>
                 <option value="dashboard">Organizer Dashboard</option>
@@ -1304,6 +1335,17 @@ export const UsersManager: React.FC<UsersManagerProps> = ({ onOpenPublicLink }) 
           )}
         </div>
       </div>
+      )}
+
+      {/* TAB: INDEPENDENT VOLUNTEER REGISTRATION PRODUCT (UNIVERSAL ADMIN) */}
+      {activeSection === 'volunteers' && (
+        <VolunteerManager
+          isUniversalAdmin={true}
+          users={users}
+          onOpenPublicVolunteerLink={onOpenPublicVolunteerLink || onOpenPublicLink}
+          embeddedInAdmin={true}
+        />
+      )}
 
       {/* TAB 1: USERS & SIGN-IN CREDENTIALS */}
       {activeSection === 'users' && (

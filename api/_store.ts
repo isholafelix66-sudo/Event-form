@@ -102,10 +102,82 @@ export interface ServerActivityRecord {
   actorEmail?: string;
   actorName?: string;
   action: string;
-  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support';
+  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support' | 'volunteer';
   details: string;
   authProvider?: string;
   targetId?: string;
+  timestamp: string;
+}
+
+export interface ServerVolunteerForm {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  status: 'draft' | 'published' | 'closed';
+  categories: string[];
+  whatsappLink: string;
+  confirmationEmailSubject?: string;
+  confirmationMessage?: string;
+  questions: any[];
+  ownerId: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  registrationCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServerVolunteerRegistration {
+  id: string;
+  formId: string;
+  formTitle: string;
+  formSlug: string;
+  ownerId: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  category: string;
+  answers: Record<string, any>;
+  whatsappLinkShown?: string;
+  confirmationEmailStatus?: 'SENT' | 'FAILED' | 'SKIPPED';
+  confirmationEmailError?: string;
+  confirmationEmailSentAt?: string;
+  createdAt: string;
+}
+
+export interface ServerVolunteerSettings {
+  id: string;
+  ownerId: string;
+  productEnabled: boolean;
+  defaultCategories: string[];
+  requireWhatsappLinkOnPublish: boolean;
+  allowPlatformEmailFallback: boolean;
+  emailFromName: string;
+  emailSubjectTemplate: string;
+  emailIntroTemplate: string;
+  emailFooterText: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface ServerVolunteerEmailLog {
+  id: string;
+  registrationId: string;
+  formId: string;
+  formTitle: string;
+  ownerId: string;
+  recipientEmail: string;
+  recipientName: string;
+  category: string;
+  subject: string;
+  whatsappLink: string;
+  status: 'SENT' | 'FAILED' | 'SKIPPED';
+  provider?: 'owner_smtp' | 'platform_smtp' | 'resend';
+  messageId?: string;
+  errorMessage?: string;
   timestamp: string;
 }
 
@@ -231,6 +303,10 @@ export interface PlatformStoreData {
   archivedForms?: Record<string, ArchivedFormRecord>;
   passwordResets?: Record<string, ServerPasswordResetRecord>;
   accountAppeals?: Record<string, ServerAccountAppeal>;
+  volunteerForms?: Record<string, ServerVolunteerForm>;
+  volunteerRegistrations?: Record<string, ServerVolunteerRegistration>;
+  volunteerSettings?: Record<string, ServerVolunteerSettings>;
+  volunteerEmailLogs?: Record<string, ServerVolunteerEmailLog>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -310,6 +386,10 @@ export class ServerStoreManager {
     archivedForms: {},
     passwordResets: {},
     accountAppeals: {},
+    volunteerForms: {},
+    volunteerRegistrations: {},
+    volunteerSettings: {},
+    volunteerEmailLogs: {},
   };
 
   private aesKey: Buffer;
@@ -505,6 +585,22 @@ export class ServerStoreManager {
               accountAppeals:
                 parsed.accountAppeals && typeof parsed.accountAppeals === 'object'
                   ? parsed.accountAppeals
+                  : {},
+              volunteerForms:
+                parsed.volunteerForms && typeof parsed.volunteerForms === 'object'
+                  ? parsed.volunteerForms
+                  : {},
+              volunteerRegistrations:
+                parsed.volunteerRegistrations && typeof parsed.volunteerRegistrations === 'object'
+                  ? parsed.volunteerRegistrations
+                  : {},
+              volunteerSettings:
+                parsed.volunteerSettings && typeof parsed.volunteerSettings === 'object'
+                  ? parsed.volunteerSettings
+                  : {},
+              volunteerEmailLogs:
+                parsed.volunteerEmailLogs && typeof parsed.volunteerEmailLogs === 'object'
+                  ? parsed.volunteerEmailLogs
                   : {},
             };
           }
@@ -809,6 +905,36 @@ export class ServerStoreManager {
 
     if (resolvedEmail && this.platformData.passwordResets?.[resolvedEmail]) {
       delete this.platformData.passwordResets[resolvedEmail];
+    }
+
+    // Remove isolated volunteer forms/registrations/settings owned by deleted account
+    const removedVolFormIds = new Set<string>();
+    for (const [vfId, vf] of Object.entries(this.platformData.volunteerForms || {})) {
+      const vfEmail = String(vf?.ownerEmail || '').trim().toLowerCase();
+      if (uidSet.has(vf?.ownerId) || (resolvedEmail && vfEmail === resolvedEmail)) {
+        removedVolFormIds.add(vfId);
+        delete this.platformData.volunteerForms![vfId];
+      }
+    }
+    for (const [vrId, vr] of Object.entries(this.platformData.volunteerRegistrations || {})) {
+      const vrEmail = String(vr?.ownerEmail || '').trim().toLowerCase();
+      if (
+        uidSet.has(vr?.ownerId) ||
+        (resolvedEmail && vrEmail === resolvedEmail) ||
+        (vr?.formId && removedVolFormIds.has(vr.formId))
+      ) {
+        delete this.platformData.volunteerRegistrations![vrId];
+      }
+    }
+    for (const [vlId, vl] of Object.entries(this.platformData.volunteerEmailLogs || {})) {
+      if (uidSet.has(vl?.ownerId)) {
+        delete this.platformData.volunteerEmailLogs![vlId];
+      }
+    }
+    for (const uKey of uidSet) {
+      if (uKey !== 'global' && this.platformData.volunteerSettings?.[uKey]) {
+        delete this.platformData.volunteerSettings[uKey];
+      }
     }
 
     const archiveEntry: ArchivedUserRecord = {
@@ -1225,6 +1351,31 @@ export class ServerStoreManager {
         if (q && q.ownerId === oldUid) {
           q.ownerId = merged.uid;
         }
+      }
+      for (const vf of Object.values(this.platformData.volunteerForms || {})) {
+        if (vf && vf.ownerId === oldUid) {
+          vf.ownerId = merged.uid;
+          if (merged.email) vf.ownerEmail = merged.email;
+        }
+      }
+      for (const vr of Object.values(this.platformData.volunteerRegistrations || {})) {
+        if (vr && vr.ownerId === oldUid) {
+          vr.ownerId = merged.uid;
+          if (merged.email) vr.ownerEmail = merged.email;
+        }
+      }
+      for (const vl of Object.values(this.platformData.volunteerEmailLogs || {})) {
+        if (vl && vl.ownerId === oldUid) {
+          vl.ownerId = merged.uid;
+        }
+      }
+      if (this.platformData.volunteerSettings?.[oldUid] && !this.platformData.volunteerSettings?.[merged.uid]) {
+        this.platformData.volunteerSettings[merged.uid] = {
+          ...this.platformData.volunteerSettings[oldUid],
+          id: merged.uid,
+          ownerId: merged.uid,
+        };
+        delete this.platformData.volunteerSettings[oldUid];
       }
       delete this.platformData.users[oldUid];
     }

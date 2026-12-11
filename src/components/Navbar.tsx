@@ -27,6 +27,7 @@ import {
   Trash2,
   Smartphone,
   Download,
+  HeartHandshake,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -94,6 +95,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'forms', label: 'My Forms', icon: Layers, roles: ['super_admin', 'admin', 'event_officer'], universalOnly: false },
     { id: 'builder', label: 'Create Form', icon: Plus, roles: ['super_admin', 'admin'], universalOnly: false },
     { id: 'responses', label: 'Responses', icon: Users, roles: ['super_admin', 'admin', 'event_officer', 'agent'], universalOnly: false },
+    { id: 'volunteers', label: 'Volunteers', icon: HeartHandshake, roles: ['super_admin', 'admin'], universalOnly: false },
     { id: 'bulk', label: 'Bulk Reg', icon: UserCheck, roles: ['super_admin', 'admin', 'agent'], universalOnly: false },
     { id: 'checkin', label: 'Check-In Desk', icon: QrCode, roles: ['super_admin', 'admin', 'checkin_officer'], universalOnly: false },
     { id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle, roles: ['super_admin'], universalOnly: true },

@@ -97,6 +97,8 @@ const NotFoundPage = lazyWithRetry(() => import('./components/NotFoundPage').the
 const SupportPage = lazyWithRetry(() => import('./components/SupportPage').then((m) => ({ default: m.SupportPage })), 'SupportPage');
 const UserWorkspaceLockModal = lazyWithRetry(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })), 'UserWorkspaceLockModal');
 const AdminAppLockModal = lazyWithRetry(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })), 'AdminAppLockModal');
+const VolunteerManager = lazyWithRetry(() => import('./components/VolunteerManager').then((m) => ({ default: m.VolunteerManager })), 'VolunteerManager');
+const PublicVolunteerForm = lazyWithRetry(() => import('./components/PublicVolunteerForm').then((m) => ({ default: m.PublicVolunteerForm })), 'PublicVolunteerForm');
 
 function preloadWorkspaceModules(): void {
   if (typeof window === 'undefined') return;
@@ -109,6 +111,7 @@ function preloadWorkspaceModules(): void {
     void import('./components/EmailCentre');
     void import('./components/SettingsView');
     void import('./components/UsersManager');
+    void import('./components/VolunteerManager');
     void import('./components/SupportPage');
   };
   if ('requestIdleCallback' in window) {
@@ -269,6 +272,19 @@ function AppContent() {
     return null;
   });
 
+  const [publicVolunteerSlug, setPublicVolunteerSlug] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const rawHash = window.location.hash;
+    const rawPath = window.location.pathname;
+    if (rawHash.startsWith('#v=')) {
+      return rawHash.replace('#v=', '').split('&')[0].split('?')[0].trim() || null;
+    }
+    if (rawPath.startsWith('/v/')) {
+      return rawPath.replace('/v/', '').split('/')[0].split('?')[0].trim() || null;
+    }
+    return null;
+  });
+
   const [parentCode, setParentCode] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const rawHash = window.location.hash;
@@ -361,7 +377,28 @@ function AppContent() {
       }
     }
 
+    // 1.2 Direct Public Volunteer Form Link
+    if (rawHash.startsWith('#v=')) {
+      const slug = rawHash.replace('#v=', '').split('&')[0].split('?')[0].trim();
+      if (slug) {
+        setPublicVolunteerSlug(slug);
+        setPublicFormSlug(null);
+        setParentCode(null);
+        return;
+      }
+    }
+    if (rawPath.startsWith('/v/')) {
+      const slug = rawPath.replace('/v/', '').split('/')[0].split('?')[0].trim();
+      if (slug) {
+        setPublicVolunteerSlug(slug);
+        setPublicFormSlug(null);
+        setParentCode(null);
+        return;
+      }
+    }
+
     setPublicFormSlug(null);
+    setPublicVolunteerSlug(null);
     setParentCode(null);
 
     // 1.5 Portal Route
@@ -413,6 +450,7 @@ function AppContent() {
         else if (hash === '#support') setCurrentTab('support');
         else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
         else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
+        else if (hash === '#volunteers' || hash.startsWith('#volunteers')) setCurrentTab('volunteers');
         else if (hash === '#forms' || hash.startsWith('#forms')) setCurrentTab('forms');
         else if (hash === '#bulk') setCurrentTab('bulk');
         else if (hash === '#checkin') setCurrentTab('checkin');
@@ -460,6 +498,7 @@ function AppContent() {
     else if (hash === '#helpdesk' && stayUniversal) setCurrentTab('helpdesk');
     else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
     else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
+    else if (hash === '#volunteers' || hash.startsWith('#volunteers')) setCurrentTab('volunteers');
     else if (hash === '#forms' || hash.startsWith('#forms')) setCurrentTab('forms');
     else if (hash === '#bulk') setCurrentTab('bulk');
     else if (hash === '#checkin') setCurrentTab('checkin');
@@ -831,7 +870,7 @@ function AppContent() {
   // Real Website Visit Tracking (no demo/mock traffic)
   useEffect(() => {
     if (isUniversalAdminRoute && !adminSessionChecked) return;
-    if (!isUniversalAdminRoute && !publicFormSlug && !publicHelpDeskSlug && !isPortalRoute && !authReady) return;
+    if (!isUniversalAdminRoute && !publicFormSlug && !publicVolunteerSlug && !publicHelpDeskSlug && !isPortalRoute && !authReady) return;
 
     let routeType: WebsiteVisitEntry['routeType'] = 'home';
     let pathStr = window.location.pathname + (window.location.hash || '');
@@ -840,6 +879,9 @@ function AppContent() {
     if (publicHelpDeskSlug) {
       routeType = 'helpdesk';
       eventSlug = publicHelpDeskSlug;
+    } else if (publicVolunteerSlug) {
+      routeType = 'volunteer_form';
+      eventSlug = publicVolunteerSlug;
     } else if (publicFormSlug) {
       routeType = 'public_form';
       eventSlug = publicFormSlug;
@@ -861,6 +903,7 @@ function AppContent() {
     dbService.recordWebsiteVisit({ path: pathStr, routeType, eventSlug });
   }, [
     publicHelpDeskSlug,
+    publicVolunteerSlug,
     publicFormSlug,
     isPortalRoute,
     isUniversalAdminRoute,
@@ -893,12 +936,13 @@ function AppContent() {
 
   const isDashboardAuthorized =
     !publicFormSlug &&
+    !publicVolunteerSlug &&
     !publicHelpDeskSlug &&
     (isUniversalAdmin || (authReady && !!authUser && userProfile?.status !== 'suspended'));
 
   // Evaluate initial/profile lock state and inactivity auto-lock timer
   useEffect(() => {
-    if (!hasUserLockPin || !authUser?.uid || publicFormSlug || publicHelpDeskSlug) {
+    if (!hasUserLockPin || !authUser?.uid || publicFormSlug || publicVolunteerSlug || publicHelpDeskSlug) {
       setIsWorkspaceLocked(false);
       return;
     }
@@ -926,11 +970,12 @@ function AppContent() {
     authUser?.uid,
     userProfile?.lockAutoMinutes,
     publicFormSlug,
+    publicVolunteerSlug,
     publicHelpDeskSlug,
   ]);
 
   useEffect(() => {
-    if (!hasUserLockPin || !authUser?.uid || isWorkspaceLocked || publicFormSlug || publicHelpDeskSlug) {
+    if (!hasUserLockPin || !authUser?.uid || isWorkspaceLocked || publicFormSlug || publicVolunteerSlug || publicHelpDeskSlug) {
       return;
     }
 
@@ -975,6 +1020,7 @@ function AppContent() {
     isWorkspaceLocked,
     userProfile?.lockAutoMinutes,
     publicFormSlug,
+    publicVolunteerSlug,
     publicHelpDeskSlug,
   ]);
 
@@ -1005,6 +1051,15 @@ function AppContent() {
   const handleOpenPublicLink = (slug: string) => {
     window.location.hash = `f=${slug}`;
     setPublicFormSlug(slug);
+    setPublicVolunteerSlug(null);
+    setParentCode(null);
+    setIsNotFound(false);
+  };
+
+  const handleOpenPublicVolunteerLink = (slug: string) => {
+    window.location.hash = `v=${slug}`;
+    setPublicVolunteerSlug(slug);
+    setPublicFormSlug(null);
     setParentCode(null);
     setIsNotFound(false);
   };
@@ -1190,6 +1245,14 @@ function AppContent() {
     return (
       <Suspense fallback={<RouteFallback variant="form" />}>
         <PublicHelpDesk slugOrId={publicHelpDeskSlug} />
+      </Suspense>
+    );
+  }
+
+  if (publicVolunteerSlug) {
+    return (
+      <Suspense fallback={<RouteFallback variant="form" />}>
+        <PublicVolunteerForm slugOrId={publicVolunteerSlug} />
       </Suspense>
     );
   }
@@ -1605,7 +1668,20 @@ function AppContent() {
               )}
 
               {currentTab === 'users' && isUniversalAdmin && (
-                <UsersManager onOpenPublicLink={handleOpenPublicLink} />
+                <UsersManager
+                  onOpenPublicLink={handleOpenPublicLink}
+                  onOpenPublicVolunteerLink={handleOpenPublicVolunteerLink}
+                />
+              )}
+
+              {currentTab === 'volunteers' && (
+                <VolunteerManager
+                  ownerId={workspaceOwnerId}
+                  ownerEmail={workspaceOwnerEmail}
+                  ownerName={userProfile?.displayName || authUser?.displayName || ''}
+                  isUniversalAdmin={isUniversalAdmin}
+                  onOpenPublicVolunteerLink={handleOpenPublicVolunteerLink}
+                />
               )}
 
               {currentTab === 'forms' && (

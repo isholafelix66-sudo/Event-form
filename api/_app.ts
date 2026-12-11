@@ -12,6 +12,10 @@ import {
   ServerGlobalNotification,
   ServerQueuedEmail,
   QueueEmailStatus,
+  ServerVolunteerForm,
+  ServerVolunteerRegistration,
+  ServerVolunteerSettings,
+  ServerVolunteerEmailLog,
   INITIAL_ADMIN_PASSCODE_HASH,
   INITIAL_VAULT_PASSCODE_HASH,
   hashSecretScrypt,
@@ -242,7 +246,7 @@ const HMAC_SECRET = process.env.SESSION_SECRET
   ? crypto.createHash('sha256').update(`hmac:${process.env.SESSION_SECRET}`).digest()
   : crypto.createHash('sha256').update(`hmac:${KEY_MATERIAL}`).digest();
 
-const serverStore = new ServerStoreManager(AES_KEY);
+export const serverStore = new ServerStoreManager(AES_KEY);
 
 const CANDIDATE_AES_KEYS: Buffer[] = [
   AES_KEY,
@@ -1924,6 +1928,7 @@ export function createApiApp(): express.Express {
   app.use(
     [
       '/api/workspace',
+      '/api/volunteers',
       '/api/smtp',
       '/api/save-smtp',
       '/api/email-queue',
@@ -8019,6 +8024,1276 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     serverStore.persistPlatformData();
     return res.status(200).json({ success: true, appeal, userActivated });
+  });
+
+  // =========================================================================
+  // 8. INDEPENDENT VOLUNTEER REGISTRATION PRODUCT ENDPOINTS
+  // Strictly isolated from event forms, attendees, tickets, QR codes & passes.
+  // Zero approval statuses, zero manual review workflow.
+  // =========================================================================
+
+  const VOLUNTEER_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  const DEFAULT_VOLUNTEER_CATEGORIES = [
+    'Logistics',
+    'Media & Production',
+    'Hospitality',
+    'Protocol & Ushering',
+    'Security',
+    'Technical Support',
+  ];
+
+  function buildDefaultVolunteerSettings(ownerId: string): ServerVolunteerSettings {
+    return {
+      id: ownerId,
+      ownerId,
+      productEnabled: true,
+      defaultCategories: [...DEFAULT_VOLUNTEER_CATEGORIES],
+      requireWhatsappLinkOnPublish: true,
+      allowPlatformEmailFallback: true,
+      emailFromName: 'Volunteer Coordination Team',
+      emailSubjectTemplate: 'Volunteer Registration Confirmed — {{formTitle}}',
+      emailIntroTemplate:
+        'Thank you for registering as a volunteer! Your registration has been recorded automatically. Use the button below to join the official volunteer WhatsApp group and connect with coordinators right away.',
+      emailFooterText: 'You received this confirmation because you submitted a volunteer registration form.',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function getGlobalVolunteerSettings(): ServerVolunteerSettings {
+    const stored = serverStore.platformData.volunteerSettings?.['global'];
+    const base = buildDefaultVolunteerSettings('global');
+    if (!stored) return base;
+    return {
+      ...base,
+      ...stored,
+      id: 'global',
+      ownerId: 'global',
+      defaultCategories:
+        Array.isArray(stored.defaultCategories) && stored.defaultCategories.length > 0
+          ? stored.defaultCategories
+          : base.defaultCategories,
+    };
+  }
+
+  function getEffectiveVolunteerSettings(ownerId: string): {
+    global: ServerVolunteerSettings;
+    owner: ServerVolunteerSettings;
+    effective: ServerVolunteerSettings;
+  } {
+    const globalCfg = getGlobalVolunteerSettings();
+    const ownerStored = ownerId && ownerId !== 'global' ? serverStore.platformData.volunteerSettings?.[ownerId] : undefined;
+    const ownerCfg: ServerVolunteerSettings = ownerStored
+      ? {
+          ...globalCfg,
+          ...ownerStored,
+          id: ownerId,
+          ownerId,
+          productEnabled: globalCfg.productEnabled,
+          requireWhatsappLinkOnPublish: globalCfg.requireWhatsappLinkOnPublish,
+          allowPlatformEmailFallback: globalCfg.allowPlatformEmailFallback,
+          defaultCategories:
+            Array.isArray(ownerStored.defaultCategories) && ownerStored.defaultCategories.length > 0
+              ? ownerStored.defaultCategories
+              : globalCfg.defaultCategories,
+        }
+      : {
+          ...globalCfg,
+          id: ownerId || 'global',
+          ownerId: ownerId || 'global',
+        };
+    return { global: globalCfg, owner: ownerCfg, effective: ownerCfg };
+  }
+
+  function sanitizeVolunteerHttpUrl(rawUrl: unknown): string {
+    const trimmed = typeof rawUrl === 'string' ? rawUrl.trim().slice(0, 600) : '';
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  }
+
+  function sanitizeVolunteerSlug(raw: unknown, fallbackPrefix = 'volunteer'): string {
+    const base = String(raw || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 96);
+    if (base) return base;
+    return `${fallbackPrefix}-${Date.now().toString(36)}`;
+  }
+
+  function sanitizeCategories(raw: unknown, fallback: string[] = DEFAULT_VOLUNTEER_CATEGORIES): string[] {
+    if (!Array.isArray(raw)) return [...fallback];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of raw) {
+      const label = String(item || '').trim().slice(0, 80);
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(label);
+      }
+      if (out.length >= 40) break;
+    }
+    return out.length > 0 ? out : [...fallback];
+  }
+
+  function applyVolunteerTemplateVars(
+    template: string,
+    vars: { fullName: string; formTitle: string; category: string; whatsappLink: string }
+  ): string {
+    return template
+      .replace(/\{\{\s*fullName\s*\}\}/gi, vars.fullName)
+      .replace(/\{\{\s*volunteerName\s*\}\}/gi, vars.fullName)
+      .replace(/\{\{\s*formTitle\s*\}\}/gi, vars.formTitle)
+      .replace(/\{\{\s*category\s*\}\}/gi, vars.category)
+      .replace(/\{\{\s*whatsappLink\s*\}\}/gi, vars.whatsappLink);
+  }
+
+  async function syncVolunteerDocToFirestore(
+    collectionName: 'volunteer_forms' | 'volunteer_registrations' | 'volunteer_settings' | 'volunteer_email_logs',
+    docId: string,
+    payload: Record<string, any>,
+    firebaseIdToken?: string
+  ): Promise<void> {
+    const cleanPayload: Record<string, any> = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (v !== undefined) cleanPayload[k] = v;
+    }
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection(collectionName).doc(docId).set(cleanPayload, { merge: true });
+        return;
+      } catch {
+        // Fallback to caller REST token below
+      }
+    }
+
+    if (firebaseIdToken) {
+      await firestoreRestPatchDoc(collectionName, docId, cleanPayload, firebaseIdToken).catch(() => false);
+    }
+  }
+
+  async function deleteVolunteerDocFromFirestore(
+    collectionName: 'volunteer_forms' | 'volunteer_registrations' | 'volunteer_settings' | 'volunteer_email_logs',
+    docId: string,
+    firebaseIdToken?: string
+  ): Promise<void> {
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection(collectionName).doc(docId).delete();
+        return;
+      } catch {
+        // Fallback to REST delete
+      }
+    }
+    if (firebaseIdToken) {
+      await firestoreRestDeleteDoc(collectionName, docId, firebaseIdToken).catch(() => false);
+    }
+  }
+
+  async function readAllVolunteerCollectionDocs<T extends { id: string }>(
+    collectionName: 'volunteer_forms' | 'volunteer_registrations' | 'volunteer_settings' | 'volunteer_email_logs',
+    firebaseIdToken?: string
+  ): Promise<T[]> {
+    const map = new Map<string, T>();
+
+    const storeBucket =
+      collectionName === 'volunteer_forms'
+        ? serverStore.platformData.volunteerForms
+        : collectionName === 'volunteer_registrations'
+        ? serverStore.platformData.volunteerRegistrations
+        : collectionName === 'volunteer_settings'
+        ? serverStore.platformData.volunteerSettings
+        : serverStore.platformData.volunteerEmailLogs;
+
+    for (const item of Object.values(storeBucket || {})) {
+      if (item && (item as any).id) {
+        map.set((item as any).id, item as unknown as T);
+      }
+    }
+
+    let readRemote = false;
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection(collectionName).get();
+        snap.docs.forEach((d: any) => {
+          const data = d.data() as T;
+          const id = data?.id || d.id;
+          if (id) {
+            const existing = map.get(id);
+            if (!existing) {
+              map.set(id, { ...data, id });
+            }
+          }
+        });
+        readRemote = true;
+      } catch {
+        // Starter Tier IAM fallback handled below
+      }
+    }
+
+    if (!readRemote && firebaseIdToken) {
+      const restDocs = await firestoreRestListCollection(collectionName, firebaseIdToken).catch(() => []);
+      for (const item of restDocs) {
+        if (item.id && !map.has(item.id)) {
+          map.set(item.id, { ...item.data, id: item.id } as T);
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }
+
+  async function readPublicVolunteerFormViaRest(slugOrId: string): Promise<ServerVolunteerForm | null> {
+    if (!slugOrId) return null;
+    try {
+      const directResp = await fetch(getFirestoreDocUrl('volunteer_forms', slugOrId), {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (directResp.ok) {
+        const json = (await directResp.json()) as { fields?: Record<string, any> };
+        if (json?.fields) {
+          return { ...parseFirestoreFields(json.fields), id: slugOrId } as ServerVolunteerForm;
+        }
+      }
+    } catch {
+      // ignore REST fallback error
+    }
+    return null;
+  }
+
+  function buildVolunteerConfirmationEmailContent(params: {
+    form: ServerVolunteerForm;
+    registration: ServerVolunteerRegistration;
+    settings: ServerVolunteerSettings;
+    whatsappLink: string;
+  }): { subject: string; html: string; text: string } {
+    const { form, registration, settings, whatsappLink } = params;
+    const safeName = escapeHtml(registration.fullName || 'Volunteer');
+    const safeFormTitle = escapeHtml(form.title || 'Volunteer Registration');
+    const safeCategory = escapeHtml(registration.category || 'General');
+    const safeWhatsappHref = sanitizeVolunteerHttpUrl(whatsappLink);
+    const safeWhatsappDisplay = escapeHtml(safeWhatsappHref);
+
+    const rawSubjectTemplate =
+      form.confirmationEmailSubject?.trim() ||
+      settings.emailSubjectTemplate?.trim() ||
+      'Volunteer Registration Confirmed — {{formTitle}}';
+    const subject = applyVolunteerTemplateVars(rawSubjectTemplate, {
+      fullName: registration.fullName,
+      formTitle: form.title,
+      category: registration.category,
+      whatsappLink: safeWhatsappHref,
+    })
+      .replace(/[\r\n]+/g, ' ')
+      .trim()
+      .slice(0, 300);
+
+    const rawIntro =
+      form.confirmationMessage?.trim() ||
+      settings.emailIntroTemplate?.trim() ||
+      'Thank you for signing up as a volunteer! Your registration has been received. Click the button below to join our Volunteer WhatsApp Group immediately.';
+    const resolvedIntro = applyVolunteerTemplateVars(rawIntro, {
+      fullName: registration.fullName,
+      formTitle: form.title,
+      category: registration.category,
+      whatsappLink: safeWhatsappHref,
+    });
+    const safeIntroHtml = escapeHtml(resolvedIntro).replace(/\r?\n/g, '<br />');
+    const safeFooterHtml = escapeHtml(
+      settings.emailFooterText || 'You received this confirmation because you submitted a volunteer registration form.'
+    );
+
+    const whatsappCtaBlock = safeWhatsappHref
+      ? `
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0;">
+          <tr>
+            <td align="center">
+              <a href="${safeWhatsappDisplay}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#25D366;color:#052e16;font-weight:800;font-size:15px;line-height:1.2;text-decoration:none;padding:15px 30px;border-radius:10px;border:1px solid #16a34a;">
+                JOIN WHATSAPP GROUP
+              </a>
+            </td>
+          </tr>
+        </table>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;margin:0 0 20px 0;">
+          <tr>
+            <td style="padding:14px 16px;">
+              <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#15803d;">WhatsApp Group Invitation Link</p>
+              <p style="margin:0;font-size:13px;word-break:break-all;color:#14532d;">
+                <a href="${safeWhatsappDisplay}" target="_blank" rel="noopener noreferrer" style="color:#15803d;font-weight:600;text-decoration:underline;">${safeWhatsappDisplay}</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      `
+      : '';
+
+    const html = `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f7f5;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+        <tr>
+          <td align="center">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+              <tr>
+                <td style="padding:22px 24px;background-color:#0A140F;border-bottom:3px solid #A3E635;">
+                  <p style="margin:0 0 6px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#A3E635;">Volunteer Registration Confirmed</p>
+                  <h2 style="margin:0;font-size:21px;line-height:1.3;font-weight:800;color:#ffffff;">${safeFormTitle}</h2>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:24px;">
+                  <p style="margin:0 0 12px 0;font-size:15px;color:#0f172a;">Hello <strong>${safeName}</strong>,</p>
+                  <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">${safeIntroHtml}</p>
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin:0 0 16px 0;">
+                    <tr>
+                      <td style="padding:14px 16px;">
+                        <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#64748b;">Volunteer Team / Category</p>
+                        <p style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">${safeCategory}</p>
+                      </td>
+                    </tr>
+                  </table>
+                  ${whatsappCtaBlock}
+                  <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 14px 0;" />
+                  <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">${safeFooterHtml}</p>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    `;
+
+    const text = [
+      `Hello ${registration.fullName},`,
+      '',
+      resolvedIntro,
+      '',
+      `Volunteer Form: ${form.title}`,
+      `Category: ${registration.category}`,
+      ...(safeWhatsappHref ? ['', `Join the WhatsApp Group: ${safeWhatsappHref}`] : []),
+      '',
+      settings.emailFooterText || '',
+    ]
+      .filter((line) => line !== undefined)
+      .join('\n');
+
+    return { subject, html, text };
+  }
+
+  async function dispatchVolunteerConfirmationEmail(params: {
+    form: ServerVolunteerForm;
+    registration: ServerVolunteerRegistration;
+    whatsappLink: string;
+    callerFirebaseIdToken?: string;
+  }): Promise<ServerVolunteerEmailLog> {
+    const { form, registration, whatsappLink, callerFirebaseIdToken } = params;
+    const { global: globalSettings, effective: ownerSettings } = getEffectiveVolunteerSettings(form.ownerId);
+    const { subject, html, text } = buildVolunteerConfirmationEmailContent({
+      form,
+      registration,
+      settings: ownerSettings,
+      whatsappLink,
+    });
+
+    const logId = `vlog-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date().toISOString();
+    const baseLog: ServerVolunteerEmailLog = {
+      id: logId,
+      registrationId: registration.id,
+      formId: form.id,
+      formTitle: form.title,
+      ownerId: form.ownerId,
+      recipientEmail: registration.email,
+      recipientName: registration.fullName,
+      category: registration.category,
+      subject,
+      whatsappLink,
+      status: 'SKIPPED',
+      timestamp: now,
+    };
+
+    const saveEmailLog = async (log: ServerVolunteerEmailLog): Promise<ServerVolunteerEmailLog> => {
+      serverStore.platformData.volunteerEmailLogs = serverStore.platformData.volunteerEmailLogs || {};
+      serverStore.platformData.volunteerEmailLogs[log.id] = log;
+      // Keep capped cleanly
+      const entries = Object.values(serverStore.platformData.volunteerEmailLogs);
+      if (entries.length > 2500) {
+        entries.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+        const trimmed: Record<string, ServerVolunteerEmailLog> = {};
+        for (const entry of entries.slice(0, 2000)) {
+          trimmed[entry.id] = entry;
+        }
+        serverStore.platformData.volunteerEmailLogs = trimmed;
+      }
+      serverStore.persistPlatformData();
+      await syncVolunteerDocToFirestore('volunteer_email_logs', log.id, log, callerFirebaseIdToken).catch(() => {});
+      return log;
+    };
+
+    // Resolve SMTP credentials: Form Owner SMTP first -> Platform Admin fallback SMTP (if enabled)
+    let smtpRecord = await getOwnerSmtpRecord(form.ownerId, callerFirebaseIdToken);
+    let provider: ServerVolunteerEmailLog['provider'] = 'owner_smtp';
+
+    const ownerPass = smtpRecord?.passEncrypted ? normalizeSmtpPassword(smtpRecord.host, decryptSecret(smtpRecord.passEncrypted)) : '';
+    const ownerReady = Boolean(smtpRecord && smtpRecord.enabled !== false && smtpRecord.user && ownerPass);
+
+    if (!ownerReady && globalSettings.allowPlatformEmailFallback) {
+      const adminRecord = form.ownerId !== 'admin-1' ? await getOwnerSmtpRecord('admin-1') : null;
+      const adminPass = adminRecord?.passEncrypted
+        ? normalizeSmtpPassword(adminRecord.host, decryptSecret(adminRecord.passEncrypted))
+        : '';
+      if (adminRecord && adminRecord.enabled !== false && adminRecord.user && adminPass) {
+        smtpRecord = adminRecord;
+        provider = 'platform_smtp';
+      }
+    }
+
+    const activePass = smtpRecord?.passEncrypted
+      ? normalizeSmtpPassword(smtpRecord.host, decryptSecret(smtpRecord.passEncrypted))
+      : '';
+
+    if (smtpRecord && smtpRecord.enabled !== false && smtpRecord.user && activePass) {
+      try {
+        const sendResult = await sendWithVerifiedOwnerSmtp(
+          {
+            host: smtpRecord.host || 'smtp.gmail.com',
+            port: Number(smtpRecord.port) || 587,
+            user: smtpRecord.user,
+            pass: activePass,
+            fromEmail: smtpRecord.fromEmail || smtpRecord.user,
+            fromName: ownerSettings.emailFromName || smtpRecord.fromName || 'Volunteer Coordination Team',
+          },
+          {
+            to: registration.email,
+            subject,
+            text,
+            html,
+            isTransactional: true,
+          }
+        );
+
+        return await saveEmailLog({
+          ...baseLog,
+          status: sendResult.success ? 'SENT' : 'FAILED',
+          provider,
+          messageId: sendResult.messageId,
+          errorMessage: sendResult.error,
+        });
+      } catch (err: any) {
+        return await saveEmailLog({
+          ...baseLog,
+          status: 'FAILED',
+          provider,
+          errorMessage: formatSmtpFailureMessage(err),
+        });
+      }
+    }
+
+    // Optional Resend fallback when configured on server and platform fallback is permitted
+    const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+    const resendFrom = (process.env.RESEND_FROM_EMAIL || process.env.SMTP_FROM_EMAIL || '').trim();
+    if (resendApiKey && resendFrom && globalSettings.allowPlatformEmailFallback) {
+      try {
+        const resend = new Resend(resendApiKey);
+        const fromHeader = `${ownerSettings.emailFromName || 'Volunteer Coordinator'} <${resendFrom}>`;
+        const resp: any = await resend.emails.send({
+          from: fromHeader,
+          to: [registration.email],
+          subject,
+          html,
+          text,
+        });
+        if (resp?.error) {
+          return await saveEmailLog({
+            ...baseLog,
+            status: 'FAILED',
+            provider: 'resend',
+            errorMessage: resp.error.message || 'Resend rejected volunteer email.',
+          });
+        }
+        return await saveEmailLog({
+          ...baseLog,
+          status: 'SENT',
+          provider: 'resend',
+          messageId: resp?.data?.id,
+        });
+      } catch (err: any) {
+        return await saveEmailLog({
+          ...baseLog,
+          status: 'FAILED',
+          provider: 'resend',
+          errorMessage: err?.message || 'Resend delivery failed.',
+        });
+      }
+    }
+
+    return await saveEmailLog({
+      ...baseLog,
+      status: 'SKIPPED',
+      errorMessage:
+        'No outgoing SMTP configuration found for this form owner or platform fallback. Configure Email / SMTP in Settings to deliver automatic confirmation emails.',
+    });
+  }
+
+  // Public Volunteer Form Fetch (/api/public/volunteer-forms/:slugOrId)
+  app.get('/api/public/volunteer-forms/:slugOrId', async (req, res) => {
+    const slugOrId = decodeURIComponent(String(req.params.slugOrId || '')).trim();
+    if (!slugOrId) {
+      return res.status(400).json({ success: false, error: 'Volunteer form slug or ID is required.' });
+    }
+
+    const caller = await verifyCaller(req);
+    const globalSettings = getGlobalVolunteerSettings();
+    if (globalSettings.productEnabled === false && !caller?.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Volunteer registration is currently paused platform-wide.',
+      });
+    }
+
+    let form = Object.values(serverStore.platformData.volunteerForms || {}).find(
+      (f) => f && (f.id === slugOrId || f.slug.toLowerCase() === slugOrId.toLowerCase())
+    );
+
+    if (!form) {
+      const { adminDb } = await getAdminServices();
+      if (adminDb) {
+        try {
+          const directSnap = await adminDb.collection('volunteer_forms').doc(slugOrId).get();
+          if (directSnap.exists) {
+            form = { ...(directSnap.data() as ServerVolunteerForm), id: directSnap.id };
+          } else {
+            const slugSnap = await adminDb
+              .collection('volunteer_forms')
+              .where('slug', '==', slugOrId.toLowerCase())
+              .limit(1)
+              .get();
+            if (!slugSnap.empty) {
+              form = { ...(slugSnap.docs[0].data() as ServerVolunteerForm), id: slugSnap.docs[0].id };
+            }
+          }
+        } catch {
+          // Starter Tier fallback below
+        }
+      }
+    }
+
+    if (!form) {
+      const restForm = await readPublicVolunteerFormViaRest(slugOrId);
+      if (restForm) form = restForm;
+    }
+
+    if (!form) {
+      return res.status(404).json({ success: false, error: 'Volunteer registration form not found.' });
+    }
+
+    if (form.ownerId !== 'admin-1' && serverStore.isUserTombstoned(form.ownerId, form.ownerEmail)) {
+      return res.status(404).json({ success: false, error: 'This volunteer registration form is no longer available.' });
+    }
+
+    const canPreviewUnpublished = Boolean(caller && (caller.isUniversalAdmin || caller.uid === form.ownerId));
+    if (form.status !== 'published' && !canPreviewUnpublished) {
+      return res.status(404).json({
+        success: false,
+        error:
+          form.status === 'closed'
+            ? 'Volunteer registration for this form is now closed.'
+            : 'This volunteer registration form is not currently published.',
+      });
+    }
+
+    return res.status(200).json({ success: true, form });
+  });
+
+  // Public Volunteer Submission (/api/public/volunteer-registrations)
+  app.post('/api/public/volunteer-registrations', adminRateLimit, async (req, res) => {
+    try {
+      const caller = await verifyCaller(req);
+      const termReason = (req as any)._terminatedReason;
+      if (!caller && termReason === 'deleted') {
+        clearPartitionedCookie(res, 'ef_user_session');
+        return res.status(403).json({
+          success: false,
+          accountDeleted: true,
+          code: 'auth/account-deleted',
+          error: ACCOUNT_NOT_FOUND_MESSAGE,
+        });
+      }
+
+      const globalSettings = getGlobalVolunteerSettings();
+      if (globalSettings.productEnabled === false && !caller?.isUniversalAdmin) {
+        return res.status(403).json({
+          success: false,
+          error: 'Volunteer registration is currently disabled by the platform administrator.',
+        });
+      }
+
+      const body = req.body || {};
+      const formId = String(body.formId || '').trim();
+      const fullName = String(body.fullName || '').trim().slice(0, 200);
+      const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
+      const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 64) : '';
+      const category = String(body.category || '').trim().slice(0, 120);
+      const answers = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
+
+      if (!formId || !VOLUNTEER_ID_RE.test(formId)) {
+        return res.status(400).json({ success: false, error: 'Valid volunteer form ID is required.' });
+      }
+      if (!fullName) {
+        return res.status(400).json({ success: false, error: 'Full name is required.' });
+      }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+      }
+      if (!category) {
+        return res.status(400).json({ success: false, error: 'Please select a volunteer category.' });
+      }
+
+      let form = serverStore.platformData.volunteerForms?.[formId];
+      if (!form) {
+        const { adminDb } = await getAdminServices();
+        if (adminDb) {
+          try {
+            const snap = await adminDb.collection('volunteer_forms').doc(formId).get();
+            if (snap.exists) {
+              form = { ...(snap.data() as ServerVolunteerForm), id: snap.id };
+            }
+          } catch {}
+        }
+      }
+      if (!form) {
+        const restForm = await readPublicVolunteerFormViaRest(formId);
+        if (restForm) form = restForm;
+      }
+
+      if (!form) {
+        return res.status(404).json({ success: false, error: 'Volunteer registration form not found.' });
+      }
+
+      if (form.ownerId !== 'admin-1' && serverStore.isUserTombstoned(form.ownerId, form.ownerEmail)) {
+        return res.status(410).json({ success: false, error: 'This volunteer form is no longer accepting submissions.' });
+      }
+
+      if (form.status !== 'published') {
+        return res.status(403).json({
+          success: false,
+          error:
+            form.status === 'closed'
+              ? 'This volunteer form is closed and no longer accepting submissions.'
+              : 'This volunteer form is not published yet.',
+        });
+      }
+
+      if (Array.isArray(form.categories) && form.categories.length > 0) {
+        const matchedCategory = form.categories.find((c) => c.toLowerCase() === category.toLowerCase());
+        if (!matchedCategory) {
+          return res.status(400).json({ success: false, error: 'Selected volunteer category is not active on this form.' });
+        }
+      }
+
+      for (const q of form.questions || []) {
+        if (!q || q.type === 'section_header' || !q.required) continue;
+        const val = answers[q.id];
+        const missing =
+          val === undefined ||
+          val === null ||
+          (typeof val === 'string' && !val.trim()) ||
+          (Array.isArray(val) && val.length === 0);
+        if (missing) {
+          return res.status(400).json({
+            success: false,
+            error: `Required field missing: ${String(q.title || 'Question')}`,
+          });
+        }
+      }
+
+      const safeWhatsappUrl = sanitizeVolunteerHttpUrl(form.whatsappLink);
+      const now = new Date().toISOString();
+      const rawId = typeof body.id === 'string' && VOLUNTEER_ID_RE.test(body.id) ? body.id : '';
+      const regId = rawId || `vreg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+      const registration: ServerVolunteerRegistration = {
+        id: regId,
+        formId: form.id,
+        formTitle: form.title,
+        formSlug: form.slug,
+        ownerId: form.ownerId,
+        ownerEmail: form.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
+        ownerName: form.ownerName || '',
+        fullName,
+        email,
+        phone,
+        category,
+        answers,
+        whatsappLinkShown: safeWhatsappUrl,
+        createdAt: now,
+      };
+
+      // Save strictly in the separate Volunteer Database
+      serverStore.platformData.volunteerRegistrations = serverStore.platformData.volunteerRegistrations || {};
+      serverStore.platformData.volunteerRegistrations[registration.id] = registration;
+
+      const updatedFormCount = Object.values(serverStore.platformData.volunteerRegistrations).filter(
+        (r) => r && r.formId === form!.id
+      ).length;
+      if (serverStore.platformData.volunteerForms?.[form.id]) {
+        serverStore.platformData.volunteerForms[form.id].registrationCount = updatedFormCount;
+      }
+      serverStore.persistPlatformData();
+
+      // Automatically send independent Volunteer Confirmation Email containing WhatsApp link
+      const emailLog = await dispatchVolunteerConfirmationEmail({
+        form,
+        registration,
+        whatsappLink: safeWhatsappUrl,
+        callerFirebaseIdToken: caller?.firebaseIdToken,
+      });
+
+      registration.confirmationEmailStatus = emailLog.status;
+      registration.confirmationEmailError = emailLog.errorMessage;
+      if (emailLog.status === 'SENT') {
+        registration.confirmationEmailSentAt = emailLog.timestamp;
+      }
+      serverStore.platformData.volunteerRegistrations[registration.id] = registration;
+      serverStore.persistPlatformData();
+
+      // Mirror registration & updated form count to Firestore when adminDb permits
+      await syncVolunteerDocToFirestore('volunteer_registrations', registration.id, registration).catch(() => {});
+      if (serverStore.platformData.volunteerForms?.[form.id]) {
+        await syncVolunteerDocToFirestore(
+          'volunteer_forms',
+          form.id,
+          { registrationCount: updatedFormCount },
+          caller?.firebaseIdToken
+        ).catch(() => {});
+      }
+
+      serverStore.recordActivity({
+        ownerId: form.ownerId,
+        actorUid: caller?.uid || undefined,
+        actorEmail: registration.email,
+        actorName: registration.fullName,
+        action: 'VOLUNTEER_REGISTERED',
+        category: 'volunteer',
+        targetId: registration.id,
+        details: `${registration.fullName} volunteered under "${registration.category}" for "${form.title}". Confirmation email: ${emailLog.status}.`,
+      });
+
+      return res.status(200).json({
+        success: true,
+        registration,
+        whatsappLink: safeWhatsappUrl,
+        emailDelivery: {
+          status: emailLog.status,
+          error: emailLog.errorMessage,
+          provider: emailLog.provider,
+        },
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Unable to complete volunteer registration.',
+      });
+    }
+  });
+
+  // Workspace / Universal Admin: List Volunteer Forms
+  app.get('/api/volunteers/forms', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const allForms = await readAllVolunteerCollectionDocs<ServerVolunteerForm>('volunteer_forms', caller.firebaseIdToken);
+    const allRegs = await readAllVolunteerCollectionDocs<ServerVolunteerRegistration>(
+      'volunteer_registrations',
+      caller.firebaseIdToken
+    );
+
+    const countByForm = new Map<string, number>();
+    for (const reg of allRegs) {
+      if (reg?.formId) {
+        countByForm.set(reg.formId, (countByForm.get(reg.formId) || 0) + 1);
+      }
+    }
+
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+    const callerEmailLower = (caller.email || '').trim().toLowerCase();
+
+    const scoped = allForms
+      .filter((f) => {
+        if (!f) return false;
+        if (caller.isUniversalAdmin) {
+          return requestedOwner ? f.ownerId === requestedOwner : true;
+        }
+        return (
+          f.ownerId === caller.uid ||
+          (caller.firebaseUid && f.ownerId === caller.firebaseUid) ||
+          (callerEmailLower && String(f.ownerEmail || '').toLowerCase() === callerEmailLower)
+        );
+      })
+      .map((f) => ({
+        ...f,
+        registrationCount: countByForm.get(f.id) ?? f.registrationCount ?? 0,
+      }))
+      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime());
+
+    return res.status(200).json({ success: true, forms: scoped });
+  });
+
+  // Workspace / Universal Admin: Create or Update Volunteer Form
+  app.post('/api/volunteers/forms', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const rawForm = req.body?.form || req.body;
+    if (!rawForm || typeof rawForm !== 'object') {
+      return res.status(400).json({ success: false, error: 'Valid volunteer form payload is required.' });
+    }
+
+    const title = String(rawForm.title || '').trim().slice(0, 300);
+    if (!title) {
+      return res.status(400).json({ success: false, error: 'Volunteer form title is required.' });
+    }
+
+    const rawId = typeof rawForm.id === 'string' && rawForm.id.trim() ? rawForm.id.trim() : '';
+    const formId =
+      rawId && VOLUNTEER_ID_RE.test(rawId)
+        ? rawId
+        : `vform-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+    const existing = serverStore.platformData.volunteerForms?.[formId];
+    if (existing && !caller.isUniversalAdmin && existing.ownerId !== caller.uid && existing.ownerId !== caller.firebaseUid) {
+      return res.status(403).json({ success: false, error: 'Cross-account volunteer form modification is forbidden.' });
+    }
+    if (!existing && !caller.isUniversalAdmin && rawForm.ownerId && rawForm.ownerId !== caller.uid && rawForm.ownerId !== caller.firebaseUid) {
+      return res.status(403).json({ success: false, error: 'Cannot create volunteer form under another account.' });
+    }
+
+    const globalSettings = getGlobalVolunteerSettings();
+    const rawStatus = String(rawForm.status || 'draft').trim();
+    const status: ServerVolunteerForm['status'] =
+      rawStatus === 'published' || rawStatus === 'closed' ? rawStatus : 'draft';
+
+    const whatsappLink = sanitizeVolunteerHttpUrl(rawForm.whatsappLink || '');
+    if (status === 'published' && globalSettings.requireWhatsappLinkOnPublish !== false && !whatsappLink) {
+      return res.status(400).json({
+        success: false,
+        error: 'A valid WhatsApp group invitation URL (https://...) is required before publishing.',
+      });
+    }
+    if (rawForm.whatsappLink && String(rawForm.whatsappLink).trim() && !whatsappLink) {
+      return res.status(400).json({
+        success: false,
+        error: 'WhatsApp group invitation link must begin with https:// or http://.',
+      });
+    }
+
+    const categories = sanitizeCategories(rawForm.categories, globalSettings.defaultCategories);
+    let slug = sanitizeVolunteerSlug(rawForm.slug || title, 'volunteer');
+    const slugConflict = Object.values(serverStore.platformData.volunteerForms || {}).find(
+      (f) => f && f.id !== formId && f.slug.toLowerCase() === slug.toLowerCase()
+    );
+    if (slugConflict) {
+      slug = `${slug}-${crypto.randomBytes(2).toString('hex')}`;
+    }
+
+    const resolvedOwnerId = caller.isUniversalAdmin
+      ? String(existing?.ownerId || rawForm.ownerId || 'admin-1').trim()
+      : caller.uid;
+    const ownerUserRecord = serverStore.platformData.users[resolvedOwnerId];
+    const resolvedOwnerEmail = caller.isUniversalAdmin
+      ? String(existing?.ownerEmail || rawForm.ownerEmail || ownerUserRecord?.email || UNIVERSAL_ADMIN_EMAIL)
+          .trim()
+          .toLowerCase()
+      : caller.email;
+    const resolvedOwnerName =
+      existing?.ownerName ||
+      rawForm.ownerName ||
+      ownerUserRecord?.displayName ||
+      resolvedOwnerEmail.split('@')[0];
+
+    const questions = Array.isArray(rawForm.questions) ? rawForm.questions.slice(0, 100) : existing?.questions || [];
+    const now = new Date().toISOString();
+
+    const savedForm: ServerVolunteerForm = {
+      id: formId,
+      slug,
+      title,
+      description: String(rawForm.description || '').trim().slice(0, 5000),
+      status,
+      categories,
+      whatsappLink,
+      confirmationEmailSubject:
+        typeof rawForm.confirmationEmailSubject === 'string'
+          ? rawForm.confirmationEmailSubject.trim().slice(0, 240)
+          : existing?.confirmationEmailSubject || '',
+      confirmationMessage:
+        typeof rawForm.confirmationMessage === 'string'
+          ? rawForm.confirmationMessage.trim().slice(0, 2000)
+          : existing?.confirmationMessage || '',
+      questions,
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
+      ownerName: resolvedOwnerName,
+      registrationCount:
+        existing?.registrationCount ??
+        Object.values(serverStore.platformData.volunteerRegistrations || {}).filter((r) => r?.formId === formId).length,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+
+    serverStore.platformData.volunteerForms = serverStore.platformData.volunteerForms || {};
+    serverStore.platformData.volunteerForms[savedForm.id] = savedForm;
+    serverStore.persistPlatformData();
+
+    await syncVolunteerDocToFirestore('volunteer_forms', savedForm.id, savedForm, caller.firebaseIdToken).catch(() => {});
+
+    serverStore.recordActivity({
+      ownerId: savedForm.ownerId,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: existing ? 'VOLUNTEER_FORM_UPDATED' : 'VOLUNTEER_FORM_CREATED',
+      category: 'volunteer',
+      targetId: savedForm.id,
+      details: `${existing ? 'Updated' : 'Created'} volunteer registration form "${savedForm.title}" (/v/${savedForm.slug}, ${savedForm.status}).`,
+    });
+
+    return res.status(200).json({ success: true, form: savedForm });
+  });
+
+  // Workspace / Universal Admin: Delete Volunteer Form
+  app.delete('/api/volunteers/forms/:formId', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const { formId } = req.params;
+    if (!VOLUNTEER_ID_RE.test(formId)) {
+      return res.status(400).json({ success: false, error: 'Invalid volunteer form ID.' });
+    }
+
+    let existing = serverStore.platformData.volunteerForms?.[formId];
+    if (!existing) {
+      const { adminDb } = await getAdminServices();
+      if (adminDb) {
+        try {
+          const snap = await adminDb.collection('volunteer_forms').doc(formId).get();
+          if (snap.exists) existing = { ...(snap.data() as ServerVolunteerForm), id: snap.id };
+        } catch {}
+      }
+    }
+
+    if (
+      existing &&
+      !caller.isUniversalAdmin &&
+      existing.ownerId !== caller.uid &&
+      existing.ownerId !== caller.firebaseUid
+    ) {
+      return res.status(403).json({ success: false, error: 'Cross-account volunteer form deletion is forbidden.' });
+    }
+
+    const deleteRegistrations = req.query.deleteRegistrations !== 'false';
+    const deletedRegIds: string[] = [];
+
+    if (serverStore.platformData.volunteerForms?.[formId]) {
+      delete serverStore.platformData.volunteerForms[formId];
+    }
+
+    if (deleteRegistrations && serverStore.platformData.volunteerRegistrations) {
+      for (const [regId, reg] of Object.entries(serverStore.platformData.volunteerRegistrations)) {
+        if (reg && reg.formId === formId) {
+          delete serverStore.platformData.volunteerRegistrations[regId];
+          deletedRegIds.push(regId);
+        }
+      }
+    }
+    serverStore.persistPlatformData();
+
+    await deleteVolunteerDocFromFirestore('volunteer_forms', formId, caller.firebaseIdToken).catch(() => {});
+    for (const regId of deletedRegIds) {
+      await deleteVolunteerDocFromFirestore('volunteer_registrations', regId, caller.firebaseIdToken).catch(() => {});
+    }
+
+    serverStore.recordActivity({
+      ownerId: existing?.ownerId || caller.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: 'VOLUNTEER_FORM_DELETED',
+      category: 'volunteer',
+      targetId: formId,
+      details: `Deleted volunteer form "${existing?.title || formId}" and ${deletedRegIds.length} registration(s).`,
+    });
+
+    return res.status(200).json({ success: true, formId, deletedRegistrationsCount: deletedRegIds.length });
+  });
+
+  // Workspace / Universal Admin: List & Filter Volunteer Registrations
+  app.get('/api/volunteers/registrations', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const allRegs = await readAllVolunteerCollectionDocs<ServerVolunteerRegistration>(
+      'volunteer_registrations',
+      caller.firebaseIdToken
+    );
+
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+    const requestedFormId = typeof req.query.formId === 'string' ? req.query.formId.trim() : '';
+    const requestedCategory = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom.trim() : '';
+    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
+    const textQuery = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const callerEmailLower = (caller.email || '').trim().toLowerCase();
+
+    const dateFromTs = dateFrom ? new Date(dateFrom).getTime() : NaN;
+    const dateToTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : NaN;
+
+    const filtered = allRegs
+      .filter((r) => {
+        if (!r) return false;
+        if (caller.isUniversalAdmin) {
+          if (requestedOwner && r.ownerId !== requestedOwner) return false;
+        } else {
+          const isMine =
+            r.ownerId === caller.uid ||
+            (caller.firebaseUid && r.ownerId === caller.firebaseUid) ||
+            (callerEmailLower && String(r.ownerEmail || '').toLowerCase() === callerEmailLower);
+          if (!isMine) return false;
+        }
+        if (requestedFormId && r.formId !== requestedFormId) return false;
+        if (requestedCategory && String(r.category || '').toLowerCase() !== requestedCategory) return false;
+
+        if (Number.isFinite(dateFromTs) || Number.isFinite(dateToTs)) {
+          const createdTs = new Date(r.createdAt || 0).getTime();
+          if (Number.isFinite(dateFromTs) && createdTs < dateFromTs) return false;
+          if (Number.isFinite(dateToTs) && createdTs > dateToTs) return false;
+        }
+
+        if (textQuery) {
+          const hay = [
+            r.fullName,
+            r.email,
+            r.phone,
+            r.category,
+            r.formTitle,
+            r.ownerEmail,
+            r.ownerName,
+            JSON.stringify(r.answers || {}),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(textQuery)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    return res.status(200).json({ success: true, registrations: filtered });
+  });
+
+  // Workspace / Universal Admin: Delete Individual Volunteer Registration
+  app.delete('/api/volunteers/registrations/:registrationId', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const { registrationId } = req.params;
+    if (!VOLUNTEER_ID_RE.test(registrationId)) {
+      return res.status(400).json({ success: false, error: 'Invalid volunteer registration ID.' });
+    }
+
+    const existing = serverStore.platformData.volunteerRegistrations?.[registrationId];
+    if (
+      existing &&
+      !caller.isUniversalAdmin &&
+      existing.ownerId !== caller.uid &&
+      existing.ownerId !== caller.firebaseUid
+    ) {
+      return res.status(403).json({ success: false, error: 'Cross-account volunteer deletion is forbidden.' });
+    }
+
+    if (existing) {
+      delete serverStore.platformData.volunteerRegistrations![registrationId];
+      if (existing.formId && serverStore.platformData.volunteerForms?.[existing.formId]) {
+        const remaining = Object.values(serverStore.platformData.volunteerRegistrations || {}).filter(
+          (r) => r && r.formId === existing.formId
+        ).length;
+        serverStore.platformData.volunteerForms[existing.formId].registrationCount = remaining;
+      }
+      serverStore.persistPlatformData();
+    }
+
+    await deleteVolunteerDocFromFirestore('volunteer_registrations', registrationId, caller.firebaseIdToken).catch(() => {});
+
+    serverStore.recordActivity({
+      ownerId: existing?.ownerId || caller.uid,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: 'VOLUNTEER_REGISTRATION_DELETED',
+      category: 'volunteer',
+      targetId: registrationId,
+      details: `Removed volunteer record${existing?.fullName ? ` for ${existing.fullName}` : ''}.`,
+    });
+
+    return res.status(200).json({ success: true, registrationId });
+  });
+
+  // Workspace / Universal Admin: Volunteer Product Settings
+  app.get('/api/volunteers/settings', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const requestedScope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+
+    if (requestedOwner && !caller.isUniversalAdmin && requestedOwner !== caller.uid) {
+      return res.status(403).json({ success: false, error: 'Cross-account volunteer settings access is forbidden.' });
+    }
+
+    const targetId =
+      requestedScope === 'global' || (caller.isUniversalAdmin && !requestedOwner)
+        ? 'global'
+        : caller.isUniversalAdmin && requestedOwner
+        ? requestedOwner
+        : caller.uid;
+
+    const bundle = getEffectiveVolunteerSettings(targetId);
+    return res.status(200).json({
+      success: true,
+      globalSettings: bundle.global,
+      settings: bundle.owner,
+    });
+  });
+
+  app.post('/api/volunteers/settings', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const input = req.body?.settings || req.body || {};
+    const requestedScope = String(input.scope || input.id || input.ownerId || '').trim();
+    const isGlobalSave = requestedScope === 'global' || (caller.isUniversalAdmin && !requestedScope);
+
+    if (isGlobalSave && !caller.isUniversalAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only Universal Admin can modify platform-wide Volunteer Product settings.',
+      });
+    }
+
+    const targetId = isGlobalSave
+      ? 'global'
+      : caller.isUniversalAdmin && requestedScope
+      ? requestedScope
+      : caller.uid;
+
+    if (!VOLUNTEER_ID_RE.test(targetId)) {
+      return res.status(400).json({ success: false, error: 'Invalid settings owner ID.' });
+    }
+
+    const prev = serverStore.platformData.volunteerSettings?.[targetId] || buildDefaultVolunteerSettings(targetId);
+    const now = new Date().toISOString();
+
+    const updated: ServerVolunteerSettings = {
+      id: targetId,
+      ownerId: targetId,
+      productEnabled: isGlobalSave && typeof input.productEnabled === 'boolean' ? input.productEnabled : prev.productEnabled,
+      defaultCategories: sanitizeCategories(input.defaultCategories, prev.defaultCategories),
+      requireWhatsappLinkOnPublish:
+        isGlobalSave && typeof input.requireWhatsappLinkOnPublish === 'boolean'
+          ? input.requireWhatsappLinkOnPublish
+          : prev.requireWhatsappLinkOnPublish,
+      allowPlatformEmailFallback:
+        isGlobalSave && typeof input.allowPlatformEmailFallback === 'boolean'
+          ? input.allowPlatformEmailFallback
+          : prev.allowPlatformEmailFallback,
+      emailFromName:
+        typeof input.emailFromName === 'string' && input.emailFromName.trim()
+          ? input.emailFromName.trim().slice(0, 160)
+          : prev.emailFromName,
+      emailSubjectTemplate:
+        typeof input.emailSubjectTemplate === 'string' && input.emailSubjectTemplate.trim()
+          ? input.emailSubjectTemplate.trim().slice(0, 300)
+          : prev.emailSubjectTemplate,
+      emailIntroTemplate:
+        typeof input.emailIntroTemplate === 'string' && input.emailIntroTemplate.trim()
+          ? input.emailIntroTemplate.trim().slice(0, 2000)
+          : prev.emailIntroTemplate,
+      emailFooterText:
+        typeof input.emailFooterText === 'string'
+          ? input.emailFooterText.trim().slice(0, 400)
+          : prev.emailFooterText,
+      updatedAt: now,
+      updatedBy: caller.email || caller.uid,
+    };
+
+    serverStore.platformData.volunteerSettings = serverStore.platformData.volunteerSettings || {};
+    serverStore.platformData.volunteerSettings[targetId] = updated;
+    serverStore.persistPlatformData();
+
+    await syncVolunteerDocToFirestore('volunteer_settings', targetId, updated, caller.firebaseIdToken).catch(() => {});
+
+    serverStore.recordActivity({
+      ownerId: targetId === 'global' ? 'admin-1' : targetId,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorName: caller.email,
+      action: targetId === 'global' ? 'VOLUNTEER_PLATFORM_SETTINGS_UPDATED' : 'VOLUNTEER_SETTINGS_UPDATED',
+      category: 'volunteer',
+      targetId,
+      details: `${targetId === 'global' ? 'Platform-wide' : 'Workspace'} Volunteer Registration settings updated.`,
+    });
+
+    return res.status(200).json({ success: true, settings: updated });
+  });
+
+  // Workspace / Universal Admin: Volunteer Email Logs
+  app.get('/api/volunteers/email-logs', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+    const allLogs = await readAllVolunteerCollectionDocs<ServerVolunteerEmailLog>(
+      'volunteer_email_logs',
+      caller.firebaseIdToken
+    );
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+    const filtered = allLogs
+      .filter((l) => {
+        if (!l) return false;
+        if (caller.isUniversalAdmin) {
+          return requestedOwner ? l.ownerId === requestedOwner : true;
+        }
+        return l.ownerId === caller.uid || (caller.firebaseUid && l.ownerId === caller.firebaseUid);
+      })
+      .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+    return res.status(200).json({ success: true, logs: filtered });
   });
 
   // Always return JSON for unmatched /api/* endpoints instead of HTML/text fallback

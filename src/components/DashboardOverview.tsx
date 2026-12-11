@@ -18,6 +18,7 @@ import {
   Zap,
   Percent,
   Check,
+  HeartHandshake,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { OwnerDatabaseAuthCard } from './OwnerDatabaseAuthCard';
@@ -157,6 +158,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               >
                 <QrCode className="w-4 h-4 text-[#C0FD02]" />
                 <span>Check-in Desk</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigateTab('volunteers')}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] rounded-full text-xs sm:text-sm font-bold border border-white/15 transition active:scale-95 cursor-pointer whitespace-nowrap"
+              >
+                <HeartHandshake className="w-4 h-4 text-[#C0FD02]" />
+                <span>Volunteers</span>
               </button>
             </div>
           </div>

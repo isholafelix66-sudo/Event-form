@@ -224,7 +224,7 @@ export interface ActivityLogEntry {
   actorEmail?: string;
   actorName?: string;
   action: string;
-  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support';
+  category: 'auth' | 'form' | 'registration' | 'checkin' | 'email' | 'security' | 'support' | 'volunteer';
   details: string;
   authProvider?: string;
   targetId?: string;
@@ -235,7 +235,7 @@ export interface WebsiteVisitEntry {
   id: string;
   sessionId: string;
   path: string;
-  routeType: 'home' | 'auth' | 'public_form' | 'portal' | 'helpdesk' | 'dashboard' | 'admin';
+  routeType: 'home' | 'auth' | 'public_form' | 'volunteer_form' | 'portal' | 'helpdesk' | 'dashboard' | 'admin';
   eventSlug?: string;
   visitorType: 'guest' | 'authenticated';
   userUid?: string;
@@ -382,3 +382,84 @@ export interface NotificationReadRecord {
   userId: string;
   readAt: string;
 }
+
+// =========================================================================
+// INDEPENDENT VOLUNTEER REGISTRATION PRODUCT TYPES
+// Strictly separated from Event Forms, Attendees, Tickets, Passes & QR codes.
+// No approval workflow or pending/approved/rejected statuses.
+// =========================================================================
+
+export type VolunteerFormStatus = 'draft' | 'published' | 'closed';
+
+export interface VolunteerForm {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  status: VolunteerFormStatus;
+  categories: string[];
+  whatsappLink: string;
+  confirmationEmailSubject?: string;
+  confirmationMessage?: string;
+  questions: Question[];
+  ownerId: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  registrationCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VolunteerRegistration {
+  id: string;
+  formId: string;
+  formTitle: string;
+  formSlug: string;
+  ownerId: string;
+  ownerEmail?: string;
+  ownerName?: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  category: string;
+  answers: Record<string, any>;
+  whatsappLinkShown?: string;
+  confirmationEmailStatus?: 'SENT' | 'FAILED' | 'SKIPPED';
+  confirmationEmailError?: string;
+  confirmationEmailSentAt?: string;
+  createdAt: string;
+}
+
+export interface VolunteerProductSettings {
+  id: string;
+  ownerId: string;
+  productEnabled: boolean;
+  defaultCategories: string[];
+  requireWhatsappLinkOnPublish: boolean;
+  allowPlatformEmailFallback: boolean;
+  emailFromName: string;
+  emailSubjectTemplate: string;
+  emailIntroTemplate: string;
+  emailFooterText: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface VolunteerEmailLog {
+  id: string;
+  registrationId: string;
+  formId: string;
+  formTitle: string;
+  ownerId: string;
+  recipientEmail: string;
+  recipientName: string;
+  category: string;
+  subject: string;
+  whatsappLink: string;
+  status: 'SENT' | 'FAILED' | 'SKIPPED';
+  provider?: 'owner_smtp' | 'platform_smtp' | 'resend';
+  messageId?: string;
+  errorMessage?: string;
+  timestamp: string;
+}
+

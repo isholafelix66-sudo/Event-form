@@ -72,6 +72,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/forms/$(formId)).data.status == 'published';
     }
 
+    function matchesParentVolunteerFormOwner(formId, ownerId) {
+      return exists(/databases/$(database)/documents/volunteer_forms/$(formId))
+        && 'ownerId' in get(/databases/$(database)/documents/volunteer_forms/$(formId)).data
+        && get(/databases/$(database)/documents/volunteer_forms/$(formId)).data.ownerId == ownerId;
+    }
+
+    function isParentVolunteerFormPublished(formId) {
+      return exists(/databases/$(database)/documents/volunteer_forms/$(formId))
+        && get(/databases/$(database)/documents/volunteer_forms/$(formId)).data.status == 'published';
+    }
+
     function isOptStr(data, key, maxLen) {
       return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -418,6 +429,106 @@ service cloud.firestore {
         && isValidId(data.notificationId)
         && isValidId(data.userId)
         && data.readAt is string && data.readAt.size() <= 64;
+    }
+
+    function isValidVolunteerForm(data) {
+      return data.keys().hasAll(['id', 'slug', 'title', 'status', 'categories', 'whatsappLink', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'slug', 'title', 'description', 'status', 'categories', 'whatsappLink',
+          'confirmationEmailSubject', 'confirmationMessage', 'questions',
+          'ownerId', 'ownerEmail', 'ownerName', 'registrationCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && isOptStr(data, 'description', 5000)
+        && data.status in ['draft', 'published', 'closed']
+        && data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 40
+        && data.whatsappLink is string && data.whatsappLink.size() <= 600
+        && isOptStr(data, 'confirmationEmailSubject', 240)
+        && isOptStr(data, 'confirmationMessage', 2000)
+        && (!('questions' in data) || data.questions == null || (data.questions is list && data.questions.size() <= 100))
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && isOptStr(data, 'ownerName', 160)
+        && isOptNum(data, 'registrationCount')
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidVolunteerRegistration(data) {
+      return data.keys().hasAll(['id', 'formId', 'ownerId', 'fullName', 'email', 'category', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'formId', 'formTitle', 'formSlug', 'ownerId', 'ownerEmail', 'ownerName',
+          'fullName', 'email', 'phone', 'category', 'answers', 'whatsappLinkShown',
+          'confirmationEmailStatus', 'confirmationEmailError', 'confirmationEmailSentAt', 'createdAt'
+        ])
+        && !('status' in data)
+        && !('checkedIn' in data)
+        && !('reference' in data)
+        && isValidId(data.id)
+        && isValidId(data.formId)
+        && isOptStr(data, 'formTitle', 300)
+        && isOptStr(data, 'formSlug', 128)
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && isOptStr(data, 'ownerName', 160)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isOptStr(data, 'phone', 64)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 120
+        && (!('answers' in data) || data.answers == null || data.answers is map)
+        && isOptStr(data, 'whatsappLinkShown', 600)
+        && (!('confirmationEmailStatus' in data) || data.confirmationEmailStatus == null || data.confirmationEmailStatus in ['SENT', 'FAILED', 'SKIPPED'])
+        && isOptStr(data, 'confirmationEmailError', 1000)
+        && isOptStr(data, 'confirmationEmailSentAt', 64)
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidVolunteerProductSettings(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'productEnabled', 'defaultCategories', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'productEnabled', 'defaultCategories',
+          'requireWhatsappLinkOnPublish', 'allowPlatformEmailFallback',
+          'emailFromName', 'emailSubjectTemplate', 'emailIntroTemplate', 'emailFooterText',
+          'updatedAt', 'updatedBy'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.productEnabled is bool
+        && data.defaultCategories is list && data.defaultCategories.size() <= 40
+        && isOptBool(data, 'requireWhatsappLinkOnPublish')
+        && isOptBool(data, 'allowPlatformEmailFallback')
+        && isOptStr(data, 'emailFromName', 160)
+        && isOptStr(data, 'emailSubjectTemplate', 300)
+        && isOptStr(data, 'emailIntroTemplate', 2000)
+        && isOptStr(data, 'emailFooterText', 400)
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && isOptStr(data, 'updatedBy', 160);
+    }
+
+    function isValidVolunteerEmailLog(data) {
+      return data.keys().hasAll(['id', 'registrationId', 'formId', 'ownerId', 'recipientEmail', 'status', 'timestamp'])
+        && data.keys().hasOnly([
+          'id', 'registrationId', 'formId', 'formTitle', 'ownerId',
+          'recipientEmail', 'recipientName', 'category', 'subject', 'whatsappLink',
+          'status', 'provider', 'messageId', 'errorMessage', 'timestamp'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.registrationId)
+        && isValidId(data.formId)
+        && isOptStr(data, 'formTitle', 300)
+        && isValidId(data.ownerId)
+        && data.recipientEmail is string && data.recipientEmail.size() >= 3 && data.recipientEmail.size() <= 254
+        && isOptStr(data, 'recipientName', 200)
+        && isOptStr(data, 'category', 120)
+        && isOptStr(data, 'subject', 300)
+        && isOptStr(data, 'whatsappLink', 600)
+        && data.status in ['SENT', 'FAILED', 'SKIPPED']
+        && (!('provider' in data) || data.provider == null || data.provider in ['owner_smtp', 'platform_smtp', 'resend'])
+        && isOptStr(data, 'messageId', 256)
+        && isOptStr(data, 'errorMessage', 1000)
+        && data.timestamp is string && data.timestamp.size() <= 64;
     }
 
     // =====================================================================
@@ -916,6 +1027,134 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(notificationId) && isUniversalAdmin();
+    }
+
+    // =====================================================================
+    // INDEPENDENT VOLUNTEER REGISTRATION PRODUCT COLLECTIONS
+    // =====================================================================
+
+    match /volunteer_forms/{formId} {
+      allow get: if isValidId(formId)
+        && (existing().status == 'published' || isOwner(existing()) || isUniversalAdmin());
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || isUniversalAdmin();
+      allow create: if isValidId(formId)
+        && isSignedIn()
+        && isValidVolunteerForm(incoming())
+        && incoming().id == formId
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(formId)
+        && isSignedIn()
+        && isValidVolunteerForm(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'title', 'description', 'status', 'categories', 'whatsappLink',
+              'confirmationEmailSubject', 'confirmationMessage', 'questions',
+              'ownerEmail', 'ownerName', 'registrationCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(formId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /volunteer_registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && (isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(registrationId)
+        && isValidVolunteerRegistration(incoming())
+        && incoming().id == registrationId
+        && (
+          isUniversalAdmin()
+          || (
+            matchesParentVolunteerFormOwner(incoming().formId, incoming().ownerId)
+            && isParentVolunteerFormPublished(incoming().formId)
+          )
+        );
+      allow update: if isValidId(registrationId)
+        && isSignedIn()
+        && isValidVolunteerRegistration(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().formId == existing().formId
+            && incoming().id == existing().id
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'email', 'phone', 'category', 'answers',
+              'confirmationEmailStatus', 'confirmationEmailError', 'confirmationEmailSentAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(registrationId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /volunteer_settings/{settingId} {
+      allow get: if isValidId(settingId)
+        && (
+          settingId == 'global'
+          || (isSignedIn() && (settingId == request.auth.uid || isUniversalAdmin()))
+        );
+      allow list: if isUniversalAdmin();
+      allow create: if isValidId(settingId)
+        && isSignedIn()
+        && isValidVolunteerProductSettings(incoming())
+        && incoming().id == settingId
+        && (
+          isUniversalAdmin()
+          || (
+            settingId == request.auth.uid
+            && settingId != 'global'
+            && incoming().ownerId == request.auth.uid
+            && isNotSuspended()
+          )
+        );
+      allow update: if isValidId(settingId)
+        && isSignedIn()
+        && isValidVolunteerProductSettings(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && (
+          isUniversalAdmin()
+          || (
+            settingId == request.auth.uid
+            && settingId != 'global'
+            && isNotSuspended()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'defaultCategories', 'emailFromName', 'emailSubjectTemplate',
+              'emailIntroTemplate', 'emailFooterText', 'updatedAt', 'updatedBy'
+            ])
+          )
+        );
+      allow delete: if isValidId(settingId) && isUniversalAdmin();
+    }
+
+    match /volunteer_email_logs/{logId} {
+      allow get: if isValidId(logId) && (isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidVolunteerEmailLog(incoming())
+        && incoming().id == logId
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(logId) && isUniversalAdmin() && isValidVolunteerEmailLog(incoming());
+      allow delete: if isValidId(logId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }
   }
 }

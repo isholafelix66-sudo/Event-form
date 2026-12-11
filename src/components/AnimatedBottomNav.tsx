@@ -10,6 +10,7 @@ import {
   UserCheck,
   Users,
   Layers,
+  HeartHandshake,
 } from 'lucide-react';
 
 export interface NavTabItem {
@@ -53,6 +54,7 @@ export const AnimatedBottomNav: React.FC<AnimatedBottomNavProps> = ({
     items = [
       { id: 'overview', label: 'Dashboard', icon: Home },
       { id: 'forms', label: 'Events', icon: CalendarDays },
+      { id: 'volunteers', label: 'Volunteers', icon: HeartHandshake },
       { id: 'responses', label: 'Analytics', icon: BarChart3 },
       { id: 'checkin', label: 'Check-In', icon: QrCode },
       { id: 'support', label: 'Support', icon: Headphones },

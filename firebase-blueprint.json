@@ -319,6 +319,98 @@
       },
       "required": ["uid", "deletedAt", "deletionSource"]
     },
+    "VolunteerForm": {
+      "title": "VolunteerForm",
+      "description": "Independent volunteer registration form with categories and a dedicated WhatsApp group invitation link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "slug": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["draft", "published", "closed"] },
+        "categories": { "type": "array" },
+        "whatsappLink": { "type": "string", "maxLength": 600 },
+        "confirmationEmailSubject": { "type": "string", "maxLength": 240 },
+        "confirmationMessage": { "type": "string", "maxLength": 2000 },
+        "questions": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "ownerName": { "type": "string", "maxLength": 160 },
+        "registrationCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "slug", "title", "status", "categories", "whatsappLink", "ownerId", "createdAt", "updatedAt"]
+    },
+    "VolunteerRegistration": {
+      "title": "VolunteerRegistration",
+      "description": "Independent volunteer submission stored separately from event attendees with no approval status or tickets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "formId": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 300 },
+        "formSlug": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "ownerName": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 120 },
+        "answers": { "type": "object" },
+        "whatsappLinkShown": { "type": "string", "maxLength": 600 },
+        "confirmationEmailStatus": { "type": "string", "enum": ["SENT", "FAILED", "SKIPPED"] },
+        "confirmationEmailError": { "type": "string", "maxLength": 1000 },
+        "confirmationEmailSentAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "formId", "ownerId", "fullName", "email", "category", "createdAt"]
+    },
+    "VolunteerProductSettings": {
+      "title": "VolunteerProductSettings",
+      "description": "Platform-wide and owner-scoped Volunteer Registration product configuration and confirmation email template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "productEnabled": { "type": "boolean" },
+        "defaultCategories": { "type": "array" },
+        "requireWhatsappLinkOnPublish": { "type": "boolean" },
+        "allowPlatformEmailFallback": { "type": "boolean" },
+        "emailFromName": { "type": "string", "maxLength": 160 },
+        "emailSubjectTemplate": { "type": "string", "maxLength": 300 },
+        "emailIntroTemplate": { "type": "string", "maxLength": 2000 },
+        "emailFooterText": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "ownerId", "productEnabled", "defaultCategories", "updatedAt"]
+    },
+    "VolunteerEmailLog": {
+      "title": "VolunteerEmailLog",
+      "description": "Independent audit log for automated volunteer confirmation emails containing WhatsApp invite links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "registrationId": { "type": "string", "maxLength": 128 },
+        "formId": { "type": "string", "maxLength": 128 },
+        "formTitle": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "recipientName": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 300 },
+        "whatsappLink": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["SENT", "FAILED", "SKIPPED"] },
+        "provider": { "type": "string", "enum": ["owner_smtp", "platform_smtp", "resend"] },
+        "messageId": { "type": "string", "maxLength": 256 },
+        "errorMessage": { "type": "string", "maxLength": 1000 },
+        "timestamp": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "registrationId", "formId", "ownerId", "recipientEmail", "status", "timestamp"]
+    },
     "HealthCheck": {
       "title": "HealthCheck",
       "description": "Connectivity verification document.",
@@ -396,6 +488,22 @@
     "/global_notifications/{notificationId}": {
       "schema": { "$ref": "GlobalNotification" },
       "description": "Global platform notifications created and published by the Universal Administrator."
+    },
+    "/volunteer_forms/{formId}": {
+      "schema": { "$ref": "VolunteerForm" },
+      "description": "Independent volunteer registration forms completely separated from event forms."
+    },
+    "/volunteer_registrations/{registrationId}": {
+      "schema": { "$ref": "VolunteerRegistration" },
+      "description": "Independent volunteer registration records isolated to form owner and Universal Admin."
+    },
+    "/volunteer_settings/{settingId}": {
+      "schema": { "$ref": "VolunteerProductSettings" },
+      "description": "Platform-wide and per-owner settings for the Volunteer Registration product."
+    },
+    "/volunteer_email_logs/{logId}": {
+      "schema": { "$ref": "VolunteerEmailLog" },
+      "description": "Owner-isolated audit logs for automated volunteer confirmation emails."
     },
     "/test/{docId}": {
       "schema": { "$ref": "HealthCheck" },
