@@ -1142,15 +1142,11 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                     className="bg-[#0F1B15] rounded-3xl border border-white/10 hover:border-[#C0FD02]/35 overflow-hidden flex flex-col justify-between transition"
                   >
                     {form.headerImage && (
-                      <div className="w-full h-28 bg-black/40 overflow-hidden border-b border-white/10">
+                      <div className="w-full h-28 overflow-hidden border-b border-white/10">
                         <img
                           src={form.headerImage}
                           alt={form.title}
                           className="w-full h-full object-cover"
-                          onError={(e) => {
-                            const parent = (e.currentTarget as HTMLElement).parentElement;
-                            if (parent) parent.style.display = 'none';
-                          }}
                         />
                       </div>
                     )}

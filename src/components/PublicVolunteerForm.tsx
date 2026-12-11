@@ -26,7 +26,6 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
   const [loading, setLoading] = useState<boolean>(
     () => !dbService.getCachedPublicVolunteerForm(slugOrId)
   );
-  const [headerImgFailed, setHeaderImgFailed] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -52,7 +51,6 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
     setLoading(!cached);
     setLoadError(null);
     setSubmittedResult(null);
-    setHeaderImgFailed(false);
     if (cached && Array.isArray(cached.categories) && cached.categories.length > 0) {
       setCategory(cached.categories[0]);
     }
@@ -67,7 +65,6 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
           return;
         }
         setForm(fetched);
-        setHeaderImgFailed(false);
         const cats = Array.isArray(fetched.categories) ? fetched.categories : [];
         if (cats.length > 0) {
           setCategory((prev) => prev || cats[0]);
@@ -510,14 +507,14 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
     <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-8 sm:py-12 px-4 sm:px-6 flex flex-col justify-between">
       <div className="max-w-2xl mx-auto w-full space-y-6">
         <div className="bg-[#0F1B15] border border-white/10 rounded-[28px] overflow-hidden shadow-2xl">
-          {form.headerImage && !headerImgFailed && (
-            <div className="w-full h-48 sm:h-64 bg-black/40 overflow-hidden relative border-b border-white/10">
+          {form.headerImage && (
+            <div className="w-full h-48 sm:h-64 overflow-hidden relative border-b border-white/10">
               <img
                 src={form.headerImage}
                 alt={form.title}
                 className="w-full h-full object-cover"
-                onError={() => setHeaderImgFailed(true)}
               />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
             </div>
           )}
           <div className="p-6 sm:p-8 space-y-4">
