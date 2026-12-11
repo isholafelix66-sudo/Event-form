@@ -1606,9 +1606,30 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                           const file = e.target.files?.[0];
                           if (file) {
                             const reader = new FileReader();
-                            reader.onload = () => {
-                              setFormHeaderImage(String(reader.result || ''));
-                              showToast('Header image loaded from device!', 'success');
+                            reader.onload = (event) => {
+                              const img = new Image();
+                              img.onload = () => {
+                                const canvas = document.createElement('canvas');
+                                let w = img.width;
+                                let h = img.height;
+                                const maxW = 1200;
+                                if (w > maxW) {
+                                  h = Math.round((h * maxW) / w);
+                                  w = maxW;
+                                }
+                                canvas.width = w;
+                                canvas.height = h;
+                                const ctx = canvas.getContext('2d');
+                                if (ctx) {
+                                  ctx.drawImage(img, 0, 0, w, h);
+                                  const compressed = canvas.toDataURL('image/jpeg', 0.85);
+                                  setFormHeaderImage(compressed);
+                                  showToast('Header banner optimized & loaded!', 'success');
+                                } else {
+                                  setFormHeaderImage(String(event.target?.result || ''));
+                                }
+                              };
+                              img.src = String(event.target?.result || '');
                             };
                             reader.readAsDataURL(file);
                           }

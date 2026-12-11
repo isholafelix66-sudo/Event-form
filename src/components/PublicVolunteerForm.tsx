@@ -441,6 +441,9 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
                 src={form.headerImage}
                 alt={form.title}
                 className="w-full h-full object-cover"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
               />
             </div>
           )}
