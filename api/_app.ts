@@ -9900,10 +9900,10 @@ If the question is outside this knowledge base, respond politely and include [FA
     const normalized = raw.trim().replace(/\s+/g, '');
     const match = normalized.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
     if (!match) return null;
-    if (normalized.length > 940000) return null;
+    if (normalized.length > 3500000) return null;
     const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
     const byteLength = Buffer.from(match[2], 'base64').byteLength;
-    if (byteLength <= 0 || byteLength > 700000) return null;
+    if (byteLength <= 0 || byteLength > 2500000) return null;
     return {
       mimeType,
       dataUrl: `data:${mimeType};base64,${match[2]}`,
