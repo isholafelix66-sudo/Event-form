@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { FormResponse, EventForm } from '../types';
-import { dbService } from '../services/db';
+import { dbService, formatShortUrl } from '../services/db';
 import { TicketPass } from './TicketPass';
 import {
   KeyRound,
@@ -42,6 +42,8 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
   const [depChurch, setDepChurch] = useState('');
   const [isSubmittingDep, setIsSubmittingDep] = useState(false);
   const [showShareLinkModal, setShowShareLinkModal] = useState(false);
+  const [childShortUrl, setChildShortUrl] = useState<string | null>(null);
+  const [loadingChildShortUrl, setLoadingChildShortUrl] = useState(false);
 
   const [viewingTicketResponse, setViewingTicketResponse] = useState<FormResponse | null>(null);
   const [depToDelete, setDepToDelete] = useState<FormResponse | null>(null);
@@ -54,6 +56,37 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
       performLogin(quickCode);
     }
   }, []);
+
+  useEffect(() => {
+    if (!showShareLinkModal || !mainRegistrant) {
+      setChildShortUrl(null);
+      return;
+    }
+    const targetSlug = eventForm?.slug || mainRegistrant.formSlug || mainRegistrant.formId || '';
+    if (!targetSlug || !mainRegistrant.reference) return;
+
+    let cancelled = false;
+    setLoadingChildShortUrl(true);
+    dbService
+      .createChildShortLink({
+        formSlug: targetSlug,
+        parentRef: mainRegistrant.reference,
+        formTitle: eventForm?.title || mainRegistrant.formTitle,
+      })
+      .then((sl) => {
+        if (!cancelled && sl?.code) {
+          setChildShortUrl(formatShortUrl(sl.code));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingChildShortUrl(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showShareLinkModal, mainRegistrant, eventForm]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -483,18 +516,24 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
 
               {(() => {
                 const targetSlug = eventForm?.slug || mainRegistrant.formSlug || mainRegistrant.formId || '';
-                const childDirectLink = `${window.location.origin}/#f=${targetSlug}&parent=${mainRegistrant.reference}`;
+                const fallbackDirectLink = `${window.location.origin}/#f=${targetSlug}&parent=${mainRegistrant.reference}`;
+                const childDirectLink = childShortUrl || fallbackDirectLink;
 
                 return (
                   <div className="space-y-4 text-xs text-[#E8E8E8]/85">
                     <div className="p-3 bg-[#C0FD02]/10 rounded-2xl border border-[#C0FD02]/30 text-[#E8E8E8] text-xs leading-relaxed">
-                      <strong className="text-[#C0FD02]">Direct Form Link:</strong> When your child or family member clicks this link, the event registration form renders <strong>immediately without needing to enter your registration code</strong>.
+                      <strong className="text-[#C0FD02]">Direct Short Link:</strong> When your child or family member clicks this link, the event registration form renders <strong>immediately without needing to enter your registration code</strong>.
                     </div>
 
                     <div>
-                      <label className="block font-bold text-[#E8E8E8]/80 uppercase tracking-wider mb-1.5">
-                        Child Registration Form Link
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="font-bold text-[#E8E8E8]/80 uppercase tracking-wider">
+                          {childShortUrl ? 'Short Child Registration Link' : 'Child Registration Form Link'}
+                        </label>
+                        {loadingChildShortUrl && (
+                          <span className="text-[10px] text-[#C0FD02] font-semibold">Generating short link...</span>
+                        )}
+                      </div>
                       <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
@@ -504,14 +543,33 @@ export const RegistrationPortal: React.FC<RegistrationPortalProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(childDirectLink);
-                            showToast('Direct child registration link copied to clipboard!', 'success');
+                          onClick={async () => {
+                            let urlToCopy = childDirectLink;
+                            if (!childShortUrl && targetSlug) {
+                              try {
+                                const sl = await dbService.createChildShortLink({
+                                  formSlug: targetSlug,
+                                  parentRef: mainRegistrant.reference,
+                                  formTitle: eventForm?.title || mainRegistrant.formTitle,
+                                });
+                                urlToCopy = formatShortUrl(sl.code);
+                                setChildShortUrl(urlToCopy);
+                              } catch {
+                                // fallback cleanly
+                              }
+                            }
+                            navigator.clipboard.writeText(urlToCopy);
+                            showToast(
+                              urlToCopy.includes('/s/')
+                                ? `Short child link copied: ${urlToCopy}`
+                                : 'Direct child registration link copied to clipboard!',
+                              'success'
+                            );
                           }}
                           className="px-4 py-2.5 bg-[#C0FD02] hover:brightness-95 text-[#0A140F] font-extrabold rounded-xl transition cursor-pointer shrink-0 flex items-center justify-center gap-1.5"
                         >
                           <Share2 className="w-3.5 h-3.5" />
-                          <span>Copy Link</span>
+                          <span>Copy Short Link</span>
                         </button>
                       </div>
                     </div>

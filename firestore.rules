@@ -533,6 +533,32 @@ service cloud.firestore {
         && data.timestamp is string && data.timestamp.size() <= 64;
     }
 
+    function isValidShortLink(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'targetUrl', 'title', 'category',
+          'ownerId', 'clicks', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'targetUrl', 'title', 'category', 'resourceId',
+          'ownerId', 'ownerEmail', 'clicks', 'lastClickedAt', 'active',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 3 && data.id.size() <= 40 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 40 && data.code.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.targetUrl is string && data.targetUrl.size() >= 1 && data.targetUrl.size() <= 2048
+        && (data.targetUrl.matches('^https?://.*') || data.targetUrl.matches('^/.*'))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category in ['event_form', 'child_registration', 'volunteer_form', 'whatsapp', 'helpdesk', 'portal', 'custom']
+        && isOptStr(data, 'resourceId', 128)
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && (data.clicks is int || data.clicks is float) && data.clicks >= 0 && data.clicks <= 100000000
+        && isOptStr(data, 'lastClickedAt', 64)
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     // =====================================================================
     // COLLECTION MATCH BLOCKS
     // =====================================================================
@@ -1155,6 +1181,39 @@ service cloud.firestore {
         && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
       allow update: if isValidId(logId) && isUniversalAdmin() && isValidVolunteerEmailLog(incoming());
       allow delete: if isValidId(logId)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /short_links/{code} {
+      allow get: if isValidId(code)
+        && (existing().active == true || isOwner(existing()) || isUniversalAdmin());
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(code)
+        && isSignedIn()
+        && isValidShortLink(incoming())
+        && incoming().code == code
+        && incoming().id == code
+        && incoming().clicks == 0
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(code)
+        && isSignedIn()
+        && isValidShortLink(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+            && incoming().code == existing().code
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'targetUrl', 'title', 'category', 'resourceId', 'active', 'clicks', 'lastClickedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(code)
         && isSignedIn()
         && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }

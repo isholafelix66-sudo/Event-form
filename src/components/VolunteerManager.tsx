@@ -8,8 +8,9 @@ import {
   Question,
   QuestionType,
   UserAccount,
+  ShortLink,
 } from '../types';
-import { dbService } from '../services/db';
+import { dbService, formatShortUrl, normalizeShortTargetUrl } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Plus,
@@ -200,6 +201,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<VolunteerProductSettings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [newDefaultCategoryInput, setNewDefaultCategoryInput] = useState('');
+  const [shortLinksByTarget, setShortLinksByTarget] = useState<Record<string, ShortLink>>({});
 
   // Form filters
   const [formSearch, setFormSearch] = useState('');
@@ -243,7 +245,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     if (!silent) setLoading(true);
     try {
       const scopeOwner = isUniversalAdmin ? undefined : ownerId;
-      const [loadedForms, loadedRegs, settingsBundle, loadedLogs] = await Promise.all([
+      const [loadedForms, loadedRegs, settingsBundle, loadedLogs, loadedShortLinks] = await Promise.all([
         dbService.getVolunteerForms({ ownerId: scopeOwner, isUniversalAdmin }),
         dbService.getVolunteerRegistrations({ ownerId: scopeOwner }, isUniversalAdmin),
         dbService
@@ -254,10 +256,18 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           })
           .catch(() => null),
         dbService.getVolunteerEmailLogs(scopeOwner, isUniversalAdmin).catch(() => []),
+        dbService.getShortLinks(scopeOwner, isUniversalAdmin).catch(() => []),
       ]);
       setForms(loadedForms);
       setRegistrations(loadedRegs);
       setEmailLogs(loadedLogs);
+      const nextShortMap: Record<string, ShortLink> = {};
+      (loadedShortLinks || []).forEach((sl) => {
+        if (sl.active !== false) {
+          nextShortMap[normalizeShortTargetUrl(sl.targetUrl)] = sl;
+        }
+      });
+      setShortLinksByTarget(nextShortMap);
       if (settingsBundle) {
         setGlobalSettings(settingsBundle.globalSettings);
         setSettingsDraft(settingsBundle.settings);
@@ -642,6 +652,39 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           : `Volunteer form "${saved.title}" saved.`,
         'success'
       );
+
+      // Auto-generate persistent short links for both the volunteer form URL and its WhatsApp group invite
+      const volTarget = `/#v=${saved.slug}`;
+      dbService
+        .getOrCreateShortLink(
+          {
+            targetUrl: volTarget,
+            title: `Volunteer: ${saved.title || saved.slug}`,
+            category: 'volunteer_form',
+            resourceId: saved.id,
+            ownerId: saved.ownerId || ownerId,
+          },
+          isUniversalAdmin
+        )
+        .then((sl) => setShortLinksByTarget((prev) => ({ ...prev, [volTarget]: sl })))
+        .catch(() => {});
+
+      if (saved.whatsappLink && /^https?:\/\//i.test(saved.whatsappLink.trim())) {
+        const waTarget = saved.whatsappLink.trim();
+        dbService
+          .getOrCreateShortLink(
+            {
+              targetUrl: waTarget,
+              title: `WhatsApp Group: ${saved.title || saved.slug}`,
+              category: 'whatsapp',
+              resourceId: saved.id,
+              ownerId: saved.ownerId || ownerId,
+            },
+            isUniversalAdmin
+          )
+          .then((sl) => setShortLinksByTarget((prev) => ({ ...prev, [normalizeShortTargetUrl(waTarget)]: sl })))
+          .catch(() => {});
+      }
     } catch (err: any) {
       showToast(err?.message || 'Could not save volunteer form.', 'error');
     } finally {
@@ -721,10 +764,76 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     }
   };
 
-  const copyPublicUrl = (slug: string) => {
-    const url = `${window.location.origin}/#v=${slug}`;
-    navigator.clipboard.writeText(url);
-    showToast('Public volunteer form link copied!', 'success');
+  const copyPublicUrl = async (form: VolunteerForm) => {
+    const targetUrl = `/#v=${form.slug}`;
+    const existing = shortLinksByTarget[targetUrl];
+    let linkToCopy = existing ? formatShortUrl(existing.code) : `${window.location.origin}/#v=${form.slug}`;
+    if (!existing) {
+      try {
+        const sl = await dbService.getOrCreateShortLink(
+          {
+            targetUrl,
+            title: `Volunteer: ${form.title || form.slug}`,
+            category: 'volunteer_form',
+            resourceId: form.id,
+            ownerId: form.ownerId || ownerId,
+          },
+          isUniversalAdmin
+        );
+        setShortLinksByTarget((prev) => ({ ...prev, [targetUrl]: sl }));
+        linkToCopy = formatShortUrl(sl.code);
+      } catch {
+        // fallback cleanly
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      showToast(
+        linkToCopy.includes('/s/')
+          ? `Short volunteer link copied: ${linkToCopy}`
+          : 'Public volunteer form link copied!',
+        'success'
+      );
+    } catch {
+      showToast(`Link ready: ${linkToCopy}`, 'info');
+    }
+  };
+
+  const copyShortWhatsappUrl = async (form: VolunteerForm) => {
+    const waUrl = form.whatsappLink?.trim();
+    if (!waUrl) return;
+    const norm = normalizeShortTargetUrl(waUrl);
+    const existing = shortLinksByTarget[norm];
+    let linkToCopy = existing ? formatShortUrl(existing.code) : waUrl;
+    if (!existing) {
+      try {
+        const sl = await dbService.getOrCreateShortLink(
+          {
+            targetUrl: norm,
+            title: `WhatsApp Group: ${form.title || form.slug}`,
+            category: 'whatsapp',
+            resourceId: form.id,
+            ownerId: form.ownerId || ownerId,
+          },
+          isUniversalAdmin
+        );
+        setShortLinksByTarget((prev) => ({ ...prev, [norm]: sl }));
+        linkToCopy = formatShortUrl(sl.code);
+      } catch {
+        // fallback cleanly
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      showToast(
+        linkToCopy.includes('/s/')
+          ? `Short WhatsApp invite copied: ${linkToCopy}`
+          : 'WhatsApp invite link copied!',
+        'success'
+      );
+    } catch {
+      showToast(`WhatsApp link ready: ${linkToCopy}`, 'info');
+    }
   };
 
   const openPublicForm = (slug: string) => {
@@ -1028,7 +1137,9 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                             </span>
                           </div>
                           <div className="text-[11px] font-mono text-[#E8E8E8]/60 truncate">
-                            /v/{form.slug}
+                            {shortLinksByTarget[`/#v=${form.slug}`]
+                              ? `/s/${shortLinksByTarget[`/#v=${form.slug}`].code}`
+                              : `/v/${form.slug}`}
                             {isUniversalAdmin && (form.ownerEmail || form.ownerId)
                               ? ` · Owner: ${form.ownerEmail || form.ownerId}`
                               : ''}
@@ -1112,10 +1223,24 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        {hasWhatsapp && (
+                          <button
+                            type="button"
+                            onClick={() => void copyShortWhatsappUrl(form)}
+                            title="Copy Short WhatsApp Group Invite Link"
+                            className="p-2 rounded-xl bg-[#25D366]/10 hover:bg-[#25D366]/20 border border-[#25D366]/30 text-[#4ADE80] cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => copyPublicUrl(form.slug)}
-                          title="Copy public volunteer registration link"
+                          onClick={() => void copyPublicUrl(form)}
+                          title={
+                            shortLinksByTarget[`/#v=${form.slug}`]
+                              ? `Copy Short Link (/s/${shortLinksByTarget[`/#v=${form.slug}`].code})`
+                              : 'Generate & Copy Short Link'
+                          }
                           className="p-2 rounded-xl bg-[#0A140F] hover:bg-white/10 border border-white/15 text-[#E8E8E8] cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5" />

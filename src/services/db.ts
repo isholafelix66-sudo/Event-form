@@ -44,6 +44,8 @@ import {
   VolunteerRegistration,
   VolunteerProductSettings,
   VolunteerEmailLog,
+  ShortLink,
+  ShortLinkCategory,
 } from '../types';
 
 export const ACCOUNT_NOT_FOUND_MESSAGE =
@@ -75,8 +77,44 @@ const LOCAL_VOLUNTEER_FORMS_PREFIX = 'ef_volunteer_forms_';
 const PUBLIC_VOLUNTEER_CACHE_PREFIX = 'ef_pub_vform_';
 const LOCAL_VOLUNTEER_REGS_PREFIX = 'ef_volunteer_regs_';
 const LOCAL_VOLUNTEER_SETTINGS_PREFIX = 'ef_volunteer_settings_';
+const LOCAL_SHORT_LINKS_PREFIX = 'ef_short_links_v1_';
 const SESSION_ADMIN_TOKEN_KEY = 'ef_admin_session_token';
 const SESSION_USER_TOKEN_KEY = 'ef_user_session_token';
+
+export function formatShortUrl(code: string): string {
+  const clean = String(code || '').trim();
+  if (!clean) return '';
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/s/${encodeURIComponent(clean)}`;
+  }
+  return `/s/${encodeURIComponent(clean)}`;
+}
+
+export function normalizeShortTargetUrl(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('#')) return `/${trimmed}`;
+  if (trimmed.startsWith('/#')) return trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.hash &&
+        (parsed.hash.startsWith('#f=') ||
+          parsed.hash.startsWith('#v=') ||
+          parsed.hash.startsWith('#helpdesk=') ||
+          parsed.hash === '#portal' ||
+          parsed.hash.startsWith('#portal?'))
+      ) {
+        return `/${parsed.hash}`;
+      }
+      return parsed.toString();
+    } catch {
+      return trimmed;
+    }
+  }
+  return trimmed;
+}
 
 export const UNIVERSAL_ADMIN_EMAIL = 'isholafelix609@gmail.com';
 
@@ -6270,6 +6308,346 @@ class DatabaseService {
       throw new Error(data?.error || 'Unable to load volunteer email logs.');
     }
     return Array.isArray(data?.logs) ? data.logs : [];
+  }
+
+  // =========================================================================
+  // SHORT LINKS & URL SHORTENER
+  // =========================================================================
+
+  private readLocalShortLinks(scopeKey: string): ShortLink[] {
+    try {
+      const raw = localStorage.getItem(`${LOCAL_SHORT_LINKS_PREFIX}${scopeKey}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeLocalShortLinks(scopeKey: string, links: ShortLink[]): void {
+    try {
+      localStorage.setItem(`${LOCAL_SHORT_LINKS_PREFIX}${scopeKey}`, JSON.stringify(links.slice(0, 500)));
+    } catch {
+      // ignore storage quota
+    }
+  }
+
+  private upsertLocalShortLink(scopeKey: string, link: ShortLink): void {
+    const existing = this.readLocalShortLinks(scopeKey).filter((item) => item.code !== link.code);
+    this.writeLocalShortLinks(scopeKey, [link, ...existing]);
+  }
+
+  async getShortLinks(ownerId?: string, isUniversalAdmin = false): Promise<ShortLink[]> {
+    const effectiveScope = isUniversalAdmin ? (ownerId ? `owner_${ownerId}` : 'all') : ownerId || 'self';
+    const mergedMap = new Map<string, ShortLink>();
+
+    const upsertNewest = (item: ShortLink) => {
+      if (!item || !item.code) return;
+      const existing = mergedMap.get(item.code);
+      if (!existing) {
+        mergedMap.set(item.code, item);
+        return;
+      }
+      const existingTs = new Date(existing.updatedAt || existing.createdAt || 0).getTime();
+      const nextTs = new Date(item.updatedAt || item.createdAt || 0).getTime();
+      const clicks = Math.max(Number(existing.clicks) || 0, Number(item.clicks) || 0);
+      mergedMap.set(item.code, nextTs >= existingTs ? { ...item, clicks } : { ...existing, clicks });
+    };
+
+    for (const cached of this.readLocalShortLinks(effectiveScope)) {
+      upsertNewest(cached);
+    }
+
+    try {
+      const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+      const qs = isUniversalAdmin && ownerId ? `?ownerId=${encodeURIComponent(ownerId)}` : '';
+      const res = await fetch(`/api/short-links${qs}`, {
+        headers,
+        credentials: 'include',
+      });
+      const data = await parseApiJson<{ success?: boolean; links?: ShortLink[]; error?: string }>(res);
+      if (res.ok && Array.isArray(data?.links)) {
+        data.links.forEach(upsertNewest);
+      }
+    } catch {
+      // Fall through to Firestore / local cache
+    }
+
+    if (auth.currentUser) {
+      try {
+        const uidFilter = isUniversalAdmin ? ownerId : ownerId || auth.currentUser.uid;
+        const snap = uidFilter
+          ? await getDocs(query(collection(db, 'short_links'), where('ownerId', '==', uidFilter)))
+          : isUniversalAdmin
+          ? await getDocs(collection(db, 'short_links'))
+          : null;
+        snap?.docs.forEach((d) => {
+          const item = { ...(d.data() as ShortLink), id: d.id, code: d.id };
+          if (item.targetUrl) upsertNewest(item);
+        });
+      } catch (err) {
+        if (!isPermissionDeniedError(err)) {
+          console.warn('Firestore short_links read notice:', err);
+        }
+      }
+    }
+
+    const sorted = Array.from(mergedMap.values()).sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+    );
+    this.writeLocalShortLinks(effectiveScope, sorted);
+    return sorted;
+  }
+
+  async getOrCreateShortLink(
+    params: {
+      targetUrl: string;
+      title?: string;
+      category?: ShortLinkCategory;
+      resourceId?: string;
+      customCode?: string;
+      forceNew?: boolean;
+      ownerId?: string;
+    },
+    isUniversalAdmin = false
+  ): Promise<ShortLink> {
+    const normalizedTarget = normalizeShortTargetUrl(params.targetUrl);
+    if (!normalizedTarget) {
+      throw new Error('Please provide a valid URL to shorten.');
+    }
+
+    const scopeKey = isUniversalAdmin
+      ? params.ownerId
+        ? `owner_${params.ownerId}`
+        : 'all'
+      : params.ownerId || auth.currentUser?.uid || 'self';
+
+    if (!params.customCode && !params.forceNew) {
+      const cached = this.readLocalShortLinks(scopeKey).find(
+        (item) =>
+          item &&
+          item.active !== false &&
+          normalizeShortTargetUrl(item.targetUrl) === normalizedTarget &&
+          (!params.ownerId || item.ownerId === params.ownerId)
+      );
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch('/api/short-links', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({
+        targetUrl: normalizedTarget,
+        title: params.title,
+        category: params.category,
+        resourceId: params.resourceId,
+        customCode: params.customCode,
+        forceNew: Boolean(params.forceNew),
+        ownerId: params.ownerId,
+      }),
+    });
+    const data = await parseApiJson<{ success?: boolean; shortLink?: ShortLink; error?: string }>(res);
+    if (!res.ok || !data?.shortLink) {
+      throw new Error(data?.error || 'Failed to generate short link.');
+    }
+
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'short_links', data.shortLink.code), cleanForFirestore(data.shortLink)).catch(() => {});
+    }
+    this.upsertLocalShortLink(scopeKey, data.shortLink);
+    return data.shortLink;
+  }
+
+  async createChildShortLink(params: {
+    formSlug: string;
+    parentRef: string;
+    formTitle?: string;
+  }): Promise<ShortLink> {
+    const cacheKey = `child_${params.formSlug}_${params.parentRef}`;
+    const cached = this.readLocalShortLinks('child').find((item) => item.resourceId === cacheKey);
+    if (cached) return cached;
+
+    const res = await fetch('/api/public/short-links/child', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    const data = await parseApiJson<{ success?: boolean; shortLink?: ShortLink; error?: string }>(res);
+    if (!res.ok || !data?.shortLink) {
+      throw new Error(data?.error || 'Failed to generate short registration link.');
+    }
+    this.upsertLocalShortLink('child', { ...data.shortLink, resourceId: cacheKey });
+    return data.shortLink;
+  }
+
+  async updateShortLink(
+    code: string,
+    patch: { title?: string; targetUrl?: string; category?: ShortLinkCategory; active?: boolean },
+    isUniversalAdmin = false
+  ): Promise<ShortLink> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch(`/api/short-links/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(patch),
+    });
+    const data = await parseApiJson<{ success?: boolean; shortLink?: ShortLink; error?: string }>(res);
+    if (!res.ok || !data?.shortLink) {
+      throw new Error(data?.error || 'Failed to update short link.');
+    }
+    if (auth.currentUser) {
+      await setDoc(doc(db, 'short_links', data.shortLink.code), cleanForFirestore(data.shortLink)).catch(() => {});
+    }
+    const scopeKey = isUniversalAdmin ? 'all' : auth.currentUser?.uid || 'self';
+    this.upsertLocalShortLink(scopeKey, data.shortLink);
+    return data.shortLink;
+  }
+
+  async deleteShortLink(code: string, isUniversalAdmin = false): Promise<void> {
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch(`/api/short-links/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+    });
+    const data = await parseApiJson<{ success?: boolean; error?: string }>(res);
+    if (!res.ok || data?.success === false) {
+      throw new Error(data?.error || 'Failed to delete short link.');
+    }
+    if (auth.currentUser) {
+      await deleteDoc(doc(db, 'short_links', code)).catch(() => {});
+    }
+    for (const scopeKey of ['all', 'self', auth.currentUser?.uid || '']) {
+      if (!scopeKey) continue;
+      const list = this.readLocalShortLinks(scopeKey).filter((item) => item.code !== code);
+      this.writeLocalShortLinks(scopeKey, list);
+    }
+  }
+
+  async bulkGenerateShortLinks(isUniversalAdmin = false): Promise<{ createdCount: number; links: ShortLink[] }> {
+    const items: Array<{
+      targetUrl: string;
+      title: string;
+      category: ShortLinkCategory;
+      resourceId?: string;
+      ownerId?: string;
+    }> = [];
+
+    try {
+      const forms = await this.getForms(isUniversalAdmin ? undefined : auth.currentUser?.uid);
+      for (const f of forms) {
+        if (!f?.id) continue;
+        const slug = f.slug || f.id;
+        items.push({
+          targetUrl: `/#f=${slug}`,
+          title: `Event Form: ${f.title || slug}`,
+          category: 'event_form',
+          resourceId: f.id,
+          ownerId: f.ownerId,
+        });
+        items.push({
+          targetUrl: `/#helpdesk=${slug}`,
+          title: `Help Desk: ${f.title || slug}`,
+          category: 'helpdesk',
+          resourceId: f.id,
+          ownerId: f.ownerId,
+        });
+      }
+    } catch {
+      // continue with available resources
+    }
+
+    const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+    const res = await fetch('/api/short-links/bulk-sync', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ items }),
+    });
+    const data = await parseApiJson<{
+      success?: boolean;
+      createdCount?: number;
+      links?: ShortLink[];
+      error?: string;
+    }>(res);
+    if (!res.ok || !Array.isArray(data?.links)) {
+      throw new Error(data?.error || 'Failed to generate short links.');
+    }
+
+    const scopeKey = isUniversalAdmin ? 'all' : auth.currentUser?.uid || 'self';
+    this.writeLocalShortLinks(scopeKey, data.links);
+
+    if (auth.currentUser && Number(data.createdCount) > 0) {
+      await Promise.allSettled(
+        data.links
+          .slice(0, 40)
+          .map((item) => setDoc(doc(db, 'short_links', item.code), cleanForFirestore(item)))
+      );
+    }
+
+    return {
+      createdCount: Number(data.createdCount) || 0,
+      links: data.links,
+    };
+  }
+
+  async resolveShortLink(code: string): Promise<{
+    code: string;
+    targetUrl: string;
+    title: string;
+    category: ShortLinkCategory;
+    active: boolean;
+  } | null> {
+    const clean = String(code || '').trim();
+    if (!clean) return null;
+
+    try {
+      const res = await fetch(`/api/public/short-links/${encodeURIComponent(clean)}`);
+      if (res.ok) {
+        const data = await parseApiJson<{
+          success?: boolean;
+          shortLink?: {
+            code: string;
+            targetUrl: string;
+            title: string;
+            category: ShortLinkCategory;
+            active: boolean;
+          };
+        }>(res);
+        if (data?.shortLink?.targetUrl) {
+          return data.shortLink;
+        }
+      }
+    } catch {
+      // Fallback to direct Firestore get below
+    }
+
+    try {
+      const snap = await getDoc(doc(db, 'short_links', clean));
+      if (snap.exists()) {
+        const d = snap.data() as ShortLink;
+        if (d.active !== false && d.targetUrl) {
+          return {
+            code: d.code || snap.id,
+            targetUrl: d.targetUrl,
+            title: d.title || 'Short Link',
+            category: d.category || 'custom',
+            active: d.active,
+          };
+        }
+      }
+    } catch (err) {
+      if (!isPermissionDeniedError(err)) {
+        handleFirestoreError(err, OperationType.GET, `short_links/${clean}`);
+      }
+    }
+
+    return null;
   }
 }
 

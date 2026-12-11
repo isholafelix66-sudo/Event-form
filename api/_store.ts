@@ -183,6 +183,31 @@ export interface ServerVolunteerEmailLog {
   timestamp: string;
 }
 
+export type ServerShortLinkCategory =
+  | 'event_form'
+  | 'child_registration'
+  | 'volunteer_form'
+  | 'whatsapp'
+  | 'helpdesk'
+  | 'portal'
+  | 'custom';
+
+export interface ServerShortLink {
+  id: string;
+  code: string;
+  targetUrl: string;
+  title: string;
+  category: ServerShortLinkCategory;
+  resourceId?: string;
+  ownerId: string;
+  ownerEmail?: string;
+  clicks: number;
+  lastClickedAt?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ServerVisitRecord {
   id: string;
   sessionId: string;
@@ -309,6 +334,7 @@ export interface PlatformStoreData {
   volunteerRegistrations?: Record<string, ServerVolunteerRegistration>;
   volunteerSettings?: Record<string, ServerVolunteerSettings>;
   volunteerEmailLogs?: Record<string, ServerVolunteerEmailLog>;
+  shortLinks?: Record<string, ServerShortLink>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -392,6 +418,7 @@ export class ServerStoreManager {
     volunteerRegistrations: {},
     volunteerSettings: {},
     volunteerEmailLogs: {},
+    shortLinks: {},
   };
 
   private aesKey: Buffer;
@@ -603,6 +630,10 @@ export class ServerStoreManager {
               volunteerEmailLogs:
                 parsed.volunteerEmailLogs && typeof parsed.volunteerEmailLogs === 'object'
                   ? parsed.volunteerEmailLogs
+                  : {},
+              shortLinks:
+                parsed.shortLinks && typeof parsed.shortLinks === 'object'
+                  ? parsed.shortLinks
                   : {},
             };
           }
@@ -936,6 +967,12 @@ export class ServerStoreManager {
     for (const uKey of uidSet) {
       if (uKey !== 'global' && this.platformData.volunteerSettings?.[uKey]) {
         delete this.platformData.volunteerSettings[uKey];
+      }
+    }
+    for (const [sCode, sItem] of Object.entries(this.platformData.shortLinks || {})) {
+      const sEmail = String(sItem?.ownerEmail || '').trim().toLowerCase();
+      if (uidSet.has(sItem?.ownerId) || (resolvedEmail && sEmail === resolvedEmail)) {
+        delete this.platformData.shortLinks![sCode];
       }
     }
 

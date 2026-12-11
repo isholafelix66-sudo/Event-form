@@ -35,7 +35,7 @@ import {
   ContactOption,
   ContactChannelType,
 } from '../types';
-import { dbService } from '../services/db';
+import { dbService, formatShortUrl } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import { answerFromKnowledgeBaseUniversal } from '../services/aiHelpDeskEngine';
 
@@ -58,6 +58,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
   const [saving, setSaving] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'sections' | 'faqs' | 'contacts' | 'paste' | 'preview' | 'interactions' | 'support'>('overview');
   const [helpDeskStats, setHelpDeskStats] = useState<{ uniqueUsers: number; responsesDelivered: number }>({ uniqueUsers: 28, responsesDelivered: 146 });
+  const [shortCode, setShortCode] = useState<string | null>(null);
   const [interactions, setInteractions] = useState<any[]>([]);
   const [supportRequests, setSupportRequests] = useState<any[]>([]);
   const [pendingKbAction, setPendingKbAction] = useState<'reset' | 'clear' | null>(null);
@@ -342,14 +343,63 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
     showToast('Imported knowledge base saved and ready!', 'success');
   };
 
-  const handleCopyLink = (e?: React.MouseEvent) => {
+  useEffect(() => {
+    const slug = kb?.eventSlug || kb?.eventId;
+    if (!slug) {
+      setShortCode(null);
+      return;
+    }
+    let cancelled = false;
+    dbService
+      .getOrCreateShortLink(
+        {
+          targetUrl: `/#helpdesk=${slug}`,
+          title: `Help Desk: ${kb?.eventTitle || slug}`,
+          category: 'helpdesk',
+          resourceId: kb?.eventId,
+          ownerId: kb?.ownerId || ownerId,
+        },
+        true
+      )
+      .then((sl) => {
+        if (!cancelled) setShortCode(sl.code);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [kb?.eventSlug, kb?.eventId, kb?.eventTitle, kb?.ownerId, ownerId]);
+
+  const handleCopyLink = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!kb) return;
-    const link = `${window.location.origin}/#helpdesk=${kb.eventSlug || kb.eventId}`;
+    const slug = kb.eventSlug || kb.eventId;
+    let link = shortCode ? formatShortUrl(shortCode) : `${window.location.origin}/#helpdesk=${slug}`;
+    if (!shortCode) {
+      try {
+        const sl = await dbService.getOrCreateShortLink(
+          {
+            targetUrl: `/#helpdesk=${slug}`,
+            title: `Help Desk: ${kb.eventTitle || slug}`,
+            category: 'helpdesk',
+            resourceId: kb.eventId,
+            ownerId: kb.ownerId || ownerId,
+          },
+          true
+        );
+        setShortCode(sl.code);
+        link = formatShortUrl(sl.code);
+      } catch {
+        // fallback cleanly
+      }
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(link)
         .then(() => {
-          showToast('Public Help Desk link copied to clipboard!', 'success');
+          showToast(
+            link.includes('/s/') ? `Short Help Desk link copied: ${link}` : 'Public Help Desk link copied to clipboard!',
+            'success'
+          );
         })
         .catch(() => {
           fallbackCopyText(link);
@@ -431,7 +481,8 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
   }
 
   const selectedForm = forms.find((f) => f.id === selectedFormId);
-  const publicLink = kb ? `${window.location.origin}/#helpdesk=${kb.eventSlug || kb.eventId}` : '';
+  const fullPublicLink = kb ? `${window.location.origin}/#helpdesk=${kb.eventSlug || kb.eventId}` : '';
+  const publicLink = shortCode ? formatShortUrl(shortCode) : fullPublicLink;
 
   return (
     <div className="space-y-6 pb-12">
@@ -553,9 +604,12 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
               </div>
               <div className="min-w-0">
                 <span className="text-xs font-bold text-lime-800 uppercase tracking-wide">
-                  Unique Public Link
+                  {shortCode ? 'Unique Short Link' : 'Unique Public Link'}
                 </span>
-                <p className="text-sm font-mono text-gray-800 truncate">{publicLink}</p>
+                <p className="text-sm font-mono font-bold text-gray-900 truncate">{publicLink}</p>
+                {shortCode && (
+                  <p className="text-[11px] font-mono text-gray-400 truncate">Target: {fullPublicLink}</p>
+                )}
               </div>
             </div>
 
@@ -564,7 +618,7 @@ export const HelpDeskAdmin: React.FC<HelpDeskAdminProps> = ({
                 onClick={handleCopyLink}
                 className="px-3.5 py-2 bg-lime-50 hover:bg-lime-100 text-lime-800 border border-lime-200 font-semibold text-xs rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5" /> Copy Link
+                <Copy className="w-3.5 h-3.5" /> {shortCode ? 'Copy Short Link' : 'Copy Link'}
               </button>
               <button
                 onClick={() => {

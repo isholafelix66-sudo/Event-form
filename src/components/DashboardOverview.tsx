@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { EventForm, FormResponse, SiteSettings } from '../types';
-import { dbService } from '../services/db';
+import { EventForm, FormResponse, SiteSettings, ShortLink } from '../types';
+import { dbService, formatShortUrl, normalizeShortTargetUrl } from '../services/db';
 import {
   FileText,
   Users,
@@ -52,6 +52,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [responsesPermissionDenied, setResponsesPermissionDenied] = useState(
     () => dbService.getResponsesPermissionDenied()
   );
+  const [shortLinksByTarget, setShortLinksByTarget] = useState<Record<string, ShortLink>>({});
 
   const getFirstName = () => {
     const cleanName = userDisplayName.trim();
@@ -85,6 +86,18 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   useEffect(() => {
     dbService.getPlatformUpdates().then((res) => setUpdates(res)).catch(() => {});
+    dbService
+      .getShortLinks(ownerId)
+      .then((links) => {
+        const nextMap: Record<string, ShortLink> = {};
+        links.forEach((l) => {
+          if (l.active !== false) {
+            nextMap[normalizeShortTargetUrl(l.targetUrl)] = l;
+          }
+        });
+        setShortLinksByTarget(nextMap);
+      })
+      .catch(() => {});
     const unsubForms = dbService.subscribeForms((f) => {
       setForms(f);
     }, ownerId);
@@ -116,11 +129,37 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const recentResponses = responses.slice(0, 5);
   const firstName = getFirstName();
 
-  const handleCopyLink = (slug: string, e: React.MouseEvent) => {
+  const handleCopyLink = async (form: EventForm, e: React.MouseEvent) => {
     e.stopPropagation();
-    const link = `${window.location.origin}/#f=${slug}`;
-    navigator.clipboard.writeText(link);
-    showToast('Public link copied to clipboard!', 'success');
+    const targetUrl = `/#f=${form.slug}`;
+    const existing = shortLinksByTarget[targetUrl];
+    let linkToCopy = existing ? formatShortUrl(existing.code) : `${window.location.origin}/#f=${form.slug}`;
+    if (!existing) {
+      try {
+        const sl = await dbService.getOrCreateShortLink({
+          targetUrl,
+          title: `Event Form: ${form.title || form.slug}`,
+          category: 'event_form',
+          resourceId: form.id,
+          ownerId: form.ownerId || ownerId,
+        });
+        setShortLinksByTarget((prev) => ({ ...prev, [targetUrl]: sl }));
+        linkToCopy = formatShortUrl(sl.code);
+      } catch {
+        // fallback cleanly
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      showToast(
+        linkToCopy.includes('/s/')
+          ? `Short link copied: ${linkToCopy}`
+          : 'Public link copied to clipboard!',
+        'success'
+      );
+    } catch {
+      showToast(`Link ready: ${linkToCopy}`, 'info');
+    }
   };
 
   return (
@@ -473,8 +512,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={(e) => handleCopyLink(f.slug, e)}
-                          title="Copy Public Link"
+                          onClick={(e) => void handleCopyLink(f, e)}
+                          title="Copy Short Link"
                           className="hidden sm:inline-flex w-8 h-8 rounded-full bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/10 items-center justify-center transition cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5" />

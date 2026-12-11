@@ -16,6 +16,8 @@ import {
   ServerVolunteerRegistration,
   ServerVolunteerSettings,
   ServerVolunteerEmailLog,
+  ServerShortLink,
+  ServerShortLinkCategory,
   INITIAL_ADMIN_PASSCODE_HASH,
   INITIAL_VAULT_PASSCODE_HASH,
   hashSecretScrypt,
@@ -9444,6 +9446,962 @@ If the question is outside this knowledge base, respond politely and include [FA
       .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
 
     return res.status(200).json({ success: true, logs: filtered });
+  });
+
+  // =========================================================================
+  // URL / LINK SHORTENER SYSTEM (/s/:code + /api/short-links + /api/public/short-links)
+  // =========================================================================
+
+  const SHORT_CODE_RE = /^[a-zA-Z0-9_-]{3,40}$/;
+  const SHORT_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const RESERVED_SHORT_CODES = new Set([
+    'api',
+    'admin',
+    'agent',
+    'portal',
+    'helpdesk',
+    'assets',
+    'eventofficer',
+    'checkiofficer',
+    'test',
+    'f',
+    'v',
+    's',
+    'app',
+    'links',
+    'login',
+    'signup',
+    'oauth',
+    'favicon',
+  ]);
+  const SHORT_LINK_CATEGORIES = new Set<ServerShortLinkCategory>([
+    'event_form',
+    'child_registration',
+    'volunteer_form',
+    'whatsapp',
+    'helpdesk',
+    'portal',
+    'custom',
+  ]);
+
+  function sanitizeShortCodeInput(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw
+      .trim()
+      .replace(/^https?:\/\/[^/]+/i, '')
+      .replace(/^\/?s\//i, '')
+      .replace(/^#?s=/i, '')
+      .trim();
+    if (!SHORT_CODE_RE.test(cleaned)) return '';
+    if (RESERVED_SHORT_CODES.has(cleaned.toLowerCase())) return '';
+    return cleaned;
+  }
+
+  function normalizeShortLinkTargetUrl(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 2048) return '';
+    if (/[\u0000-\u001F\u007F]/.test(trimmed)) return '';
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('vbscript:') ||
+      lower.startsWith('file:')
+    ) {
+      return '';
+    }
+
+    // Internal hash route passed with or without leading slash
+    if (trimmed.startsWith('#')) {
+      return `/${trimmed}`.slice(0, 2048);
+    }
+    if (trimmed.startsWith('/#')) {
+      return trimmed.slice(0, 2048);
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+        // Normalize internal Forgex hash routes so links remain portable across preview/prod domains
+        if (
+          parsed.hash &&
+          (parsed.hash.startsWith('#f=') ||
+            parsed.hash.startsWith('#v=') ||
+            parsed.hash.startsWith('#helpdesk=') ||
+            parsed.hash === '#portal' ||
+            parsed.hash.startsWith('#portal?'))
+        ) {
+          return `/${parsed.hash}`.slice(0, 2048);
+        }
+        return parsed.toString().slice(0, 2048);
+      } catch {
+        return '';
+      }
+    }
+    if (trimmed.startsWith('/')) {
+      return trimmed.slice(0, 2048);
+    }
+    return '';
+  }
+
+  function inferShortLinkCategory(targetUrl: string, rawCategory?: unknown): ServerShortLinkCategory {
+    if (typeof rawCategory === 'string' && SHORT_LINK_CATEGORIES.has(rawCategory as ServerShortLinkCategory)) {
+      return rawCategory as ServerShortLinkCategory;
+    }
+    const lower = targetUrl.toLowerCase();
+    if (lower.includes('#f=') && lower.includes('&parent=')) return 'child_registration';
+    if (lower.includes('#f=')) return 'event_form';
+    if (lower.includes('#v=')) return 'volunteer_form';
+    if (lower.includes('#helpdesk=')) return 'helpdesk';
+    if (lower.includes('#portal')) return 'portal';
+    if (lower.includes('chat.whatsapp.com') || lower.includes('wa.me/')) return 'whatsapp';
+    return 'custom';
+  }
+
+  function findStoredShortLinkInMemory(code: string): ServerShortLink | null {
+    const clean = code.trim();
+    if (!clean) return null;
+    const store = serverStore.platformData.shortLinks || {};
+    if (store[clean]) return store[clean];
+    const lower = clean.toLowerCase();
+    for (const [k, v] of Object.entries(store)) {
+      if (v && k.toLowerCase() === lower) {
+        return v;
+      }
+    }
+    return null;
+  }
+
+  async function syncShortLinkToFirestore(link: ServerShortLink, firebaseIdToken?: string): Promise<void> {
+    const cleanPayload: Record<string, any> = {
+      id: link.code,
+      code: link.code,
+      targetUrl: link.targetUrl,
+      title: link.title,
+      category: link.category,
+      ownerId: link.ownerId,
+      clicks: Number(link.clicks) || 0,
+      active: Boolean(link.active),
+      createdAt: link.createdAt,
+      updatedAt: link.updatedAt,
+    };
+    if (link.resourceId) cleanPayload.resourceId = link.resourceId;
+    if (link.ownerEmail) cleanPayload.ownerEmail = link.ownerEmail;
+    if (link.lastClickedAt) cleanPayload.lastClickedAt = link.lastClickedAt;
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection('short_links').doc(link.code).set(cleanPayload, { merge: true });
+        return;
+      } catch {
+        // Fallback to REST below
+      }
+    }
+
+    if (firebaseIdToken) {
+      await firestoreRestPatchDoc('short_links', link.code, cleanPayload, firebaseIdToken).catch(() => false);
+    }
+  }
+
+  async function deleteShortLinkFromFirestore(code: string, firebaseIdToken?: string): Promise<void> {
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection('short_links').doc(code).delete();
+        return;
+      } catch {
+        // Fallback to REST delete
+      }
+    }
+    if (firebaseIdToken) {
+      await firestoreRestDeleteDoc('short_links', code, firebaseIdToken).catch(() => false);
+    }
+  }
+
+  async function readShortLinkViaPublicRest(code: string): Promise<ServerShortLink | null> {
+    if (!code) return null;
+    try {
+      const resp = await fetch(getFirestoreDocUrl('short_links', code), {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (!resp.ok) return null;
+      const json = (await resp.json()) as { fields?: Record<string, any> };
+      if (!json?.fields) return null;
+      const parsed = parseFirestoreFields(json.fields);
+      if (!parsed?.targetUrl) return null;
+      return {
+        id: String(parsed.id || code),
+        code: String(parsed.code || code),
+        targetUrl: String(parsed.targetUrl),
+        title: String(parsed.title || 'Short Link'),
+        category: inferShortLinkCategory(String(parsed.targetUrl), parsed.category),
+        resourceId: parsed.resourceId ? String(parsed.resourceId) : undefined,
+        ownerId: String(parsed.ownerId || 'admin-1'),
+        ownerEmail: parsed.ownerEmail ? String(parsed.ownerEmail) : undefined,
+        clicks: Number(parsed.clicks) || 0,
+        lastClickedAt: parsed.lastClickedAt ? String(parsed.lastClickedAt) : undefined,
+        active: parsed.active !== false,
+        createdAt: String(parsed.createdAt || new Date().toISOString()),
+        updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function readShortLinkByCode(code: string, firebaseIdToken?: string): Promise<ServerShortLink | null> {
+    const clean = code.trim();
+    if (!SHORT_CODE_RE.test(clean)) return null;
+
+    const mem = findStoredShortLinkInMemory(clean);
+    if (mem) return mem;
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection('short_links').doc(clean).get();
+        if (snap.exists) {
+          const d = snap.data() as ServerShortLink;
+          const record: ServerShortLink = {
+            ...d,
+            id: d?.id || snap.id,
+            code: d?.code || snap.id,
+            clicks: Number(d?.clicks) || 0,
+            active: d?.active !== false,
+          };
+          serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+          serverStore.platformData.shortLinks[record.code] = record;
+          return record;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (firebaseIdToken) {
+      const restAuthed = await firestoreRestGetDoc('short_links', clean, firebaseIdToken).catch(() => null);
+      if (restAuthed?.targetUrl) {
+        const record: ServerShortLink = {
+          id: String(restAuthed.id || clean),
+          code: String(restAuthed.code || clean),
+          targetUrl: String(restAuthed.targetUrl),
+          title: String(restAuthed.title || 'Short Link'),
+          category: inferShortLinkCategory(String(restAuthed.targetUrl), restAuthed.category),
+          resourceId: restAuthed.resourceId ? String(restAuthed.resourceId) : undefined,
+          ownerId: String(restAuthed.ownerId || 'admin-1'),
+          ownerEmail: restAuthed.ownerEmail ? String(restAuthed.ownerEmail) : undefined,
+          clicks: Number(restAuthed.clicks) || 0,
+          lastClickedAt: restAuthed.lastClickedAt ? String(restAuthed.lastClickedAt) : undefined,
+          active: restAuthed.active !== false,
+          createdAt: String(restAuthed.createdAt || new Date().toISOString()),
+          updatedAt: String(restAuthed.updatedAt || new Date().toISOString()),
+        };
+        serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+        serverStore.platformData.shortLinks[record.code] = record;
+        return record;
+      }
+    }
+
+    const publicRest = await readShortLinkViaPublicRest(clean);
+    if (publicRest) {
+      serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+      serverStore.platformData.shortLinks[publicRest.code] = publicRest;
+      return publicRest;
+    }
+
+    return null;
+  }
+
+  async function readAllShortLinks(firebaseIdToken?: string): Promise<ServerShortLink[]> {
+    const map = new Map<string, ServerShortLink>();
+    const upsertNewest = (candidate: ServerShortLink | undefined) => {
+      if (!candidate || !candidate.code) return;
+      const existing = map.get(candidate.code);
+      if (!existing) {
+        map.set(candidate.code, candidate);
+        return;
+      }
+      const existingTime = getDocVersionTimestamp(existing);
+      const nextTime = getDocVersionTimestamp(candidate);
+      if (nextTime >= existingTime || (Number(candidate.clicks) || 0) > (Number(existing.clicks) || 0)) {
+        map.set(candidate.code, {
+          ...candidate,
+          clicks: Math.max(Number(candidate.clicks) || 0, Number(existing.clicks) || 0),
+        });
+      }
+    };
+
+    for (const item of Object.values(serverStore.platformData.shortLinks || {})) {
+      if (item && item.code) upsertNewest(item);
+    }
+
+    let readRemote = false;
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection('short_links').get();
+        snap.docs.forEach((d: any) => {
+          const data = d.data() as ServerShortLink;
+          const code = data?.code || data?.id || d.id;
+          if (code && data?.targetUrl) {
+            upsertNewest({ ...data, id: code, code });
+          }
+        });
+        readRemote = true;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (!readRemote && firebaseIdToken) {
+      const restDocs = await firestoreRestListCollection('short_links', firebaseIdToken).catch(() => []);
+      for (const item of restDocs) {
+        if (item.id && item.data?.targetUrl) {
+          upsertNewest({
+            ...(item.data as unknown as ServerShortLink),
+            id: String(item.data.id || item.id),
+            code: String(item.data.code || item.id),
+            clicks: Number(item.data.clicks) || 0,
+            active: item.data.active !== false,
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }
+
+  async function generateUniqueShortCode(): Promise<string> {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const len = attempt < 10 ? 6 : 8;
+      let code = '';
+      const bytes = crypto.randomBytes(len);
+      for (let i = 0; i < len; i++) {
+        code += SHORT_CODE_ALPHABET[bytes[i] % SHORT_CODE_ALPHABET.length];
+      }
+      if (RESERVED_SHORT_CODES.has(code)) continue;
+      if (findStoredShortLinkInMemory(code)) continue;
+      const remote = await readShortLinkViaPublicRest(code).catch(() => null);
+      if (!remote) return code;
+    }
+    return `ef${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
+  }
+
+  function recordShortLinkClick(link: ServerShortLink): void {
+    const now = new Date().toISOString();
+    const updated: ServerShortLink = {
+      ...link,
+      clicks: (Number(link.clicks) || 0) + 1,
+      lastClickedAt: now,
+      updatedAt: now,
+    };
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    serverStore.platformData.shortLinks[updated.code] = updated;
+    serverStore.persistPlatformData();
+
+    getAdminServices()
+      .then(({ adminDb }) => {
+        if (adminDb) {
+          return adminDb
+            .collection('short_links')
+            .doc(updated.code)
+            .update({
+              clicks: updated.clicks,
+              lastClickedAt: updated.lastClickedAt,
+              updatedAt: updated.updatedAt,
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
+  async function verifyPublishedFormBySlugViaRest(slug: string): Promise<{ id: string; title?: string; ownerId?: string } | null> {
+    if (!slug) return null;
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+      const queryResp = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'forms' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'slug' },
+                      op: 'EQUAL',
+                      value: { stringValue: slug },
+                    },
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'status' },
+                      op: 'EQUAL',
+                      value: { stringValue: 'published' },
+                    },
+                  },
+                ],
+              },
+            },
+            limit: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (queryResp.ok) {
+        const rows = (await queryResp.json()) as Array<{ document?: { name?: string; fields?: Record<string, any> } }>;
+        const matched = Array.isArray(rows) ? rows.find((r) => r?.document?.fields) : undefined;
+        if (matched?.document?.fields) {
+          const fields = parseFirestoreFields(matched.document.fields);
+          const id = String(fields.id || matched.document.name?.split('/').pop() || slug);
+          return {
+            id,
+            title: fields.title ? String(fields.title) : undefined,
+            ownerId: fields.ownerId ? String(fields.ownerId) : undefined,
+          };
+        }
+      }
+    } catch {
+      // ignore REST verification errors
+    }
+    return null;
+  }
+
+  function renderShortLinkNotFoundHtml(code: string): string {
+    const safeCode = escapeHtml(code || 'unknown');
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Short Link Unavailable | Forgex EventForm</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0A140F; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { max-width: 440px; width: 100%; background: #0F1B15; border: 1px solid rgba(255,255,255,0.1); border-radius: 24px; padding: 36px 28px; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,0.45); }
+    .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; background: rgba(192,253,2,0.12); color: #C0FD02; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 16px; }
+    h1 { font-size: 22px; margin: 0 0 10px; font-weight: 800; }
+    p { font-size: 14px; line-height: 1.6; color: #94a3b8; margin: 0 0 24px; }
+    code { color: #e2e8f0; background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 6px; font-size: 12px; }
+    a.btn { display: inline-block; background: #C0FD02; color: #0A140F; text-decoration: none; font-weight: 800; font-size: 14px; padding: 12px 22px; border-radius: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">Forgex Short Link</div>
+    <h1>Short Link Unavailable</h1>
+    <p>The short link <code>/s/${safeCode}</code> could not be found, has expired, or has been paused by its owner.</p>
+    <a class="btn" href="/">Open Forgex EventForm</a>
+  </div>
+</body>
+</html>`;
+  }
+
+  // Primary HTTP Redirect for Short Links (/s/:code)
+  app.get('/s/:code', async (req, res) => {
+    const rawCode = decodeURIComponent(String(req.params.code || '')).trim();
+    if (!SHORT_CODE_RE.test(rawCode) || RESERVED_SHORT_CODES.has(rawCode.toLowerCase())) {
+      return res.status(404).type('html').send(renderShortLinkNotFoundHtml(rawCode));
+    }
+
+    const link = await readShortLinkByCode(rawCode);
+    if (
+      !link ||
+      link.active === false ||
+      (link.ownerId && link.ownerId !== 'admin-1' && serverStore.isUserTombstoned(link.ownerId, link.ownerEmail))
+    ) {
+      return res.status(404).type('html').send(renderShortLinkNotFoundHtml(rawCode));
+    }
+
+    const safeTarget = normalizeShortLinkTargetUrl(link.targetUrl);
+    if (!safeTarget) {
+      return res.status(404).type('html').send(renderShortLinkNotFoundHtml(rawCode));
+    }
+
+    recordShortLinkClick(link);
+    return res.redirect(302, safeTarget);
+  });
+
+  // Public Short Link Resolution JSON (for client SPA #s=:code / /s/:code fallback)
+  app.get('/api/public/short-links/:code', async (req, res) => {
+    const rawCode = decodeURIComponent(String(req.params.code || '')).trim();
+    if (!SHORT_CODE_RE.test(rawCode) || RESERVED_SHORT_CODES.has(rawCode.toLowerCase())) {
+      return res.status(404).json({ success: false, error: 'Short link not found.' });
+    }
+
+    const link = await readShortLinkByCode(rawCode);
+    if (
+      !link ||
+      link.active === false ||
+      (link.ownerId && link.ownerId !== 'admin-1' && serverStore.isUserTombstoned(link.ownerId, link.ownerEmail))
+    ) {
+      return res.status(404).json({ success: false, error: 'Short link not found or paused.' });
+    }
+
+    const safeTarget = normalizeShortLinkTargetUrl(link.targetUrl);
+    if (!safeTarget) {
+      return res.status(404).json({ success: false, error: 'Invalid short link target.' });
+    }
+
+    const isPeek = String(req.query.peek || '') === '1';
+    if (!isPeek) {
+      recordShortLinkClick(link);
+    }
+
+    return res.status(200).json({
+      success: true,
+      shortLink: {
+        code: link.code,
+        targetUrl: safeTarget,
+        title: link.title,
+        category: link.category,
+        active: link.active,
+      },
+    });
+  });
+
+  // Public Child/Family Registration Short Link Generator (used on attendee Portal)
+  app.post('/api/public/short-links/child', adminRateLimit, async (req, res) => {
+    const rawSlug = typeof req.body?.formSlug === 'string' ? req.body.formSlug.trim() : '';
+    const rawParentRef = typeof req.body?.parentRef === 'string' ? req.body.parentRef.trim() : '';
+    const rawTitle = typeof req.body?.formTitle === 'string' ? req.body.formTitle.trim() : '';
+
+    if (!rawSlug || rawSlug.length > 120 || !/^[a-zA-Z0-9_-]+$/.test(rawSlug)) {
+      return res.status(400).json({ success: false, error: 'Invalid form identifier.' });
+    }
+    if (!rawParentRef || rawParentRef.length > 80 || !/^[a-zA-Z0-9_-]+$/.test(rawParentRef)) {
+      return res.status(400).json({ success: false, error: 'Invalid parent pass reference.' });
+    }
+
+    const targetUrl = `/#f=${rawSlug}&parent=${rawParentRef}`;
+
+    // Reuse existing child registration short link if already created
+    const existing = Object.values(serverStore.platformData.shortLinks || {}).find(
+      (item) =>
+        item &&
+        item.active !== false &&
+        item.category === 'child_registration' &&
+        normalizeShortLinkTargetUrl(item.targetUrl) === targetUrl
+    );
+    if (existing) {
+      return res.status(200).json({ success: true, shortLink: existing, reused: true });
+    }
+
+    const verifiedForm = await verifyPublishedFormBySlugViaRest(rawSlug);
+    if (!verifiedForm) {
+      return res.status(404).json({ success: false, error: 'Published event form not found for child link.' });
+    }
+
+    const code = await generateUniqueShortCode();
+    const now = new Date().toISOString();
+    const record: ServerShortLink = {
+      id: code,
+      code,
+      targetUrl,
+      title: (rawTitle ? `Family Link: ${rawTitle} (${rawParentRef})` : `Family Registration (${rawParentRef})`).slice(
+        0,
+        200
+      ),
+      category: 'child_registration',
+      resourceId: `${verifiedForm.id}:${rawParentRef}`.slice(0, 128),
+      ownerId: verifiedForm.ownerId || 'admin-1',
+      clicks: 0,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    serverStore.platformData.shortLinks[record.code] = record;
+    serverStore.persistPlatformData();
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      await adminDb.collection('short_links').doc(record.code).set(record, { merge: true }).catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, shortLink: record, reused: false });
+  });
+
+  // Authenticated: List Short Links
+  app.get('/api/short-links', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const allLinks = await readAllShortLinks(caller.firebaseIdToken);
+    const requestedOwner = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+
+    if (requestedOwner && !caller.isUniversalAdmin && requestedOwner !== caller.uid && requestedOwner !== caller.firebaseUid) {
+      return res.status(403).json({ success: false, error: 'Cross-account short link listing is forbidden.' });
+    }
+
+    const filtered = allLinks
+      .filter((item) => {
+        if (!item) return false;
+        if (caller.isUniversalAdmin) {
+          return requestedOwner ? item.ownerId === requestedOwner : true;
+        }
+        return item.ownerId === caller.uid || (caller.firebaseUid && item.ownerId === caller.firebaseUid);
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    return res.status(200).json({ success: true, links: filtered });
+  });
+
+  // Authenticated: Create or Reuse Short Link
+  app.post('/api/short-links', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const userRec = serverStore.platformData.users?.[caller.uid] || serverStore.findUserByEmail(caller.email);
+    if (userRec?.status === 'suspended' && !caller.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Suspended accounts cannot create short links.' });
+    }
+
+    const targetUrl = normalizeShortLinkTargetUrl(req.body?.targetUrl);
+    if (!targetUrl) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter a valid http(s) URL or Forgex platform route (starting with /# or /).',
+      });
+    }
+
+    const ownerId =
+      caller.isUniversalAdmin && typeof req.body?.ownerId === 'string' && req.body.ownerId.trim()
+        ? req.body.ownerId.trim().slice(0, 128)
+        : caller.uid;
+    const category = inferShortLinkCategory(targetUrl, req.body?.category);
+    const resourceId =
+      typeof req.body?.resourceId === 'string' && req.body.resourceId.trim()
+        ? req.body.resourceId.trim().slice(0, 128)
+        : undefined;
+    const title =
+      typeof req.body?.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim().slice(0, 200)
+        : targetUrl.slice(0, 120);
+    const customCodeRaw = typeof req.body?.customCode === 'string' ? req.body.customCode.trim() : '';
+    const forceNew = Boolean(req.body?.forceNew);
+
+    const allLinks = await readAllShortLinks(caller.firebaseIdToken);
+
+    if (customCodeRaw) {
+      const sanitizedCustom = sanitizeShortCodeInput(customCodeRaw);
+      if (!sanitizedCustom) {
+        return res.status(400).json({
+          success: false,
+          error: 'Custom short alias must be 3–40 characters (letters, numbers, hyphens, or underscores) and not a reserved route.',
+        });
+      }
+      const lowerCustom = sanitizedCustom.toLowerCase();
+      const collision = allLinks.find((l) => l.code.toLowerCase() === lowerCustom);
+      if (collision) {
+        const isSameOwner =
+          collision.ownerId === caller.uid ||
+          (caller.firebaseUid && collision.ownerId === caller.firebaseUid) ||
+          caller.isUniversalAdmin;
+        if (isSameOwner && normalizeShortLinkTargetUrl(collision.targetUrl) === targetUrl && collision.active !== false) {
+          return res.status(200).json({ success: true, shortLink: collision, reused: true });
+        }
+        return res.status(409).json({
+          success: false,
+          error: `The short alias "/s/${sanitizedCustom}" is already in use. Please choose another alias.`,
+        });
+      }
+
+      const now = new Date().toISOString();
+      const created: ServerShortLink = {
+        id: sanitizedCustom,
+        code: sanitizedCustom,
+        targetUrl,
+        title,
+        category,
+        ...(resourceId ? { resourceId } : {}),
+        ownerId,
+        ...(caller.email ? { ownerEmail: caller.email.slice(0, 254) } : {}),
+        clicks: 0,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+      serverStore.platformData.shortLinks[created.code] = created;
+      serverStore.persistPlatformData();
+      await syncShortLinkToFirestore(created, caller.firebaseIdToken).catch(() => {});
+
+      return res.status(200).json({ success: true, shortLink: created, reused: false });
+    }
+
+    if (!forceNew) {
+      const existing = allLinks.find(
+        (l) =>
+          l.active !== false &&
+          (l.ownerId === ownerId ||
+            (caller.firebaseUid && ownerId === caller.uid && l.ownerId === caller.firebaseUid)) &&
+          normalizeShortLinkTargetUrl(l.targetUrl) === targetUrl
+      );
+      if (existing) {
+        serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+        serverStore.platformData.shortLinks[existing.code] = existing;
+        return res.status(200).json({ success: true, shortLink: existing, reused: true });
+      }
+    }
+
+    const code = await generateUniqueShortCode();
+    const now = new Date().toISOString();
+    const created: ServerShortLink = {
+      id: code,
+      code,
+      targetUrl,
+      title,
+      category,
+      ...(resourceId ? { resourceId } : {}),
+      ownerId,
+      ...(caller.email ? { ownerEmail: caller.email.slice(0, 254) } : {}),
+      clicks: 0,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    serverStore.platformData.shortLinks[created.code] = created;
+    serverStore.persistPlatformData();
+    await syncShortLinkToFirestore(created, caller.firebaseIdToken).catch(() => {});
+
+    return res.status(200).json({ success: true, shortLink: created, reused: false });
+  });
+
+  // Authenticated: Bulk Generate Short Links for Existing Platform Resources
+  app.post('/api/short-links/bulk-sync', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const userRec = serverStore.platformData.users?.[caller.uid] || serverStore.findUserByEmail(caller.email);
+    if (userRec?.status === 'suspended' && !caller.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Suspended accounts cannot manage short links.' });
+    }
+
+    const allLinks = await readAllShortLinks(caller.firebaseIdToken);
+    const existingByOwnerAndUrl = new Map<string, ServerShortLink>();
+    for (const l of allLinks) {
+      if (!l || l.active === false) continue;
+      const norm = normalizeShortLinkTargetUrl(l.targetUrl);
+      if (norm) {
+        existingByOwnerAndUrl.set(`${l.ownerId}::${norm}`, l);
+      }
+    }
+
+    const candidates: Array<{
+      targetUrl: string;
+      title: string;
+      category: ServerShortLinkCategory;
+      resourceId?: string;
+      ownerId: string;
+      ownerEmail?: string;
+    }> = [];
+
+    // Client-supplied items (forms, helpdesks, etc. fetched from Firestore)
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    for (const item of rawItems.slice(0, 300)) {
+      const targetUrl = normalizeShortLinkTargetUrl(item?.targetUrl);
+      if (!targetUrl) continue;
+      const itemOwner =
+        caller.isUniversalAdmin && typeof item?.ownerId === 'string' && item.ownerId.trim()
+          ? item.ownerId.trim().slice(0, 128)
+          : caller.uid;
+      candidates.push({
+        targetUrl,
+        title: typeof item?.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 200) : targetUrl,
+        category: inferShortLinkCategory(targetUrl, item?.category),
+        resourceId: typeof item?.resourceId === 'string' && item.resourceId.trim() ? item.resourceId.trim().slice(0, 128) : undefined,
+        ownerId: itemOwner,
+        ownerEmail: caller.email,
+      });
+    }
+
+    // Server-known Volunteer Forms & WhatsApp invite links
+    const allVolForms = await readAllVolunteerCollectionDocs<ServerVolunteerForm>(
+      'volunteer_forms',
+      caller.firebaseIdToken
+    );
+    for (const vf of allVolForms) {
+      if (!vf || !vf.id) continue;
+      const isMine =
+        vf.ownerId === caller.uid || (caller.firebaseUid && vf.ownerId === caller.firebaseUid);
+      if (!caller.isUniversalAdmin && !isMine) continue;
+      const vfSlug = vf.slug || vf.id;
+      candidates.push({
+        targetUrl: `/#v=${vfSlug}`,
+        title: `Volunteer: ${vf.title || vfSlug}`,
+        category: 'volunteer_form',
+        resourceId: vf.id,
+        ownerId: vf.ownerId || caller.uid,
+        ownerEmail: vf.ownerEmail || caller.email,
+      });
+      if (vf.whatsappLink && /^https?:\/\//i.test(vf.whatsappLink.trim())) {
+        candidates.push({
+          targetUrl: vf.whatsappLink.trim(),
+          title: `WhatsApp Group: ${vf.title || vfSlug}`,
+          category: 'whatsapp',
+          resourceId: vf.id,
+          ownerId: vf.ownerId || caller.uid,
+          ownerEmail: vf.ownerEmail || caller.email,
+        });
+      }
+    }
+
+    // Always include Registration Portal link
+    candidates.push({
+      targetUrl: '/#portal',
+      title: 'Attendee Registration & Pass Portal',
+      category: 'portal',
+      resourceId: 'portal',
+      ownerId: caller.uid,
+      ownerEmail: caller.email,
+    });
+
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    let createdCount = 0;
+
+    for (const c of candidates) {
+      const key = `${c.ownerId}::${c.targetUrl}`;
+      const altKey = caller.firebaseUid && c.ownerId === caller.uid ? `${caller.firebaseUid}::${c.targetUrl}` : '';
+      if (existingByOwnerAndUrl.has(key) || (altKey && existingByOwnerAndUrl.has(altKey))) {
+        continue;
+      }
+      const code = await generateUniqueShortCode();
+      const now = new Date().toISOString();
+      const record: ServerShortLink = {
+        id: code,
+        code,
+        targetUrl: c.targetUrl,
+        title: c.title,
+        category: c.category,
+        ...(c.resourceId ? { resourceId: c.resourceId } : {}),
+        ownerId: c.ownerId,
+        ...(c.ownerEmail ? { ownerEmail: c.ownerEmail.slice(0, 254) } : {}),
+        clicks: 0,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      serverStore.platformData.shortLinks[record.code] = record;
+      existingByOwnerAndUrl.set(key, record);
+      createdCount++;
+      await syncShortLinkToFirestore(record, caller.firebaseIdToken).catch(() => {});
+    }
+
+    if (createdCount > 0) {
+      serverStore.persistPlatformData();
+    }
+
+    const updatedList = (await readAllShortLinks(caller.firebaseIdToken))
+      .filter((item) => {
+        if (!item) return false;
+        if (caller.isUniversalAdmin) return true;
+        return item.ownerId === caller.uid || (caller.firebaseUid && item.ownerId === caller.firebaseUid);
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+    return res.status(200).json({ success: true, createdCount, links: updatedList });
+  });
+
+  // Authenticated: Update Short Link
+  app.patch('/api/short-links/:code', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const rawCode = decodeURIComponent(String(req.params.code || '')).trim();
+    if (!SHORT_CODE_RE.test(rawCode)) {
+      return res.status(400).json({ success: false, error: 'Invalid short code.' });
+    }
+
+    const existing = await readShortLinkByCode(rawCode, caller.firebaseIdToken);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Short link not found.' });
+    }
+
+    const isOwner =
+      existing.ownerId === caller.uid ||
+      (caller.firebaseUid && existing.ownerId === caller.firebaseUid);
+    if (!isOwner && !caller.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Cross-account short link modification is forbidden.' });
+    }
+
+    const nextTarget =
+      typeof req.body?.targetUrl === 'string' ? normalizeShortLinkTargetUrl(req.body.targetUrl) : existing.targetUrl;
+    if (!nextTarget) {
+      return res.status(400).json({ success: false, error: 'Invalid target URL.' });
+    }
+
+    const updated: ServerShortLink = {
+      ...existing,
+      targetUrl: nextTarget,
+      title:
+        typeof req.body?.title === 'string' && req.body.title.trim()
+          ? req.body.title.trim().slice(0, 200)
+          : existing.title,
+      category:
+        typeof req.body?.category === 'string' && SHORT_LINK_CATEGORIES.has(req.body.category as ServerShortLinkCategory)
+          ? (req.body.category as ServerShortLinkCategory)
+          : inferShortLinkCategory(nextTarget, existing.category),
+      active: typeof req.body?.active === 'boolean' ? req.body.active : existing.active,
+      updatedAt: new Date().toISOString(),
+    };
+
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    serverStore.platformData.shortLinks[updated.code] = updated;
+    serverStore.persistPlatformData();
+    await syncShortLinkToFirestore(updated, caller.firebaseIdToken).catch(() => {});
+
+    return res.status(200).json({ success: true, shortLink: updated });
+  });
+
+  // Authenticated: Delete Short Link
+  app.delete('/api/short-links/:code', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required.' });
+    }
+
+    const rawCode = decodeURIComponent(String(req.params.code || '')).trim();
+    if (!SHORT_CODE_RE.test(rawCode)) {
+      return res.status(400).json({ success: false, error: 'Invalid short code.' });
+    }
+
+    const existing = await readShortLinkByCode(rawCode, caller.firebaseIdToken);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Short link not found.' });
+    }
+
+    const isOwner =
+      existing.ownerId === caller.uid ||
+      (caller.firebaseUid && existing.ownerId === caller.firebaseUid);
+    if (!isOwner && !caller.isUniversalAdmin) {
+      return res.status(403).json({ success: false, error: 'Cross-account short link deletion is forbidden.' });
+    }
+
+    if (serverStore.platformData.shortLinks) {
+      delete serverStore.platformData.shortLinks[existing.code];
+      serverStore.persistPlatformData();
+    }
+    await deleteShortLinkFromFirestore(existing.code, caller.firebaseIdToken).catch(() => {});
+
+    return res.status(200).json({ success: true, code: existing.code });
   });
 
   // Always return JSON for unmatched /api/* endpoints instead of HTML/text fallback

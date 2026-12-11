@@ -13,7 +13,7 @@ import {
   WebsiteVisitEntry,
   AccountAppeal,
 } from '../types';
-import { dbService, UNIVERSAL_ADMIN_EMAIL } from '../services/db';
+import { dbService, UNIVERSAL_ADMIN_EMAIL, formatShortUrl } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Users,
@@ -109,6 +109,37 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
   const [notifPublished, setNotifPublished] = useState(true);
   const [notifSaving, setNotifSaving] = useState(false);
   const [notificationToDelete, setNotificationToDelete] = useState<GlobalNotification | null>(null);
+
+  const handleCopyShortFormLink = async (form: EventForm) => {
+    const targetUrl = `/#f=${form.slug}`;
+    let linkToCopy = `${window.location.origin}/#f=${form.slug}`;
+    try {
+      const sl = await dbService.getOrCreateShortLink(
+        {
+          targetUrl,
+          title: `Event Form: ${form.title || form.slug}`,
+          category: 'event_form',
+          resourceId: form.id,
+          ownerId: form.ownerId,
+        },
+        true
+      );
+      linkToCopy = formatShortUrl(sl.code);
+    } catch {
+      // fallback cleanly
+    }
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      showToast(
+        linkToCopy.includes('/s/')
+          ? `Short link copied: ${linkToCopy}`
+          : 'Form link copied to clipboard!',
+        'success'
+      );
+    } catch {
+      showToast(`Link ready: ${linkToCopy}`, 'info');
+    }
+  };
 
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
   const [selectedUserCreds, setSelectedUserCreds] = useState<AdminUserCredentialsBundle | null>(null);
@@ -1911,6 +1942,14 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                           >
                             <ClipboardList className="w-3.5 h-3.5" /> Responses ({countToShow})
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShortFormLink(f)}
+                            className="px-3 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200 font-semibold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                            title="Generate & Copy Short Link"
+                          >
+                            <Copy className="w-3.5 h-3.5" /> Short Link
+                          </button>
                           {onOpenPublicLink && (
                             <button
                               type="button"
@@ -3192,6 +3231,13 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                           >
                             {f.status}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShortFormLink(f)}
+                            className="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold rounded-lg cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" /> Short Link
+                          </button>
                           {onOpenPublicLink && (
                             <button
                               type="button"

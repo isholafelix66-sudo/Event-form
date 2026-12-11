@@ -413,6 +413,30 @@
       },
       "required": ["id", "registrationId", "formId", "ownerId", "recipientEmail", "status", "timestamp"]
     },
+    "ShortLink": {
+      "title": "ShortLink",
+      "description": "Shortened URL redirect entry for event forms, volunteer forms, WhatsApp invites, help desks, portals, and custom links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40 },
+        "code": { "type": "string", "maxLength": 40 },
+        "targetUrl": { "type": "string", "maxLength": 2048 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": ["event_form", "child_registration", "volunteer_form", "whatsapp", "helpdesk", "portal", "custom"]
+        },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "maxLength": 254 },
+        "clicks": { "type": "number" },
+        "lastClickedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "code", "targetUrl", "title", "category", "ownerId", "clicks", "active", "createdAt", "updatedAt"]
+    },
     "HealthCheck": {
       "title": "HealthCheck",
       "description": "Connectivity verification document.",
@@ -506,6 +530,10 @@
     "/volunteer_email_logs/{logId}": {
       "schema": { "$ref": "VolunteerEmailLog" },
       "description": "Owner-isolated audit logs for automated volunteer confirmation emails."
+    },
+    "/short_links/{code}": {
+      "schema": { "$ref": "ShortLink" },
+      "description": "Persistent short link redirect records with public get for active links and owner isolation for management."
     },
     "/test/{docId}": {
       "schema": { "$ref": "HealthCheck" },

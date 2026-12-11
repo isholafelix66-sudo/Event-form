@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { EventForm, Question, QuestionType, FormStatus } from '../types';
-import { dbService } from '../services/db';
+import { dbService, formatShortUrl } from '../services/db';
 import {
   Save,
   Eye,
@@ -165,6 +165,7 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
   const [lastSavedTimestamp, setLastSavedTimestamp] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [shortCode, setShortCode] = useState<string | null>(null);
   const [isLoadingForm, setIsLoadingForm] = useState(false);
 
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -454,6 +455,19 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       if (onFormSaved) {
         onFormSaved(saved);
       }
+
+      if (saved.slug) {
+        dbService
+          .getOrCreateShortLink({
+            targetUrl: `/#f=${saved.slug}`,
+            title: `Event Form: ${saved.title || saved.slug}`,
+            category: 'event_form',
+            resourceId: saved.id,
+            ownerId: saved.ownerId || ownerId,
+          })
+          .then((sl) => setShortCode(sl.code))
+          .catch(() => {});
+      }
     } catch (err) {
       console.error('Failed to save form:', err);
       setSaveStatus('error');
@@ -461,13 +475,58 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
     }
   };
 
-  const publicUrl = `${window.location.origin}/#f=${form.slug}`;
+  useEffect(() => {
+    if (!form.slug) {
+      setShortCode(null);
+      return;
+    }
+    let cancelled = false;
+    dbService
+      .getShortLinks(ownerId)
+      .then((list) => {
+        if (cancelled) return;
+        const target = `/#f=${form.slug}`;
+        const match = list.find((item) => item.active !== false && item.targetUrl === target);
+        setShortCode(match?.code || null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [form.slug, ownerId]);
 
-  const copyPublicLink = () => {
-    navigator.clipboard.writeText(publicUrl);
-    setCopiedLink(true);
-    showToast('Public registration link copied to clipboard!', 'success');
-    setTimeout(() => setCopiedLink(false), 2500);
+  const publicUrl = shortCode ? formatShortUrl(shortCode) : `${window.location.origin}/#f=${form.slug}`;
+
+  const copyPublicLink = async () => {
+    try {
+      let urlToCopy = publicUrl;
+      if (!shortCode && form.slug) {
+        try {
+          const sl = await dbService.getOrCreateShortLink({
+            targetUrl: `/#f=${form.slug}`,
+            title: `Event Form: ${form.title || form.slug}`,
+            category: 'event_form',
+            resourceId: form.id,
+            ownerId: form.ownerId || ownerId,
+          });
+          setShortCode(sl.code);
+          urlToCopy = formatShortUrl(sl.code);
+        } catch {
+          // fallback to standard URL
+        }
+      }
+      await navigator.clipboard.writeText(urlToCopy);
+      setCopiedLink(true);
+      showToast(
+        urlToCopy.includes('/s/')
+          ? `Short link copied: ${urlToCopy}`
+          : 'Public registration link copied to clipboard!',
+        'success'
+      );
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast('Could not copy link automatically.', 'error');
+    }
   };
 
   if (isLoadingForm) {
@@ -520,8 +579,10 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                 {form.status === 'draft' ? 'Unpublished' : form.status}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
-              <span className="font-mono text-lime-700 font-semibold">/f/{form.slug}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 mt-0.5">
+              <span className="font-mono text-lime-700 font-semibold">
+                {shortCode ? `/s/${shortCode}` : `/f/${form.slug}`}
+              </span>
               <span>•</span>
               {saveStatus === 'saving' && (
                 <span className="inline-flex items-center gap-1 text-lime-700 font-bold">
@@ -587,12 +648,12 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={copyPublicLink}
-            title="Copy Public Link"
+            onClick={() => void copyPublicLink()}
+            title={shortCode ? `Copy Short Link (/s/${shortCode})` : 'Generate & Copy Short Link'}
             className="inline-flex items-center gap-1 px-3 py-2 bg-[#16231C] hover:bg-white/10 text-[#E8E8E8] border border-white/15 text-xs font-bold rounded-xl transition cursor-pointer"
           >
             {copiedLink ? <Check className="w-3.5 h-3.5 text-[#C0FD02]" /> : <Copy className="w-3.5 h-3.5 text-[#C0FD02]" />}
-            <span className="hidden sm:inline">{copiedLink ? 'Copied' : 'Copy Link'}</span>
+            <span className="hidden sm:inline">{copiedLink ? 'Copied Short Link' : 'Short Link'}</span>
           </button>
 
           {onOpenPublicLink && (

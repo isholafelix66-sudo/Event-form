@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { EventForm, FormStatus, UserRole } from '../types';
-import { dbService } from '../services/db';
+import { EventForm, FormStatus, UserRole, ShortLink } from '../types';
+import { dbService, formatShortUrl, normalizeShortTargetUrl } from '../services/db';
 import {
   Plus,
   Search,
@@ -60,6 +60,7 @@ export const FormsList: React.FC<FormsListProps> = ({
   const [responsesPermissionDenied, setResponsesPermissionDenied] = useState(
     () => dbService.getResponsesPermissionDenied()
   );
+  const [shortLinksByTarget, setShortLinksByTarget] = useState<Record<string, ShortLink>>({});
 
   const canManage = currentRole === 'super_admin' || currentRole === 'admin';
 
@@ -72,11 +73,23 @@ export const FormsList: React.FC<FormsListProps> = ({
     const unsubPerm = dbService.subscribeResponsesPermissionDenied((denied) => {
       setResponsesPermissionDenied(denied);
     });
+    dbService
+      .getShortLinks(isUniversalAdmin ? undefined : ownerId, isUniversalAdmin)
+      .then((links) => {
+        const nextMap: Record<string, ShortLink> = {};
+        links.forEach((l) => {
+          if (l.active !== false) {
+            nextMap[normalizeShortTargetUrl(l.targetUrl)] = l;
+          }
+        });
+        setShortLinksByTarget(nextMap);
+      })
+      .catch(() => {});
     return () => {
       unsub();
       unsubPerm();
     };
-  }, [ownerId]);
+  }, [ownerId, isUniversalAdmin]);
 
   const handleTogglePublish = async (form: EventForm) => {
     const targetStatus: FormStatus = form.status === 'published' ? 'draft' : 'published';
@@ -160,12 +173,43 @@ export const FormsList: React.FC<FormsListProps> = ({
     }
   };
 
-  const handleCopyLink = (slug: string) => {
-    const link = `${window.location.origin}/#f=${slug}`;
-    navigator.clipboard.writeText(link);
-    setCopiedSlug(slug);
-    showToast('Public registration link copied to clipboard!', 'success');
-    setTimeout(() => setCopiedSlug(null), 2000);
+  const handleCopyLink = async (form: EventForm) => {
+    const targetUrl = `/#f=${form.slug}`;
+    const existing = shortLinksByTarget[targetUrl];
+    let linkToCopy = existing ? formatShortUrl(existing.code) : `${window.location.origin}/#f=${form.slug}`;
+
+    if (!existing) {
+      try {
+        const created = await dbService.getOrCreateShortLink(
+          {
+            targetUrl,
+            title: `Event Form: ${form.title || form.slug}`,
+            category: 'event_form',
+            resourceId: form.id,
+            ownerId: form.ownerId || ownerId,
+          },
+          isUniversalAdmin
+        );
+        setShortLinksByTarget((prev) => ({ ...prev, [targetUrl]: created }));
+        linkToCopy = formatShortUrl(created.code);
+      } catch {
+        // fallback cleanly to canonical URL if offline
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(linkToCopy);
+      setCopiedSlug(form.slug);
+      showToast(
+        linkToCopy.includes('/s/')
+          ? `Short link copied: ${linkToCopy}`
+          : 'Public registration link copied to clipboard!',
+        'success'
+      );
+      setTimeout(() => setCopiedSlug(null), 2000);
+    } catch {
+      showToast(`Link ready: ${linkToCopy}`, 'info');
+    }
   };
 
   const filteredForms = forms.filter((f) => {
@@ -438,7 +482,9 @@ export const FormsList: React.FC<FormsListProps> = ({
                       )}
 
                       <span className="text-[10px] font-mono font-bold bg-[#0A140F]/85 text-[#E8E8E8] px-2 py-0.5 rounded-lg border border-white/15">
-                        /f/{form.slug}
+                        {shortLinksByTarget[`/#f=${form.slug}`]
+                          ? `/s/${shortLinksByTarget[`/#f=${form.slug}`].code}`
+                          : `/f/${form.slug}`}
                       </span>
                     </div>
 
@@ -591,7 +637,12 @@ export const FormsList: React.FC<FormsListProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => handleCopyLink(form.slug)}
+                        onClick={() => void handleCopyLink(form)}
+                        title={
+                          shortLinksByTarget[`/#f=${form.slug}`]
+                            ? `Copy Short Link (/s/${shortLinksByTarget[`/#f=${form.slug}`].code})`
+                            : 'Generate & Copy Short Link'
+                        }
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] text-xs font-semibold text-[#E8E8E8] bg-[#16231C] border border-white/15 rounded-lg hover:bg-white/10 transition cursor-pointer"
                       >
                         {copiedSlug === form.slug ? (
@@ -602,7 +653,7 @@ export const FormsList: React.FC<FormsListProps> = ({
                         ) : (
                           <>
                             <Copy className="w-3.5 h-3.5 shrink-0" />
-                            <span>Copy</span>
+                            <span>Short Link</span>
                           </>
                         )}
                       </button>

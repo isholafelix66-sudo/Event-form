@@ -28,6 +28,7 @@ import {
   Smartphone,
   Download,
   HeartHandshake,
+  Link2,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -100,6 +101,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'checkin', label: 'Check-In Desk', icon: QrCode, roles: ['super_admin', 'admin', 'checkin_officer'], universalOnly: false },
     { id: 'helpdesk', label: 'AI Help Desk', icon: HelpCircle, roles: ['super_admin'], universalOnly: true },
     { id: 'email', label: 'Email Centre', icon: Mail, roles: ['super_admin', 'admin'], universalOnly: false },
+    { id: 'links', label: 'Short Links', icon: Link2, roles: ['super_admin', 'admin'], universalOnly: false },
     { id: 'support', label: 'Support & Bug Reports', icon: LifeBuoy, roles: ['super_admin', 'admin', 'event_officer', 'agent', 'checkin_officer'], universalOnly: false },
     { id: 'settings', label: isUniversalAdmin ? 'Platform Settings' : 'Account Settings', icon: Settings, roles: ['super_admin', 'admin'], universalOnly: false },
   ];

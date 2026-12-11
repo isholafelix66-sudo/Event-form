@@ -99,6 +99,7 @@ const SupportPage = lazyWithRetry(() => import('./components/SupportPage').then(
 const UserWorkspaceLockModal = lazyWithRetry(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })), 'UserWorkspaceLockModal');
 const AdminAppLockModal = lazyWithRetry(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })), 'AdminAppLockModal');
 const VolunteerManager = lazyWithRetry(() => import('./components/VolunteerManager').then((m) => ({ default: m.VolunteerManager })), 'VolunteerManager');
+const ShortLinksManager = lazyWithRetry(() => import('./components/ShortLinksManager').then((m) => ({ default: m.ShortLinksManager })), 'ShortLinksManager');
 
 function preloadWorkspaceModules(): void {
   if (typeof window === 'undefined') return;
@@ -112,6 +113,7 @@ function preloadWorkspaceModules(): void {
     void import('./components/SettingsView');
     void import('./components/UsersManager');
     void import('./components/VolunteerManager');
+    void import('./components/ShortLinksManager');
     void import('./components/SupportPage');
   };
   if ('requestIdleCallback' in window) {
@@ -309,6 +311,19 @@ function AppContent() {
     );
   });
 
+  const [shortLinkCode, setShortLinkCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const rawHash = window.location.hash;
+    const rawPath = window.location.pathname;
+    if (rawHash.startsWith('#s=')) {
+      return rawHash.replace('#s=', '').split('&')[0].split('?')[0].trim() || null;
+    }
+    if (rawPath.startsWith('/s/')) {
+      return rawPath.replace('/s/', '').split('/')[0].split('?')[0].trim() || null;
+    }
+    return null;
+  });
+
   const [isNotFound, setIsNotFound] = useState<boolean>(false);
   const [editingFormId, setEditingFormId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -334,6 +349,23 @@ function AppContent() {
     const path = rawPath.toLowerCase();
 
     setIsNotFound(false);
+
+    // -1. Short Link SPA Fallback (/s/:code or #s=:code)
+    if (rawHash.startsWith('#s=')) {
+      const code = rawHash.replace('#s=', '').trim().split('&')[0].split('?')[0];
+      if (code) {
+        setShortLinkCode(code);
+        return;
+      }
+    }
+    if (rawPath.startsWith('/s/')) {
+      const code = rawPath.replace('/s/', '').trim().split('/')[0].split('?')[0];
+      if (code) {
+        setShortLinkCode(code);
+        return;
+      }
+    }
+    setShortLinkCode(null);
 
     // 0. Direct Public Help Desk Link
     if (rawHash.startsWith('#helpdesk=')) {
@@ -449,6 +481,7 @@ function AppContent() {
         else if (hash === '#helpdesk') setCurrentTab('helpdesk');
         else if (hash === '#support') setCurrentTab('support');
         else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
+        else if (hash === '#links' || hash.startsWith('#links')) setCurrentTab('links');
         else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
         else if (hash === '#volunteers' || hash.startsWith('#volunteers')) setCurrentTab('volunteers');
         else if (hash === '#forms' || hash.startsWith('#forms')) setCurrentTab('forms');
@@ -497,6 +530,7 @@ function AppContent() {
     else if (hash === '#support') setCurrentTab('support');
     else if (hash === '#helpdesk' && stayUniversal) setCurrentTab('helpdesk');
     else if (hash === '#email' || hash.startsWith('#email')) setCurrentTab('email');
+    else if (hash === '#links' || hash.startsWith('#links')) setCurrentTab('links');
     else if (hash === '#responses' || hash.startsWith('#responses')) setCurrentTab('responses');
     else if (hash === '#volunteers' || hash.startsWith('#volunteers')) setCurrentTab('volunteers');
     else if (hash === '#forms' || hash.startsWith('#forms')) setCurrentTab('forms');
@@ -1241,6 +1275,30 @@ function AppContent() {
   // 0. PUBLIC ROUTES (STRICTLY ISOLATED - NO ADMIN CHROME OR SIDEBAR)
   // =========================================================================
 
+  if (shortLinkCode) {
+    return (
+      <ShortLinkRedirectView
+        code={shortLinkCode}
+        onResolvedInternal={(hashFragment) => {
+          setShortLinkCode(null);
+          if (window.location.pathname.startsWith('/s/')) {
+            window.history.replaceState({}, '', '/');
+          }
+          window.location.hash = hashFragment.replace(/^#/, '');
+          checkUrlRouting();
+        }}
+        onGoHome={() => {
+          setShortLinkCode(null);
+          if (window.location.pathname.startsWith('/s/')) {
+            window.history.replaceState({}, '', '/');
+          }
+          window.location.hash = '';
+          checkUrlRouting();
+        }}
+      />
+    );
+  }
+
   if (publicHelpDeskSlug) {
     return (
       <Suspense fallback={<RouteFallback variant="form" />}>
@@ -1756,6 +1814,13 @@ function AppContent() {
                 />
               )}
 
+              {currentTab === 'links' && (
+                <ShortLinksManager
+                  ownerId={workspaceOwnerId}
+                  isUniversalAdmin={isUniversalAdmin}
+                />
+              )}
+
               {currentTab === 'support' && (
                 <SupportPage
                   ownerId={workspaceOwnerId || 'admin-1'}
@@ -1958,6 +2023,80 @@ const SuspendedWorkspaceView: React.FC<SuspendedWorkspaceViewProps> = ({
         </div>
         <p className="text-[11px] text-[#E8E8E8]/45">EventForm Support Operations</p>
       </div>
+    </div>
+  );
+};
+
+interface ShortLinkRedirectViewProps {
+  code: string;
+  onResolvedInternal: (hashFragment: string) => void;
+  onGoHome: () => void;
+}
+
+const ShortLinkRedirectView: React.FC<ShortLinkRedirectViewProps> = ({
+  code,
+  onResolvedInternal,
+  onGoHome,
+}) => {
+  const [notFound, setNotFound] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setNotFound(false);
+    dbService
+      .resolveShortLink(code)
+      .then((resolved) => {
+        if (!active) return;
+        if (!resolved?.targetUrl) {
+          setNotFound(true);
+          return;
+        }
+        const target = resolved.targetUrl.trim();
+        if (target.startsWith('/#')) {
+          onResolvedInternal(target.slice(1));
+        } else if (target.startsWith('#')) {
+          onResolvedInternal(target);
+        } else {
+          window.location.replace(target);
+        }
+      })
+      .catch(() => {
+        if (active) setNotFound(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [code]);
+
+  if (notFound) {
+    return (
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex items-center justify-center p-6 font-sans">
+        <div className="max-w-md w-full bg-[#0F1B15] border border-white/10 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
+          <span className="inline-block px-3 py-1 rounded-full bg-[#C0FD02]/15 text-[#C0FD02] text-[11px] font-black uppercase tracking-wider">
+            Forgex Short Link
+          </span>
+          <h1 className="text-xl font-black text-white">Short Link Unavailable</h1>
+          <p className="text-xs text-[#E8E8E8]/70 leading-relaxed">
+            The short link <code className="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono">/s/{code}</code> could not be found, has expired, or was paused by its owner.
+          </p>
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="w-full py-3 bg-[#C0FD02] hover:brightness-95 text-[#0A140F] rounded-xl text-xs font-extrabold transition cursor-pointer"
+          >
+            Return to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] flex flex-col items-center justify-center p-6 gap-3.5 font-sans">
+      <div className="w-8 h-8 border-[3px] border-[#C0FD02]/25 border-t-[#C0FD02] rounded-full animate-spin" />
+      <p className="text-xs font-bold text-[#C0FD02] tracking-wider uppercase">
+        Redirecting /s/{code}...
+      </p>
     </div>
   );
 };

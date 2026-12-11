@@ -466,3 +466,29 @@ export interface VolunteerEmailLog {
   timestamp: string;
 }
 
+export type ShortLinkCategory =
+  | 'event_form'
+  | 'child_registration'
+  | 'volunteer_form'
+  | 'whatsapp'
+  | 'helpdesk'
+  | 'portal'
+  | 'custom';
+
+export interface ShortLink {
+  id: string;
+  code: string;
+  targetUrl: string;
+  title: string;
+  category: ShortLinkCategory;
+  resourceId?: string;
+  ownerId: string;
+  ownerEmail?: string;
+  clicks: number;
+  lastClickedAt?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+
