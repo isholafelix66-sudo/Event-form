@@ -432,21 +432,32 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
   const categories = Array.isArray(form.categories) && form.categories.length > 0 ? form.categories : ['General Volunteer'];
 
   return (
-    <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-8 sm:py-12 px-4 sm:px-6">
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div className="bg-[#0F1B15] border border-white/10 rounded-[28px] p-6 sm:p-8 shadow-2xl space-y-4">
-          <div className="text-[11px] font-black uppercase tracking-widest text-[#C0FD02] flex items-center gap-2">
-            <Users className="w-3.5 h-3.5" />
-            <span>Volunteer Registration</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
-            {form.title}
-          </h1>
-          {form.description && (
-            <p className="text-sm text-[#E8E8E8]/75 leading-relaxed whitespace-pre-line">
-              {form.description}
-            </p>
+    <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-8 sm:py-12 px-4 sm:px-6 flex flex-col justify-between">
+      <div className="max-w-2xl mx-auto w-full space-y-6">
+        <div className="bg-[#0F1B15] border border-white/10 rounded-[28px] overflow-hidden shadow-2xl">
+          {form.headerImage && (
+            <div className="w-full h-48 sm:h-64 bg-black/40 overflow-hidden relative border-b border-white/10">
+              <img
+                src={form.headerImage}
+                alt={form.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
           )}
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="text-[11px] font-black uppercase tracking-widest text-[#C0FD02] flex items-center gap-2">
+              <Users className="w-3.5 h-3.5" />
+              <span>Volunteer Registration</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
+              {form.title}
+            </h1>
+            {form.description && (
+              <p className="text-sm text-[#E8E8E8]/75 leading-relaxed whitespace-pre-line">
+                {form.description}
+              </p>
+            )}
+          </div>
         </div>
 
         <form
@@ -546,6 +557,12 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
             </button>
           </div>
         </form>
+
+        <div className="text-center py-4">
+          <span className="text-[11px] font-bold text-[#E8E8E8]/50 uppercase tracking-widest">
+            Event Form powered by Forgex Network
+          </span>
+        </div>
       </div>
     </div>
   );

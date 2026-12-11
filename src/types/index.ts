@@ -402,6 +402,7 @@ export interface VolunteerForm {
   confirmationEmailSubject?: string;
   confirmationMessage?: string;
   questions: Question[];
+  headerImage?: string;
   ownerId: string;
   ownerEmail?: string;
   ownerName?: string;

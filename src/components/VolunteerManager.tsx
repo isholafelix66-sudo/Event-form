@@ -132,6 +132,12 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   const [newCategoryInput, setNewCategoryInput] = useState('');
   const [formEmailSubject, setFormEmailSubject] = useState('');
   const [formConfirmationMsg, setFormConfirmationMsg] = useState('');
+  const [formHeaderImage, setFormHeaderImage] = useState('');
+  const [cropperOpen, setCropperOpen] = useState(false);
+  const [cropAspect, setCropAspect] = useState<number>(16 / 9);
+  const [cropZoom, setCropZoom] = useState<number>(1);
+  const [cropOffsetX, setCropOffsetX] = useState<number>(0);
+  const [cropOffsetY, setCropOffsetY] = useState<number>(0);
   const [formQuestions, setFormQuestions] = useState<Question[]>([]);
 
   // Delete Modals
@@ -298,6 +304,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setNewCategoryInput('');
     setFormEmailSubject('');
     setFormConfirmationMsg('');
+    setFormHeaderImage('');
     setFormQuestions([
       {
         id: `vq-${Date.now()}-1`,
@@ -327,6 +334,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setNewCategoryInput('');
     setFormEmailSubject(form.confirmationEmailSubject || '');
     setFormConfirmationMsg(form.confirmationMessage || '');
+    setFormHeaderImage(form.headerImage || '');
     setFormQuestions(Array.isArray(form.questions) ? form.questions.map((q) => ({ ...q })) : []);
     setBuilderOpen(true);
   };
@@ -418,6 +426,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           categories: formCategories,
           confirmationEmailSubject: formEmailSubject.trim(),
           confirmationMessage: formConfirmationMsg.trim(),
+          headerImage: formHeaderImage.trim(),
           questions: formQuestions,
           ownerId: isUniversalAdmin ? formOwnerTargetId || 'admin-1' : ownerId,
           ownerEmail: isUniversalAdmin
@@ -1575,6 +1584,70 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                   </div>
                 )}
 
+                <div className="sm:col-span-2 space-y-2">
+                  <label className="block text-xs font-bold text-[#E8E8E8]">
+                    Header Banner / Event Picture
+                  </label>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      type="url"
+                      value={formHeaderImage}
+                      onChange={(e) => setFormHeaderImage(e.target.value)}
+                      placeholder="https://example.com/event-banner.jpg or upload from device"
+                      className="flex-1 px-4 py-2.5 bg-[#0A140F] border border-white/15 rounded-xl text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02]"
+                    />
+                    <label className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#C0FD02] cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                      <span>Upload Image</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              setFormHeaderImage(String(reader.result || ''));
+                              showToast('Header image loaded from device!', 'success');
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {formHeaderImage && (
+                    <div className="relative mt-2 rounded-xl overflow-hidden border border-white/15 h-36 bg-black/40">
+                      <img
+                        src={formHeaderImage}
+                        alt="Header preview"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCropZoom(1);
+                            setCropOffsetX(0);
+                            setCropOffsetY(0);
+                            setCropperOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#C0FD02] text-[#0A140F] text-[11px] font-black transition cursor-pointer shadow-md"
+                        >
+                          Crop Image
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormHeaderImage('')}
+                          className="px-2.5 py-1 rounded-lg bg-black/75 hover:bg-rose-600 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-[#E8E8E8] mb-1.5">
                     Description / Volunteer Brief
@@ -1818,6 +1891,154 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Header Image Cropper Modal */}
+      {cropperOpen && formHeaderImage && (
+        <div className="fixed inset-0 z-50 bg-[#0A140F]/90 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#0F1B15] border border-[#C0FD02]/40 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h3 className="text-base font-black text-white">Crop Header Banner</h3>
+              <button
+                type="button"
+                onClick={() => setCropperOpen(false)}
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#E8E8E8]/75 font-bold">Aspect Ratio:</span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCropAspect(16 / 9)}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 16 / 9 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
+                  >
+                    16:9
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCropAspect(4 / 3)}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 4 / 3 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
+                  >
+                    4:3
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCropAspect(1)}
+                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 1 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
+                  >
+                    Square
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[#E8E8E8]/75 font-semibold">
+                  <span>Zoom / Scale ({cropZoom.toFixed(1)}x)</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max="3"
+                  step="0.1"
+                  value={cropZoom}
+                  onChange={(e) => setCropZoom(Number(e.target.value))}
+                  className="w-full accent-[#C0FD02]"
+                />
+              </div>
+
+              <div className="relative w-full h-56 bg-black rounded-2xl overflow-hidden border border-white/15 flex items-center justify-center">
+                <img
+                  src={formHeaderImage}
+                  alt="Crop Target"
+                  style={{
+                    transform: `scale(${cropZoom}) translate(${cropOffsetX}px, ${cropOffsetY}px)`,
+                    maxHeight: '100%',
+                    maxWidth: '100%',
+                    objectFit: 'contain',
+                  }}
+                  className="transition-transform duration-75 select-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-[#E8E8E8]/60 block mb-1">Pan Horizontal ({cropOffsetX}px)</span>
+                  <input
+                    type="range"
+                    min="-150"
+                    max="150"
+                    value={cropOffsetX}
+                    onChange={(e) => setCropOffsetX(Number(e.target.value))}
+                    className="w-full accent-[#C0FD02]"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#E8E8E8]/60 block mb-1">Pan Vertical ({cropOffsetY}px)</span>
+                  <input
+                    type="range"
+                    min="-150"
+                    max="150"
+                    value={cropOffsetY}
+                    onChange={(e) => setCropOffsetY(Number(e.target.value))}
+                    className="w-full accent-[#C0FD02]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setCropperOpen(false)}
+                className="px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const img = new Image();
+                  img.crossOrigin = 'anonymous';
+                  img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const targetWidth = 1200;
+                    const targetHeight = Math.round(targetWidth / cropAspect);
+                    canvas.width = targetWidth;
+                    canvas.height = targetHeight;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                      ctx.fillStyle = '#000000';
+                      ctx.fillRect(0, 0, targetWidth, targetHeight);
+                      ctx.save();
+                      ctx.translate(targetWidth / 2 + cropOffsetX * 2, targetHeight / 2 + cropOffsetY * 2);
+                      ctx.scale(cropZoom, cropZoom);
+                      const iw = img.width;
+                      const ih = img.height;
+                      const scale = Math.max(targetWidth / iw, targetHeight / ih);
+                      const nw = iw * scale;
+                      const nh = ih * scale;
+                      ctx.drawImage(img, -nw / 2, -nh / 2, nw, nh);
+                      ctx.restore();
+                      const croppedData = canvas.toDataURL('image/jpeg', 0.9);
+                      setFormHeaderImage(croppedData);
+                      showToast('Header banner cropped successfully!', 'success');
+                    }
+                    setCropperOpen(false);
+                  };
+                  img.src = formHeaderImage;
+                }}
+                className="px-5 py-2 rounded-xl bg-[#C0FD02] text-[#0A140F] text-xs font-black cursor-pointer"
+              >
+                Apply Crop
+              </button>
+            </div>
           </div>
         </div>
       )}

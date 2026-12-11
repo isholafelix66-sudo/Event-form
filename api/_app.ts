@@ -6011,11 +6011,13 @@ If the question is outside this knowledge base, respond politely and include [FA
             from: aligned.envelopeFrom,
             to: targetList.length > 0 ? targetList : [String(mail.to)],
           },
-          headers: mail.isTransactional
-            ? {
-                'X-Auto-Response-Suppress': 'OOF, AutoReply',
-              }
-            : undefined,
+          headers: {
+            'X-Auto-Response-Suppress': 'OOF, AutoReply',
+            'X-Priority': '1',
+            'X-MSMail-Priority': 'High',
+            'Importance': 'high',
+            'Feedback-ID': 'volunteer-reg:forgex',
+          },
         }),
         16000
       );
