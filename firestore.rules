@@ -150,7 +150,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'slug', 'title', 'status', 'ownerId'])
         && data.keys().hasOnly([
           'id', 'slug', 'title', 'description', 'status', 'eventDate', 'eventLocation',
-          'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage',
+          'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage', 'whatsappLink',
           'questions', 'ownerId', 'ownerEmail', 'responseCount', 'maxAttendees',
           'createdAt', 'updatedAt'
         ])
@@ -166,6 +166,7 @@ service cloud.firestore {
         && isOptStr(data, 'accentColor', 32)
         && isOptStr(data, 'fontFamily', 64)
         && isOptStr(data, 'confirmationMessage', 2000)
+        && isOptStr(data, 'whatsappLink', 600)
         && (!('questions' in data) || data.questions == null || (data.questions is list && data.questions.size() <= 100))
         && isValidId(data.ownerId)
         && isOptStr(data, 'ownerEmail', 254)
@@ -559,6 +560,24 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
 
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['id', 'mimeType', 'dataUrl', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'mimeType', 'dataUrl', 'byteLength', 'ownerId', 'ownerEmail',
+          'resourceType', 'resourceId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']
+        && data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 950000
+        && isOptNum(data, 'byteLength')
+        && isValidId(data.ownerId)
+        && isOptStr(data, 'ownerEmail', 254)
+        && (!('resourceType' in data) || data.resourceType == null || data.resourceType in ['form_cover', 'volunteer_header', 'general'])
+        && isOptStr(data, 'resourceId', 128)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
     // =====================================================================
     // COLLECTION MATCH BLOCKS
     // =====================================================================
@@ -684,7 +703,7 @@ service cloud.firestore {
             && incoming().id == existing().id
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'slug', 'title', 'description', 'status', 'eventDate', 'eventLocation',
-              'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage',
+              'coverImage', 'themeColor', 'accentColor', 'fontFamily', 'confirmationMessage', 'whatsappLink',
               'questions', 'ownerEmail', 'responseCount', 'maxAttendees', 'updatedAt'
             ])
           )
@@ -1214,6 +1233,31 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(code)
+        && isSignedIn()
+        && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
+    }
+
+    match /media_assets/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isUniversalAdmin();
+      allow create: if isValidId(mediaId)
+        && isSignedIn()
+        && isValidMediaAsset(incoming())
+        && incoming().id == mediaId
+        && (isUniversalAdmin() || (incoming().ownerId == request.auth.uid && isNotSuspended()));
+      allow update: if isValidId(mediaId)
+        && isSignedIn()
+        && isValidMediaAsset(incoming())
+        && (
+          isUniversalAdmin()
+          || (
+            isOwner(existing())
+            && isNotSuspended()
+            && incoming().ownerId == existing().ownerId
+            && incoming().id == existing().id
+          )
+        );
+      allow delete: if isValidId(mediaId)
         && isSignedIn()
         && ((isOwner(existing()) && isNotSuspended()) || isUniversalAdmin());
     }

@@ -42,6 +42,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onViewResponses,
   siteSettings,
   ownerId,
+  isUniversalAdmin = false,
   userDisplayName = '',
   userEmail = '',
 }) => {
@@ -118,6 +119,36 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       unsubPerm();
     };
   }, [ownerId]);
+
+  useEffect(() => {
+    if (forms.length === 0) return;
+    const isAdminScope = isUniversalAdmin || !ownerId;
+    const hasMissing = forms.some((f) => f.slug && !shortLinksByTarget[`/#f=${f.slug}`]);
+    if (!hasMissing) return;
+    let cancelled = false;
+    dbService
+      .ensureFormShortLinks(
+        {
+          eventForms: forms,
+          includeHelpdesk: true,
+        },
+        isAdminScope
+      )
+      .then((links) => {
+        if (cancelled) return;
+        const nextMap: Record<string, ShortLink> = {};
+        links.forEach((l) => {
+          if (l.active !== false) {
+            nextMap[normalizeShortTargetUrl(l.targetUrl)] = l;
+          }
+        });
+        setShortLinksByTarget(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [forms, ownerId, isUniversalAdmin, shortLinksByTarget]);
 
   const totalForms = forms.length;
   const publishedForms = forms.filter((f) => f.status === 'published').length;
@@ -475,16 +506,20 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       {f.status}
                     </span>
 
-                    <span className="hidden sm:inline-block absolute top-2.5 right-2.5 text-[10px] font-mono font-bold bg-[#0A140F]/85 text-[#E8E8E8] px-2.5 py-1 rounded-full border border-white/10">
-                      /f/{f.slug}
+                    <span className="hidden sm:inline-block absolute top-2.5 right-2.5 text-[10px] font-mono font-bold bg-[#0A140F]/85 text-[#C0FD02] px-2.5 py-1 rounded-full border border-[#C0FD02]/30">
+                      {shortLinksByTarget[`/#f=${f.slug}`]
+                        ? `/s/${shortLinksByTarget[`/#f=${f.slug}`].code}`
+                        : `/f/${f.slug}`}
                     </span>
                   </div>
 
                   <div className="flex-1 p-3.5 sm:p-5 flex flex-col justify-between gap-2.5 min-w-0">
                     <div className="space-y-1.5">
                       <div className="flex sm:hidden justify-end">
-                        <span className="text-[10px] font-mono font-bold bg-[#16231C] text-[#E8E8E8]/80 px-2 py-0.5 rounded-full border border-white/10 truncate max-w-full">
-                          /f/{f.slug}
+                        <span className="text-[10px] font-mono font-bold bg-[#16231C] text-[#C0FD02] px-2 py-0.5 rounded-full border border-[#C0FD02]/30 truncate max-w-full">
+                          {shortLinksByTarget[`/#f=${f.slug}`]
+                            ? `/s/${shortLinksByTarget[`/#f=${f.slug}`].code}`
+                            : `/f/${f.slug}`}
                         </span>
                       </div>
 

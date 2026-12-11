@@ -268,6 +268,26 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
         }
       });
       setShortLinksByTarget(nextShortMap);
+      if (loadedForms.length > 0) {
+        dbService
+          .ensureFormShortLinks(
+            {
+              volunteerForms: loadedForms,
+              existingLinks: loadedShortLinks,
+            },
+            isUniversalAdmin
+          )
+          .then((syncedLinks) => {
+            const refreshedMap: Record<string, ShortLink> = {};
+            (syncedLinks || []).forEach((sl) => {
+              if (sl.active !== false) {
+                refreshedMap[normalizeShortTargetUrl(sl.targetUrl)] = sl;
+              }
+            });
+            setShortLinksByTarget(refreshedMap);
+          })
+          .catch(() => {});
+      }
       if (settingsBundle) {
         setGlobalSettings(settingsBundle.globalSettings);
         setSettingsDraft(settingsBundle.settings);
@@ -578,6 +598,22 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
       setFormHeaderImage(compressed);
       setHeaderImgPreviewError(false);
       setCropImageSrc(compressed);
+      void dbService
+        .uploadMediaDataUrl(
+          compressed,
+          {
+            resourceType: 'volunteer_header',
+            resourceId: editingFormId || undefined,
+            ownerId: formOwnerTargetId || ownerId,
+          },
+          isUniversalAdmin
+        )
+        .then((persistentUrl) => {
+          if (persistentUrl && persistentUrl !== compressed) {
+            setFormHeaderImage((curr) => (curr === compressed ? persistentUrl : curr));
+          }
+        })
+        .catch(() => {});
     };
     reader.onerror = () => {
       showToast('Failed to load the selected image file.', 'error');
@@ -1879,6 +1915,11 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                       className="flex-1 px-3 py-2.5 bg-transparent text-xs font-mono text-white focus:outline-none"
                     />
                   </div>
+                  {formSlug.trim() && shortLinksByTarget[`/#v=${formSlug.trim()}`] && (
+                    <div className="mt-1.5 text-[11px] font-mono text-[#C0FD02] truncate">
+                      Auto Short Link: {formatShortUrl(shortLinksByTarget[`/#v=${formSlug.trim()}`].code)}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1922,7 +1963,8 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                   </label>
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <input
-                      type="url"
+                      type="text"
+                      inputMode="url"
                       value={formHeaderImage}
                       onChange={(e) => {
                         setFormHeaderImage(e.target.value);
@@ -2293,7 +2335,19 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           setFormHeaderImage(optimized);
           setHeaderImgPreviewError(false);
           setCropImageSrc(null);
-          showToast('Header picture cropped and ready!', 'success');
+          const persistentUrl = await dbService.uploadMediaDataUrl(
+            optimized,
+            {
+              resourceType: 'volunteer_header',
+              resourceId: editingFormId || undefined,
+              ownerId: formOwnerTargetId || ownerId,
+            },
+            isUniversalAdmin
+          );
+          if (persistentUrl && persistentUrl !== optimized) {
+            setFormHeaderImage(persistentUrl);
+          }
+          showToast('Header picture cropped and saved persistently!', 'success');
         }}
       />
 

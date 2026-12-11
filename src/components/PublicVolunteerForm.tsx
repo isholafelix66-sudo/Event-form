@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { VolunteerForm, VolunteerRegistration, Question } from '../types';
-import { dbService } from '../services/db';
+import { dbService, formatShortUrl } from '../services/db';
 import { BrandLogo } from './BrandLogo';
 import {
   CheckCircle2,
@@ -40,6 +40,7 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
   const [submittedResult, setSubmittedResult] = useState<{
     registration: VolunteerRegistration;
     whatsappLink: string;
+    whatsappShortCode?: string;
     emailDelivery?: { status: 'SENT' | 'FAILED' | 'SKIPPED'; error?: string; provider?: string };
   } | null>(null);
   const [copiedWhatsapp, setCopiedWhatsapp] = useState(false);
@@ -369,6 +370,9 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
 
   if (submittedResult) {
     const safeWhatsapp = dbService.sanitizeVolunteerHttpUrl(submittedResult.whatsappLink);
+    const displayWhatsappUrl = submittedResult.whatsappShortCode
+      ? formatShortUrl(submittedResult.whatsappShortCode)
+      : safeWhatsapp;
     const emailStatus = submittedResult.emailDelivery?.status;
     const regEmail = submittedResult.registration.email;
 
@@ -414,7 +418,7 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
           {safeWhatsapp ? (
             <div className="space-y-3">
               <a
-                href={safeWhatsapp}
+                href={displayWhatsappUrl || safeWhatsapp}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full min-h-[56px] py-4 px-6 bg-[#25D366] hover:bg-[#20BD5A] text-[#052E16] rounded-2xl text-sm sm:text-base font-black tracking-wide uppercase flex items-center justify-center gap-2.5 shadow-xl shadow-[#25D366]/20 transition active:scale-[0.99]"
@@ -427,7 +431,7 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(safeWhatsapp);
+                  navigator.clipboard.writeText(displayWhatsappUrl || safeWhatsapp);
                   setCopiedWhatsapp(true);
                   setTimeout(() => setCopiedWhatsapp(false), 2500);
                 }}

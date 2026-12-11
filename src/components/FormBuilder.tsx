@@ -458,13 +458,16 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
 
       if (saved.slug) {
         dbService
-          .getOrCreateShortLink({
-            targetUrl: `/#f=${saved.slug}`,
-            title: `Event Form: ${saved.title || saved.slug}`,
-            category: 'event_form',
-            resourceId: saved.id,
-            ownerId: saved.ownerId || ownerId,
-          })
+          .getOrCreateShortLink(
+            {
+              targetUrl: `/#f=${saved.slug}`,
+              title: `Event Form: ${saved.title || saved.slug}`,
+              category: 'event_form',
+              resourceId: saved.id,
+              ownerId: saved.ownerId || ownerId,
+            },
+            !ownerId
+          )
           .then((sl) => setShortCode(sl.code))
           .catch(() => {});
       }
@@ -481,19 +484,41 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       return;
     }
     let cancelled = false;
-    dbService
-      .getShortLinks(ownerId)
-      .then((list) => {
-        if (cancelled) return;
-        const target = `/#f=${form.slug}`;
-        const match = list.find((item) => item.active !== false && item.targetUrl === target);
-        setShortCode(match?.code || null);
-      })
-      .catch(() => {});
+    const isAdminScope = !ownerId;
+    const target = `/#f=${form.slug}`;
+    const timer = setTimeout(() => {
+      dbService
+        .getOrCreateShortLink(
+          {
+            targetUrl: target,
+            title: `Event Form: ${form.title || form.slug}`,
+            category: 'event_form',
+            resourceId: form.id,
+            ownerId: form.ownerId || ownerId,
+          },
+          isAdminScope
+        )
+        .then((sl) => {
+          if (!cancelled && sl?.code) {
+            setShortCode(sl.code);
+          }
+        })
+        .catch(() => {
+          dbService
+            .getShortLinks(ownerId, isAdminScope)
+            .then((list) => {
+              if (cancelled) return;
+              const match = list.find((item) => item.active !== false && item.targetUrl === target);
+              setShortCode(match?.code || null);
+            })
+            .catch(() => {});
+        });
+    }, 350);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [form.slug, ownerId]);
+  }, [form.slug, form.id, ownerId]);
 
   const publicUrl = shortCode ? formatShortUrl(shortCode) : `${window.location.origin}/#f=${form.slug}`;
 
@@ -502,13 +527,16 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
       let urlToCopy = publicUrl;
       if (!shortCode && form.slug) {
         try {
-          const sl = await dbService.getOrCreateShortLink({
-            targetUrl: `/#f=${form.slug}`,
-            title: `Event Form: ${form.title || form.slug}`,
-            category: 'event_form',
-            resourceId: form.id,
-            ownerId: form.ownerId || ownerId,
-          });
+          const sl = await dbService.getOrCreateShortLink(
+            {
+              targetUrl: `/#f=${form.slug}`,
+              title: `Event Form: ${form.title || form.slug}`,
+              category: 'event_form',
+              resourceId: form.id,
+              ownerId: form.ownerId || ownerId,
+            },
+            !ownerId
+          );
           setShortCode(sl.code);
           urlToCopy = formatShortUrl(sl.code);
         } catch {
@@ -1107,6 +1135,20 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                     className="flex-1 min-w-0 block w-full px-3 py-2 text-xs bg-[#16231C] text-[#E8E8E8] focus:outline-none focus:ring-1 focus:ring-[#C0FD02] font-mono"
                   />
                 </div>
+                {shortCode && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#C0FD02]/10 border border-[#C0FD02]/30 text-[11px]">
+                    <span className="font-mono font-bold text-[#C0FD02] truncate">
+                      Short Link: {formatShortUrl(shortCode)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={copyPublicLink}
+                      className="text-[10px] font-black uppercase tracking-wider text-[#0A140F] bg-[#C0FD02] px-2 py-0.5 rounded cursor-pointer shrink-0"
+                    >
+                      {copiedLink ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1326,8 +1368,9 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
                   Or Paste Custom Image URL:
                 </label>
                 <input
-                  type="url"
-                  placeholder="https://images.unsplash.com/photo-..."
+                  type="text"
+                  inputMode="url"
+                  placeholder="https://images.unsplash.com/photo-... or /api/media/..."
                   value={form.coverImage || ''}
                   onChange={(e) => updateFormState((prev) => ({ ...prev, coverImage: e.target.value }))}
                   className="w-full px-3 py-2 text-xs bg-[#16231C] text-[#E8E8E8] border border-white/10 rounded-xl focus:border-[#C0FD02] focus:outline-none"
@@ -1346,10 +1389,22 @@ export const FormBuilder: React.FC<FormBuilderProps> = ({
         maxOutputWidth={1400}
         onCancel={() => setCropImageSrc(null)}
         onError={(msg) => showToast(msg, 'error')}
-        onApply={(croppedDataUrl) => {
-          updateFormState((prev) => ({ ...prev, coverImage: croppedDataUrl }));
+        onApply={async (croppedDataUrl) => {
           setCropImageSrc(null);
-          showToast('Cropped cover image applied and optimized!', 'success');
+          updateFormState((prev) => ({ ...prev, coverImage: croppedDataUrl }));
+          const persistentUrl = await dbService.uploadMediaDataUrl(
+            croppedDataUrl,
+            {
+              resourceType: 'form_cover',
+              resourceId: form.id,
+              ownerId: form.ownerId || ownerId,
+            },
+            !ownerId
+          );
+          if (persistentUrl && persistentUrl !== croppedDataUrl) {
+            updateFormState((prev) => ({ ...prev, coverImage: persistentUrl }));
+          }
+          showToast('Cropped cover image saved and ready!', 'success');
         }}
       />
     </div>

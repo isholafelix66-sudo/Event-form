@@ -432,6 +432,7 @@ class DatabaseService {
   private deletedResponseIds = new Set<string>();
   private deletedUserKeys = new Set<string>();
   private lastTombstoneSyncTs = 0;
+  private bulkEnsureShortLinksInFlight = new Map<string, Promise<ShortLink[]>>();
 
   constructor() {
     this.loadTombstones();
@@ -2425,6 +2426,24 @@ class DatabaseService {
 
   async getForms(ownerId?: string): Promise<EventForm[]> {
     const mergedMap = new Map<string, EventForm>();
+    const upsertNewest = (f: EventForm | undefined) => {
+      if (!f?.id || FAKE_SEED_FORM_IDS.has(f.id) || this.deletedFormIds.has(f.id)) return;
+      const normalizedCover = this.normalizePersistentMediaUrl(f.coverImage);
+      const candidate: EventForm = normalizedCover
+        ? { ...f, coverImage: normalizedCover }
+        : f;
+      const existing = mergedMap.get(candidate.id);
+      if (!existing) {
+        mergedMap.set(candidate.id, candidate);
+        return;
+      }
+      const nextTs = new Date(candidate.updatedAt || candidate.createdAt || 0).getTime() || 0;
+      const prevTs = new Date(existing.updatedAt || existing.createdAt || 0).getTime() || 0;
+      if (nextTs > prevTs || (nextTs === prevTs && Boolean(candidate.coverImage) && !existing.coverImage)) {
+        mergedMap.set(candidate.id, candidate);
+      }
+    };
+
     await this.syncTombstonesFromServer(false);
     let serverOverviewSucceeded = false;
 
@@ -2442,11 +2461,7 @@ class DatabaseService {
             userKeys: Array.isArray(data?.deletedUserIds) ? data.deletedUserIds : [],
           });
           if (Array.isArray(data?.forms)) {
-            data.forms.forEach((f: EventForm) => {
-              if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-                mergedMap.set(f.id, f);
-              }
-            });
+            data.forms.forEach((f: EventForm) => upsertNewest(f));
           }
         }
       } catch {
@@ -2462,10 +2477,7 @@ class DatabaseService {
           const q = query(collection(db, 'forms'), where('ownerId', '==', ownerId));
           const snap = await getDocs(q);
           snap.docs.forEach((d) => {
-            const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-              mergedMap.set(f.id, f);
-            }
+            upsertNewest(d.data() as EventForm);
           });
           fullQuerySucceeded = true;
         } catch (err) {
@@ -2477,10 +2489,7 @@ class DatabaseService {
         try {
           const snap = await getDocs(collection(db, 'forms'));
           snap.docs.forEach((d) => {
-            const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-              mergedMap.set(f.id, f);
-            }
+            upsertNewest(d.data() as EventForm);
           });
           fullQuerySucceeded = true;
         } catch (err) {
@@ -2494,10 +2503,7 @@ class DatabaseService {
           const pubQ = query(collection(db, 'forms'), where('status', '==', 'published'));
           const pubSnap = await getDocs(pubQ);
           pubSnap.docs.forEach((d) => {
-            const f = d.data() as EventForm;
-            if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id)) {
-              mergedMap.set(f.id, f);
-            }
+            upsertNewest(d.data() as EventForm);
           });
         } catch (err) {
           console.warn('Published forms query notice:', err);
@@ -2508,10 +2514,7 @@ class DatabaseService {
           try {
             const weSnap = await getDoc(doc(db, 'forms', REAL_WORSHIP_ENCOUNTER_FORM_ID));
             if (weSnap.exists()) {
-              const weForm = weSnap.data() as EventForm;
-              if (weForm?.id && !FAKE_SEED_FORM_IDS.has(weForm.id) && !this.deletedFormIds.has(weForm.id)) {
-                mergedMap.set(weForm.id, weForm);
-              }
+              upsertNewest(weSnap.data() as EventForm);
             }
           } catch {
             // ignore
@@ -2520,10 +2523,13 @@ class DatabaseService {
       }
     }
 
+    // Merge local cached forms by newest timestamp (unless authoritative server omitted deleted ones already pruned)
     if (!serverOverviewSucceeded) {
+      this.getScopedForms(ownerId).forEach((f) => upsertNewest(f));
+    } else {
       this.getScopedForms(ownerId).forEach((f) => {
-        if (f?.id && !FAKE_SEED_FORM_IDS.has(f.id) && !this.deletedFormIds.has(f.id) && !mergedMap.has(f.id)) {
-          mergedMap.set(f.id, f);
+        if (f?.id && mergedMap.has(f.id)) {
+          upsertNewest(f);
         }
       });
     }
@@ -2615,7 +2621,19 @@ class DatabaseService {
     const parallelLookup = Promise.all([serverPublicPromise, directReadPromise, pubSlugPromise]).then(
       ([byServer, byId, bySlug]) => {
         if (serverArchivedOrDeleted) return null;
-        return byId || bySlug || byServer;
+        const candidates = [byServer, byId, bySlug].filter((item): item is EventForm =>
+          Boolean(item?.id && !this.deletedFormIds.has(item.id))
+        );
+        if (candidates.length === 0) return null;
+        candidates.sort((a, b) => {
+          const tsB = new Date(b.updatedAt || b.createdAt || 0).getTime() || 0;
+          const tsA = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+          if (tsB !== tsA) return tsB - tsA;
+          return (b.coverImage ? 1 : 0) - (a.coverImage ? 1 : 0);
+        });
+        const best = candidates[0];
+        const normalizedCover = this.normalizePersistentMediaUrl(best.coverImage);
+        return normalizedCover ? { ...best, coverImage: normalizedCover } : best;
       }
     );
 
@@ -2675,54 +2693,96 @@ class DatabaseService {
   async saveForm(form: EventForm): Promise<EventForm> {
     const ownerId = form.ownerId || auth.currentUser?.uid || 'admin-1';
     const ownerEmail = form.ownerEmail || auth.currentUser?.email || UNIVERSAL_ADMIN_EMAIL;
-    const updatedForm: EventForm = {
+    const isAdminScope = !auth.currentUser && Boolean(getAdminMemoryToken());
+
+    let resolvedCoverImage = this.normalizePersistentMediaUrl(form.coverImage);
+    if (resolvedCoverImage && resolvedCoverImage.startsWith('data:image/')) {
+      resolvedCoverImage = await this.uploadMediaDataUrl(
+        resolvedCoverImage,
+        {
+          resourceType: 'form_cover',
+          resourceId: form.id,
+          ownerId,
+        },
+        isAdminScope
+      );
+    }
+
+    let updatedForm: EventForm = {
       ...form,
+      coverImage: resolvedCoverImage || undefined,
       themeColor: form.themeColor || '#A3E635',
       accentColor: form.accentColor || '#A3E635',
       ownerId,
       ownerEmail,
       updatedAt: new Date().toISOString(),
     };
-
-    const currentList = [...this.getScopedForms(ownerId)];
-    const idx = currentList.findIndex((f) => f.id === updatedForm.id);
-    if (idx >= 0) currentList[idx] = updatedForm;
-    else currentList.unshift(updatedForm);
-    this.setScopedForms(currentList, ownerId);
-
-    if (this.formsByScope.has('universal_admin')) {
-      const adminList = [...this.getScopedForms(undefined)];
-      const aIdx = adminList.findIndex((f) => f.id === updatedForm.id);
-      if (aIdx >= 0) adminList[aIdx] = updatedForm;
-      else adminList.unshift(updatedForm);
-      this.setScopedForms(adminList, undefined);
+    if (!updatedForm.coverImage) {
+      delete updatedForm.coverImage;
     }
 
-    const cleaned = cleanForFirestore(updatedForm);
-    // Mirror to encrypted server cross-tenant store so Universal Admin always sees every user's forms
-    getAuthHeaders()
-      .then((headers) =>
-        fetch('/api/workspace/forms', {
-          method: 'POST',
-          headers,
-          credentials: 'include',
-          body: JSON.stringify({ form: cleaned }),
-        }).then(async (res) => {
-          if (res.status === 403) {
-            const payload = await res.json().catch(() => null);
-            if (payload?.accountDeleted || payload?.code === 'auth/account-deleted') {
-              emitAccountTerminatedEvent({
-                reason: 'deleted',
-                message: payload?.message || ACCOUNT_NOT_FOUND_MESSAGE,
-              });
-            }
-          }
-        })
-      )
-      .catch(() => {});
+    const syncLocalCaches = (target: EventForm) => {
+      const currentList = [...this.getScopedForms(ownerId)];
+      const idx = currentList.findIndex((f) => f.id === target.id);
+      if (idx >= 0) currentList[idx] = target;
+      else currentList.unshift(target);
+      this.setScopedForms(currentList, ownerId);
 
+      if (this.formsByScope.has('universal_admin')) {
+        const adminList = [...this.getScopedForms(undefined)];
+        const aIdx = adminList.findIndex((f) => f.id === target.id);
+        if (aIdx >= 0) adminList[aIdx] = target;
+        else adminList.unshift(target);
+        this.setScopedForms(adminList, undefined);
+      }
+    };
+
+    syncLocalCaches(updatedForm);
+
+    const cleaned = cleanForFirestore(updatedForm);
+    // Persist on backend & obtain authoritative persistent media URL + auto short links
     try {
-      await setDoc(doc(db, 'forms', updatedForm.id), cleaned);
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/workspace/forms', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ form: cleaned }),
+      });
+      if (res.status === 403) {
+        const payload = await res.json().catch(() => null);
+        if (payload?.accountDeleted || payload?.code === 'auth/account-deleted') {
+          emitAccountTerminatedEvent({
+            reason: 'deleted',
+            message: payload?.message || ACCOUNT_NOT_FOUND_MESSAGE,
+          });
+        }
+      } else if (res.ok) {
+        const data = await parseApiJson<{
+          success?: boolean;
+          form?: EventForm;
+          shortLink?: ShortLink;
+          helpdeskShortLink?: ShortLink;
+          whatsappShortLink?: ShortLink;
+        }>(res).catch(() => null);
+        if (data?.form?.id) {
+          updatedForm = data.form;
+          syncLocalCaches(updatedForm);
+        }
+        const scopeKeys = Array.from(new Set(['all', 'self', ownerId]));
+        for (const sl of [data?.shortLink, data?.helpdeskShortLink, data?.whatsappShortLink]) {
+          if (sl?.code) {
+            scopeKeys.forEach((sk) => this.upsertLocalShortLink(sk, sl));
+          }
+        }
+      }
+    } catch {
+      // Fall through to Firestore & local cache
+    }
+
+    const firestorePayload = cleanForFirestore(updatedForm);
+    try {
+      await setDoc(doc(db, 'forms', updatedForm.id), firestorePayload);
     } catch (err) {
       if (!userMemoryToken && !adminMemoryToken) {
         console.error('Firestore saveForm failed:', err);
@@ -5998,19 +6058,49 @@ class DatabaseService {
     form: Partial<VolunteerForm>,
     isUniversalAdmin = false
   ): Promise<VolunteerForm> {
+    let resolvedHeaderImage = this.normalizePersistentMediaUrl(form.headerImage);
+    if (resolvedHeaderImage && resolvedHeaderImage.startsWith('data:image/')) {
+      resolvedHeaderImage = await this.uploadMediaDataUrl(
+        resolvedHeaderImage,
+        {
+          resourceType: 'volunteer_header',
+          resourceId: form.id,
+          ownerId: form.ownerId,
+        },
+        isUniversalAdmin
+      );
+    }
+    const payloadForm: Partial<VolunteerForm> = {
+      ...form,
+      headerImage: resolvedHeaderImage || undefined,
+    };
+
     const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
     const res = await fetch('/api/volunteers/forms', {
       method: 'POST',
       headers,
       credentials: 'include',
-      body: JSON.stringify({ form }),
+      body: JSON.stringify({ form: payloadForm }),
     });
-    const data = await parseApiJson<{ success?: boolean; form?: VolunteerForm; error?: string }>(res);
+    const data = await parseApiJson<{
+      success?: boolean;
+      form?: VolunteerForm;
+      shortLink?: ShortLink;
+      whatsappShortLink?: ShortLink;
+      error?: string;
+    }>(res);
     if (!res.ok || !data?.form) {
       throw new Error(data?.error || 'Unable to save volunteer registration form.');
     }
 
     const saved = data.form;
+
+    const scopeKeys = Array.from(new Set(['all', 'self', saved.ownerId || '', isUniversalAdmin ? 'all' : 'self'].filter(Boolean)));
+    for (const sl of [data.shortLink, data.whatsappShortLink]) {
+      if (sl?.code) {
+        scopeKeys.forEach((sk) => this.upsertLocalShortLink(sk, sl));
+      }
+    }
 
     // Immediately sync public session cache & local storage caches so page refreshes reflect edits right away
     this.cachePublicVolunteerForm(saved);
@@ -6103,6 +6193,7 @@ class DatabaseService {
   }): Promise<{
     registration: VolunteerRegistration;
     whatsappLink: string;
+    whatsappShortCode?: string;
     emailDelivery?: { status: 'SENT' | 'FAILED' | 'SKIPPED'; error?: string; provider?: string };
   }> {
     const headers = await getAuthHeaders();
@@ -6116,6 +6207,7 @@ class DatabaseService {
       success?: boolean;
       registration?: VolunteerRegistration;
       whatsappLink?: string;
+      whatsappShortCode?: string;
       emailDelivery?: { status: 'SENT' | 'FAILED' | 'SKIPPED'; error?: string; provider?: string };
       error?: string;
     }>(res);
@@ -6135,6 +6227,7 @@ class DatabaseService {
     return {
       registration,
       whatsappLink: this.sanitizeVolunteerHttpUrl(data.whatsappLink || registration.whatsappLinkShown),
+      whatsappShortCode: data.whatsappShortCode,
       emailDelivery: data.emailDelivery,
     };
   }
@@ -6648,6 +6741,214 @@ class DatabaseService {
     }
 
     return null;
+  }
+
+  normalizePersistentMediaUrl(raw?: string | null): string {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^\/api\/media\/[a-zA-Z0-9_-]+$/i.test(trimmed)) return trimmed;
+    const domainMatch = trimmed.match(/^https?:\/\/[^/]+(\/api\/media\/[a-zA-Z0-9_-]+)$/i);
+    if (domainMatch) return domainMatch[1];
+    return trimmed;
+  }
+
+  async uploadMediaDataUrl(
+    dataUrl: string,
+    meta?: {
+      resourceType?: 'form_cover' | 'volunteer_header' | 'general';
+      resourceId?: string;
+      ownerId?: string;
+    },
+    isUniversalAdmin = false
+  ): Promise<string> {
+    const normalized = this.normalizePersistentMediaUrl(dataUrl);
+    if (!normalized) return '';
+    if (!normalized.startsWith('data:image/')) {
+      return normalized;
+    }
+
+    try {
+      const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+      const res = await fetch('/api/media/upload', {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({
+          dataUrl: normalized,
+          resourceType: meta?.resourceType || 'general',
+          resourceId: meta?.resourceId,
+          ownerId: meta?.ownerId,
+        }),
+      });
+      const data = await parseApiJson<{
+        success?: boolean;
+        id?: string;
+        url?: string;
+        asset?: Record<string, any>;
+      }>(res);
+      if (res.ok && data?.url) {
+        if (auth.currentUser && data?.id && data?.asset) {
+          await setDoc(doc(db, 'media_assets', data.id), cleanForFirestore(data.asset)).catch(() => {});
+        }
+        return data.url;
+      }
+    } catch {
+      // Preserve data URL locally if network/server unreachable
+    }
+    return normalized;
+  }
+
+  async ensureFormShortLinks(
+    params: {
+      eventForms?: Array<{
+        id: string;
+        slug: string;
+        title?: string;
+        ownerId?: string;
+        whatsappLink?: string;
+      }>;
+      volunteerForms?: Array<{
+        id: string;
+        slug: string;
+        title?: string;
+        ownerId?: string;
+        whatsappLink?: string;
+      }>;
+      includeHelpdesk?: boolean;
+      existingLinks?: ShortLink[];
+    },
+    isUniversalAdmin = false
+  ): Promise<ShortLink[]> {
+    const existing = params.existingLinks || (await this.getShortLinks(undefined, isUniversalAdmin).catch(() => []));
+    const existingTargets = new Set(
+      existing
+        .filter((item) => item && item.active !== false)
+        .map((item) => normalizeShortTargetUrl(item.targetUrl))
+    );
+
+    const missingItems: Array<{
+      targetUrl: string;
+      title: string;
+      category: ShortLinkCategory;
+      resourceId?: string;
+      ownerId?: string;
+    }> = [];
+
+    const queueTarget = (item: {
+      targetUrl: string;
+      title: string;
+      category: ShortLinkCategory;
+      resourceId?: string;
+      ownerId?: string;
+    }) => {
+      const norm = normalizeShortTargetUrl(item.targetUrl);
+      if (!norm || existingTargets.has(norm)) return;
+      existingTargets.add(norm);
+      missingItems.push({ ...item, targetUrl: norm });
+    };
+
+    for (const f of params.eventForms || []) {
+      if (!f?.slug && !f?.id) continue;
+      const slug = f.slug || f.id;
+      queueTarget({
+        targetUrl: `/#f=${slug}`,
+        title: `Event Form: ${f.title || slug}`,
+        category: 'event_form',
+        resourceId: f.id,
+        ownerId: f.ownerId,
+      });
+      if (params.includeHelpdesk) {
+        queueTarget({
+          targetUrl: `/#helpdesk=${slug}`,
+          title: `Help Desk: ${f.title || slug}`,
+          category: 'helpdesk',
+          resourceId: f.id,
+          ownerId: f.ownerId,
+        });
+      }
+      if (f.whatsappLink && /^https?:\/\//i.test(f.whatsappLink.trim())) {
+        queueTarget({
+          targetUrl: f.whatsappLink.trim(),
+          title: `WhatsApp Group: ${f.title || slug}`,
+          category: 'whatsapp',
+          resourceId: f.id,
+          ownerId: f.ownerId,
+        });
+      }
+    }
+
+    for (const vf of params.volunteerForms || []) {
+      if (!vf?.slug && !vf?.id) continue;
+      const slug = vf.slug || vf.id;
+      queueTarget({
+        targetUrl: `/#v=${slug}`,
+        title: `Volunteer: ${vf.title || slug}`,
+        category: 'volunteer_form',
+        resourceId: vf.id,
+        ownerId: vf.ownerId,
+      });
+      if (vf.whatsappLink && /^https?:\/\//i.test(vf.whatsappLink.trim())) {
+        queueTarget({
+          targetUrl: vf.whatsappLink.trim(),
+          title: `WhatsApp Group: ${vf.title || slug}`,
+          category: 'whatsapp',
+          resourceId: vf.id,
+          ownerId: vf.ownerId,
+        });
+      }
+    }
+
+    if (missingItems.length === 0) {
+      return existing;
+    }
+
+    const dedupeKey = `${isUniversalAdmin ? 'admin' : auth.currentUser?.uid || 'self'}:${missingItems
+      .map((i) => i.targetUrl)
+      .sort()
+      .join('|')}`;
+    const inFlight = this.bulkEnsureShortLinksInFlight.get(dedupeKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = (async () => {
+      try {
+        const headers = isUniversalAdmin ? await getAdminAuthHeaders() : await getAuthHeaders();
+        const res = await fetch('/api/short-links/bulk-sync', {
+          method: 'POST',
+          headers,
+          credentials: 'include',
+          body: JSON.stringify({ items: missingItems }),
+        });
+        const data = await parseApiJson<{
+          success?: boolean;
+          links?: ShortLink[];
+        }>(res);
+        if (res.ok && Array.isArray(data?.links)) {
+          const scopeKey = isUniversalAdmin ? 'all' : auth.currentUser?.uid || 'self';
+          this.writeLocalShortLinks(scopeKey, data.links);
+          if (scopeKey !== 'self') {
+            this.writeLocalShortLinks('self', data.links);
+          }
+          if (auth.currentUser) {
+            await Promise.allSettled(
+              data.links
+                .slice(0, 40)
+                .map((item) => setDoc(doc(db, 'short_links', item.code), cleanForFirestore(item)))
+            );
+          }
+          return data.links;
+        }
+      } catch {
+        // fallback cleanly to existing links
+      } finally {
+        this.bulkEnsureShortLinksInFlight.delete(dedupeKey);
+      }
+      return existing;
+    })();
+
+    this.bulkEnsureShortLinksInFlight.set(dedupeKey, promise);
+    return promise;
   }
 }
 

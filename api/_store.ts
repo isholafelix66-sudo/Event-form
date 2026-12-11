@@ -208,6 +208,19 @@ export interface ServerShortLink {
   updatedAt: string;
 }
 
+export interface ServerMediaAsset {
+  id: string;
+  mimeType: string;
+  dataUrl: string;
+  byteLength: number;
+  ownerId: string;
+  ownerEmail?: string;
+  resourceType?: 'form_cover' | 'volunteer_header' | 'general';
+  resourceId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ServerVisitRecord {
   id: string;
   sessionId: string;
@@ -335,6 +348,7 @@ export interface PlatformStoreData {
   volunteerSettings?: Record<string, ServerVolunteerSettings>;
   volunteerEmailLogs?: Record<string, ServerVolunteerEmailLog>;
   shortLinks?: Record<string, ServerShortLink>;
+  mediaAssets?: Record<string, ServerMediaAsset>;
 }
 
 const ADMIN_AUTH_FILE_CANDIDATES = [
@@ -634,6 +648,10 @@ export class ServerStoreManager {
               shortLinks:
                 parsed.shortLinks && typeof parsed.shortLinks === 'object'
                   ? parsed.shortLinks
+                  : {},
+              mediaAssets:
+                parsed.mediaAssets && typeof parsed.mediaAssets === 'object'
+                  ? parsed.mediaAssets
                   : {},
             };
           }

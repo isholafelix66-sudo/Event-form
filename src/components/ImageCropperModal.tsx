@@ -156,43 +156,58 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
     if (!loadedImg || loadFailed) return;
     setApplying(true);
     try {
-      const targetWidth = Math.min(
+      let targetWidth = Math.min(
         maxOutputWidth,
         Math.max(480, Math.round(previewFrameWidth / effectiveScale))
       );
-      const targetHeight = Math.max(120, Math.round(targetWidth / activeRatio));
+      let targetHeight = Math.max(120, Math.round(targetWidth / activeRatio));
+      const maxChars = 420000;
+      const qualities = [0.85, 0.72, 0.6, 0.48];
+      let finalDataUrl = '';
 
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = targetWidth;
-      outCanvas.height = targetHeight;
-      const ctx = outCanvas.getContext('2d');
-      if (!ctx) {
-        throw new Error('Canvas context unavailable');
+      for (let pass = 0; pass < 3; pass++) {
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = targetWidth;
+        outCanvas.height = targetHeight;
+        const ctx = outCanvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Canvas context unavailable');
+        }
+
+        ctx.fillStyle = '#0A140F';
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+
+        const outputScaleRatio = targetWidth / previewFrameWidth;
+        ctx.save();
+        ctx.translate(
+          targetWidth / 2 + offset.x * outputScaleRatio,
+          targetHeight / 2 + offset.y * outputScaleRatio
+        );
+        ctx.rotate((rotation * Math.PI) / 180);
+        ctx.scale(effectiveScale * outputScaleRatio, effectiveScale * outputScaleRatio);
+        ctx.drawImage(
+          loadedImg,
+          -loadedImg.naturalWidth / 2,
+          -loadedImg.naturalHeight / 2,
+          loadedImg.naturalWidth,
+          loadedImg.naturalHeight
+        );
+        ctx.restore();
+
+        for (const q of qualities) {
+          const candidate = outCanvas.toDataURL('image/jpeg', q);
+          finalDataUrl = candidate;
+          if (candidate.length <= maxChars) {
+            onApply(candidate);
+            return;
+          }
+        }
+
+        targetWidth = Math.max(420, Math.round(targetWidth * 0.78));
+        targetHeight = Math.max(120, Math.round(targetWidth / activeRatio));
       }
 
-      ctx.fillStyle = '#0A140F';
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-
-      // Map preview pixel coordinates proportionally into output canvas coordinates
-      const outputScaleRatio = targetWidth / previewFrameWidth;
-      ctx.save();
-      ctx.translate(
-        targetWidth / 2 + offset.x * outputScaleRatio,
-        targetHeight / 2 + offset.y * outputScaleRatio
-      );
-      ctx.rotate((rotation * Math.PI) / 180);
-      ctx.scale(effectiveScale * outputScaleRatio, effectiveScale * outputScaleRatio);
-      ctx.drawImage(
-        loadedImg,
-        -loadedImg.naturalWidth / 2,
-        -loadedImg.naturalHeight / 2,
-        loadedImg.naturalWidth,
-        loadedImg.naturalHeight
-      );
-      ctx.restore();
-
-      const dataUrl = outCanvas.toDataURL('image/jpeg', 0.85);
-      onApply(dataUrl);
+      onApply(finalDataUrl);
     } catch {
       onError?.('Could not export cropped image due to browser security restrictions on this remote URL. Please upload a local photo file instead.');
     } finally {

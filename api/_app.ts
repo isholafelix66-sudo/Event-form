@@ -18,6 +18,7 @@ import {
   ServerVolunteerEmailLog,
   ServerShortLink,
   ServerShortLinkCategory,
+  ServerMediaAsset,
   INITIAL_ADMIN_PASSCODE_HASH,
   INITIAL_VAULT_PASSCODE_HASH,
   hashSecretScrypt,
@@ -1920,7 +1921,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '10mb' }));
 
   app.get(['/api/health', '/health'], (_req, res) => {
     return res.status(200).json({ status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
@@ -4434,13 +4435,72 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(410).json({ success: false, error: 'This form has already been deleted.' });
     }
     const existing = serverStore.platformData.forms[form.id];
-    const safeForm = {
+    const resolvedOwnerId = caller.isUniversalAdmin ? (form.ownerId || 'admin-1') : caller.uid;
+    const resolvedOwnerEmail = caller.isUniversalAdmin
+      ? (form.ownerEmail || UNIVERSAL_ADMIN_EMAIL)
+      : caller.email;
+
+    const persistentCover = await ensurePersistentImageUrl(form.coverImage, {
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
+      resourceType: 'form_cover',
+      resourceId: form.id,
+      firebaseIdToken: caller.firebaseIdToken,
+    });
+
+    const now = new Date().toISOString();
+    const safeForm: Record<string, any> = {
       ...form,
-      ownerId: caller.isUniversalAdmin ? (form.ownerId || 'admin-1') : caller.uid,
-      ownerEmail: caller.isUniversalAdmin ? (form.ownerEmail || UNIVERSAL_ADMIN_EMAIL) : caller.email,
+      coverImage: persistentCover || undefined,
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
+      createdAt: form.createdAt || existing?.createdAt || now,
+      updatedAt: form.updatedAt || now,
     };
+    if (!safeForm.coverImage) {
+      delete safeForm.coverImage;
+    }
+
     serverStore.platformData.forms[safeForm.id] = safeForm;
     serverStore.persistPlatformData();
+
+    await syncFormToFirestore(safeForm, caller.firebaseIdToken).catch(() => {});
+
+    let shortLink: ServerShortLink | null = null;
+    let helpdeskShortLink: ServerShortLink | null = null;
+    let whatsappShortLink: ServerShortLink | null = null;
+    if (safeForm.slug) {
+      shortLink = await ensureServerShortLink({
+        targetUrl: `/#f=${safeForm.slug}`,
+        title: `Event Form: ${safeForm.title || safeForm.slug}`,
+        category: 'event_form',
+        resourceId: safeForm.id,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        firebaseIdToken: caller.firebaseIdToken,
+      }).catch(() => null);
+      helpdeskShortLink = await ensureServerShortLink({
+        targetUrl: `/#helpdesk=${safeForm.slug}`,
+        title: `Help Desk: ${safeForm.title || safeForm.slug}`,
+        category: 'helpdesk',
+        resourceId: safeForm.id,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        firebaseIdToken: caller.firebaseIdToken,
+      }).catch(() => null);
+    }
+    const cleanFormWhatsapp = sanitizeVolunteerHttpUrl(safeForm.whatsappLink);
+    if (cleanFormWhatsapp) {
+      whatsappShortLink = await ensureServerShortLink({
+        targetUrl: cleanFormWhatsapp,
+        title: `WhatsApp Group: ${safeForm.title || safeForm.slug || safeForm.id}`,
+        category: 'whatsapp',
+        resourceId: safeForm.id,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        firebaseIdToken: caller.firebaseIdToken,
+      }).catch(() => null);
+    }
 
     serverStore.recordActivity({
       ownerId: safeForm.ownerId,
@@ -4453,7 +4513,13 @@ If the question is outside this knowledge base, respond politely and include [FA
       details: `${existing ? 'Updated' : 'Created'} event form "${safeForm.title}" (/f/${safeForm.slug}).`,
     });
 
-    return res.status(200).json({ success: true, form: safeForm });
+    return res.status(200).json({
+      success: true,
+      form: safeForm,
+      ...(shortLink ? { shortLink, shortCode: shortLink.code } : {}),
+      ...(helpdeskShortLink ? { helpdeskShortLink } : {}),
+      ...(whatsappShortLink ? { whatsappShortLink } : {}),
+    });
   });
 
   app.delete('/api/workspace/forms/:formId', async (req, res) => {
@@ -4557,9 +4623,37 @@ If the question is outside this knowledge base, respond politely and include [FA
       });
     }
 
-    const activeForm = Object.values(serverStore.platformData.forms || {}).find(
+    let activeForm = Object.values(serverStore.platformData.forms || {}).find(
       (f) => f && (f.id === slugOrId || f.slug === slugOrId)
     );
+
+    if (!activeForm) {
+      const { adminDb } = await getAdminServices();
+      if (adminDb) {
+        try {
+          const directSnap = await adminDb.collection('forms').doc(slugOrId).get();
+          if (directSnap.exists) {
+            activeForm = { ...directSnap.data(), id: directSnap.id };
+          } else {
+            const slugSnap = await adminDb
+              .collection('forms')
+              .where('slug', '==', slugOrId)
+              .limit(1)
+              .get();
+            if (!slugSnap.empty) {
+              activeForm = { ...slugSnap.docs[0].data(), id: slugSnap.docs[0].id };
+            }
+          }
+        } catch {
+          // Starter tier IAM fallback below
+        }
+      }
+    }
+
+    if (!activeForm) {
+      const restForm = await readPublicEventFormViaRest(slugOrId).catch(() => null);
+      if (restForm) activeForm = restForm;
+    }
 
     if (!activeForm) {
       const archivedBySlug = Object.values(serverStore.platformData.archivedForms || {}).find(
@@ -4974,7 +5068,10 @@ If the question is outside this knowledge base, respond politely and include [FA
             !serverStore.isFormArchivedOrDeleted(fid) &&
             !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
           ) {
-            formMap.set(fid, data);
+            const existingForm = formMap.get(fid);
+            if (!existingForm || getDocVersionTimestamp(data) >= getDocVersionTimestamp(existingForm)) {
+              formMap.set(fid, { ...data, id: fid });
+            }
           }
         });
         responsesSnap.docs.forEach((d: any) => {
@@ -5033,7 +5130,10 @@ If the question is outside this knowledge base, respond politely and include [FA
             !serverStore.isFormArchivedOrDeleted(fid) &&
             !serverStore.isUserTombstoned(data?.ownerId, data?.ownerEmail, data?.createdAt)
           ) {
-            formMap.set(fid, data);
+            const existingForm = formMap.get(fid);
+            if (!existingForm || getDocVersionTimestamp(data) >= getDocVersionTimestamp(existingForm)) {
+              formMap.set(fid, { ...data, id: fid });
+            }
           }
         }
         for (const rDoc of restResponses) {
@@ -8181,8 +8281,9 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
     }
 
-    if (firebaseIdToken) {
-      await firestoreRestPatchDoc(collectionName, docId, cleanPayload, firebaseIdToken).catch(() => false);
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestPatchDoc(collectionName, docId, cleanPayload, tokenToUse).catch(() => false);
     }
   }
 
@@ -8200,8 +8301,9 @@ If the question is outside this knowledge base, respond politely and include [FA
         // Fallback to REST delete
       }
     }
-    if (firebaseIdToken) {
-      await firestoreRestDeleteDoc(collectionName, docId, firebaseIdToken).catch(() => false);
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestDeleteDoc(collectionName, docId, tokenToUse).catch(() => false);
     }
   }
 
@@ -8209,8 +8311,13 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (typeof raw !== 'string') return '';
     const trimmed = raw.trim();
     if (!trimmed) return '';
-    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
-      return trimmed.length <= 850000 ? trimmed : '';
+    const mediaRelMatch = trimmed.match(/^(?:https?:\/\/[^/]+)?(\/api\/media\/[a-zA-Z0-9_-]+)$/i);
+    if (mediaRelMatch) {
+      return mediaRelMatch[1];
+    }
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) {
+      const normalized = trimmed.replace(/\s+/g, '');
+      return normalized.length <= 920000 ? normalized : '';
     }
     if (/^https?:\/\//i.test(trimmed)) {
       return sanitizeVolunteerHttpUrl(trimmed).slice(0, 2048);
@@ -8925,6 +9032,22 @@ If the question is outside this knowledge base, respond politely and include [FA
         ).catch(() => {});
       }
 
+      let whatsappShortCode: string | undefined;
+      if (safeWhatsappUrl) {
+        const wShort = await ensureServerShortLink({
+          targetUrl: safeWhatsappUrl,
+          title: `WhatsApp Group: ${form.title || form.slug}`,
+          category: 'whatsapp',
+          resourceId: form.id,
+          ownerId: form.ownerId,
+          ownerEmail: form.ownerEmail || UNIVERSAL_ADMIN_EMAIL,
+          firebaseIdToken: caller?.firebaseIdToken,
+        }).catch(() => null);
+        if (wShort?.code) {
+          whatsappShortCode = wShort.code;
+        }
+      }
+
       serverStore.recordActivity({
         ownerId: form.ownerId,
         actorUid: caller?.uid || undefined,
@@ -8940,6 +9063,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         success: true,
         registration,
         whatsappLink: safeWhatsappUrl,
+        ...(whatsappShortCode ? { whatsappShortCode } : {}),
         emailDelivery: {
           status: emailLog.status,
           error: emailLog.errorMessage,
@@ -9075,6 +9199,16 @@ If the question is outside this knowledge base, respond politely and include [FA
     const questions = Array.isArray(rawForm.questions) ? rawForm.questions.slice(0, 100) : existing?.questions || [];
     const now = new Date().toISOString();
 
+    const rawHeaderImg =
+      'headerImage' in rawForm ? rawForm.headerImage : existing?.headerImage;
+    const headerImage = await ensurePersistentImageUrl(rawHeaderImg, {
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
+      resourceType: 'volunteer_header',
+      resourceId: formId,
+      firebaseIdToken: caller.firebaseIdToken,
+    });
+
     const savedForm: ServerVolunteerForm = {
       id: formId,
       slug,
@@ -9096,10 +9230,7 @@ If the question is outside this knowledge base, respond politely and include [FA
         typeof rawForm.customQuestionsOnly === 'boolean'
           ? rawForm.customQuestionsOnly
           : Boolean(existing?.customQuestionsOnly),
-      headerImage:
-        'headerImage' in rawForm
-          ? sanitizeVolunteerHeaderImage(rawForm.headerImage)
-          : sanitizeVolunteerHeaderImage(existing?.headerImage),
+      headerImage,
       ownerId: resolvedOwnerId,
       ownerEmail: resolvedOwnerEmail,
       ownerName: resolvedOwnerName,
@@ -9116,6 +9247,29 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     await syncVolunteerDocToFirestore('volunteer_forms', savedForm.id, savedForm, caller.firebaseIdToken).catch(() => {});
 
+    const shortLink = await ensureServerShortLink({
+      targetUrl: `/#v=${savedForm.slug}`,
+      title: `Volunteer: ${savedForm.title || savedForm.slug}`,
+      category: 'volunteer_form',
+      resourceId: savedForm.id,
+      ownerId: resolvedOwnerId,
+      ownerEmail: resolvedOwnerEmail,
+      firebaseIdToken: caller.firebaseIdToken,
+    }).catch(() => null);
+
+    let whatsappShortLink: ServerShortLink | null = null;
+    if (savedForm.whatsappLink && /^https?:\/\//i.test(savedForm.whatsappLink.trim())) {
+      whatsappShortLink = await ensureServerShortLink({
+        targetUrl: savedForm.whatsappLink.trim(),
+        title: `WhatsApp Group: ${savedForm.title || savedForm.slug}`,
+        category: 'whatsapp',
+        resourceId: savedForm.id,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        firebaseIdToken: caller.firebaseIdToken,
+      }).catch(() => null);
+    }
+
     serverStore.recordActivity({
       ownerId: savedForm.ownerId,
       actorUid: caller.uid,
@@ -9127,7 +9281,12 @@ If the question is outside this knowledge base, respond politely and include [FA
       details: `${existing ? 'Updated' : 'Created'} volunteer registration form "${savedForm.title}" (/v/${savedForm.slug}, ${savedForm.status}).`,
     });
 
-    return res.status(200).json({ success: true, form: savedForm });
+    return res.status(200).json({
+      success: true,
+      form: savedForm,
+      ...(shortLink ? { shortLink, shortCode: shortLink.code } : {}),
+      ...(whatsappShortLink ? { whatsappShortLink } : {}),
+    });
   });
 
   // Workspace / Universal Admin: Delete Volunteer Form
@@ -9600,8 +9759,9 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
     }
 
-    if (firebaseIdToken) {
-      await firestoreRestPatchDoc('short_links', link.code, cleanPayload, firebaseIdToken).catch(() => false);
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestPatchDoc('short_links', link.code, cleanPayload, tokenToUse).catch(() => false);
     }
   }
 
@@ -9615,10 +9775,410 @@ If the question is outside this knowledge base, respond politely and include [FA
         // Fallback to REST delete
       }
     }
-    if (firebaseIdToken) {
-      await firestoreRestDeleteDoc('short_links', code, firebaseIdToken).catch(() => false);
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestDeleteDoc('short_links', code, tokenToUse).catch(() => false);
     }
   }
+
+  const MEDIA_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
+  const ALLOWED_FORM_FIRESTORE_KEYS = [
+    'id',
+    'slug',
+    'title',
+    'description',
+    'status',
+    'eventDate',
+    'eventLocation',
+    'coverImage',
+    'themeColor',
+    'accentColor',
+    'fontFamily',
+    'confirmationMessage',
+    'whatsappLink',
+    'questions',
+    'ownerId',
+    'ownerEmail',
+    'responseCount',
+    'maxAttendees',
+    'createdAt',
+    'updatedAt',
+  ];
+
+  async function syncFormToFirestore(form: Record<string, any>, firebaseIdToken?: string): Promise<void> {
+    if (!form?.id || !form?.slug || !form?.title || !form?.ownerId) return;
+    const cleanPayload: Record<string, any> = {};
+    for (const k of ALLOWED_FORM_FIRESTORE_KEYS) {
+      if (form[k] !== undefined && form[k] !== null) {
+        cleanPayload[k] = form[k];
+      }
+    }
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection('forms').doc(String(form.id)).set(cleanPayload, { merge: true });
+        return;
+      } catch {
+        // Fallback to REST patch below
+      }
+    }
+
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestPatchDoc('forms', String(form.id), cleanPayload, tokenToUse).catch(() => false);
+    }
+  }
+
+  async function readPublicEventFormViaRest(slugOrId: string): Promise<Record<string, any> | null> {
+    if (!slugOrId) return null;
+    try {
+      const directResp = await fetch(getFirestoreDocUrl('forms', slugOrId), {
+        signal: AbortSignal.timeout(2500),
+      });
+      if (directResp.ok) {
+        const json = (await directResp.json()) as { fields?: Record<string, any> };
+        if (json?.fields) {
+          return { ...parseFirestoreFields(json.fields), id: slugOrId };
+        }
+      }
+    } catch {
+      // ignore direct REST lookup error
+    }
+
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+      const queryResp = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'forms' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'slug' },
+                      op: 'EQUAL',
+                      value: { stringValue: slugOrId },
+                    },
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'status' },
+                      op: 'EQUAL',
+                      value: { stringValue: 'published' },
+                    },
+                  },
+                ],
+              },
+            },
+            limit: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(2500),
+      });
+      if (queryResp.ok) {
+        const rows = (await queryResp.json()) as Array<{ document?: { name?: string; fields?: Record<string, any> } }>;
+        const matched = Array.isArray(rows) ? rows.find((r) => r?.document?.fields) : undefined;
+        if (matched?.document?.fields) {
+          const parsedId = matched.document.name?.split('/').pop() || slugOrId;
+          return { ...parseFirestoreFields(matched.document.fields), id: parsedId };
+        }
+      }
+    } catch {
+      // ignore slug REST query error
+    }
+    return null;
+  }
+
+  function parseImageDataUrl(raw: unknown): { mimeType: string; dataUrl: string; byteLength: number } | null {
+    if (typeof raw !== 'string') return null;
+    const normalized = raw.trim().replace(/\s+/g, '');
+    const match = normalized.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+    if (!match) return null;
+    if (normalized.length > 940000) return null;
+    const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+    const byteLength = Buffer.from(match[2], 'base64').byteLength;
+    if (byteLength <= 0 || byteLength > 700000) return null;
+    return {
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${match[2]}`,
+      byteLength,
+    };
+  }
+
+  async function syncMediaAssetToFirestore(asset: ServerMediaAsset, firebaseIdToken?: string): Promise<void> {
+    const cleanPayload: Record<string, any> = {
+      id: asset.id,
+      mimeType: asset.mimeType,
+      dataUrl: asset.dataUrl,
+      byteLength: asset.byteLength,
+      ownerId: asset.ownerId,
+      createdAt: asset.createdAt,
+      updatedAt: asset.updatedAt,
+    };
+    if (asset.ownerEmail) cleanPayload.ownerEmail = asset.ownerEmail;
+    if (asset.resourceType) cleanPayload.resourceType = asset.resourceType;
+    if (asset.resourceId) cleanPayload.resourceId = asset.resourceId;
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        await adminDb.collection('media_assets').doc(asset.id).set(cleanPayload, { merge: true });
+        return;
+      } catch {
+        // Fallback to REST patch below
+      }
+    }
+
+    const tokenToUse = firebaseIdToken || (await getStoredAdminFirebaseIdToken().catch(() => undefined));
+    if (tokenToUse) {
+      await firestoreRestPatchDoc('media_assets', asset.id, cleanPayload, tokenToUse).catch(() => false);
+    }
+  }
+
+  async function readMediaAssetById(mediaId: string): Promise<ServerMediaAsset | null> {
+    const cleanId = mediaId.trim();
+    if (!MEDIA_ID_RE.test(cleanId)) return null;
+
+    const mem = serverStore.platformData.mediaAssets?.[cleanId];
+    if (mem?.dataUrl) return mem;
+
+    const { adminDb } = await getAdminServices();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection('media_assets').doc(cleanId).get();
+        if (snap.exists) {
+          const data = snap.data() as ServerMediaAsset;
+          if (data?.dataUrl) {
+            const record: ServerMediaAsset = { ...data, id: data.id || snap.id };
+            serverStore.platformData.mediaAssets = serverStore.platformData.mediaAssets || {};
+            serverStore.platformData.mediaAssets[record.id] = record;
+            return record;
+          }
+        }
+      } catch {
+        // Fallback to public Firestore REST below
+      }
+    }
+
+    try {
+      const resp = await fetch(getFirestoreDocUrl('media_assets', cleanId), {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (resp.ok) {
+        const json = (await resp.json()) as { fields?: Record<string, any> };
+        if (json?.fields) {
+          const parsed = parseFirestoreFields(json.fields);
+          if (parsed?.dataUrl) {
+            const record: ServerMediaAsset = {
+              id: String(parsed.id || cleanId),
+              mimeType: String(parsed.mimeType || 'image/jpeg'),
+              dataUrl: String(parsed.dataUrl),
+              byteLength: Number(parsed.byteLength) || 0,
+              ownerId: String(parsed.ownerId || 'admin-1'),
+              ownerEmail: parsed.ownerEmail ? String(parsed.ownerEmail) : undefined,
+              resourceType: parsed.resourceType as ServerMediaAsset['resourceType'],
+              resourceId: parsed.resourceId ? String(parsed.resourceId) : undefined,
+              createdAt: String(parsed.createdAt || new Date().toISOString()),
+              updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+            };
+            serverStore.platformData.mediaAssets = serverStore.platformData.mediaAssets || {};
+            serverStore.platformData.mediaAssets[record.id] = record;
+            return record;
+          }
+        }
+      }
+    } catch {
+      // ignore REST fetch error
+    }
+
+    return null;
+  }
+
+  async function ensurePersistentImageUrl(
+    rawImage: unknown,
+    meta: {
+      ownerId: string;
+      ownerEmail?: string;
+      resourceType?: 'form_cover' | 'volunteer_header' | 'general';
+      resourceId?: string;
+      firebaseIdToken?: string;
+    }
+  ): Promise<string> {
+    if (typeof rawImage !== 'string') return '';
+    const trimmed = rawImage.trim();
+    if (!trimmed) return '';
+
+    const mediaRelMatch = trimmed.match(/^(?:https?:\/\/[^/]+)?(\/api\/media\/[a-zA-Z0-9_-]+)$/i);
+    if (mediaRelMatch) {
+      return mediaRelMatch[1];
+    }
+
+    const parsedData = parseImageDataUrl(trimmed);
+    if (parsedData) {
+      const ownerId = (meta.ownerId || 'admin-1').slice(0, 128);
+      const hash = crypto
+        .createHash('sha256')
+        .update(`${ownerId}::${parsedData.dataUrl}`)
+        .digest('hex')
+        .slice(0, 20);
+      const mediaId = `med-${hash}`;
+      const existing = serverStore.platformData.mediaAssets?.[mediaId];
+      const now = new Date().toISOString();
+      const asset: ServerMediaAsset = existing || {
+        id: mediaId,
+        mimeType: parsedData.mimeType,
+        dataUrl: parsedData.dataUrl,
+        byteLength: parsedData.byteLength,
+        ownerId,
+        ...(meta.ownerEmail ? { ownerEmail: meta.ownerEmail.slice(0, 254) } : {}),
+        ...(meta.resourceType ? { resourceType: meta.resourceType } : {}),
+        ...(meta.resourceId ? { resourceId: meta.resourceId.slice(0, 128) } : {}),
+        createdAt: now,
+        updatedAt: now,
+      };
+      serverStore.platformData.mediaAssets = serverStore.platformData.mediaAssets || {};
+      serverStore.platformData.mediaAssets[mediaId] = asset;
+      serverStore.persistPlatformData();
+      await syncMediaAssetToFirestore(asset, meta.firebaseIdToken).catch(() => {});
+      return `/api/media/${mediaId}`;
+    }
+
+    if (/^https?:\/\//i.test(trimmed)) {
+      return sanitizeVolunteerHttpUrl(trimmed).slice(0, 2048);
+    }
+
+    return '';
+  }
+
+  async function ensureServerShortLink(params: {
+    targetUrl: string;
+    title: string;
+    category: ServerShortLinkCategory;
+    resourceId?: string;
+    ownerId: string;
+    ownerEmail?: string;
+    firebaseIdToken?: string;
+  }): Promise<ServerShortLink | null> {
+    const normalizedTarget = normalizeShortLinkTargetUrl(params.targetUrl);
+    if (!normalizedTarget) return null;
+
+    const allLinks = await readAllShortLinks(params.firebaseIdToken).catch(() =>
+      Object.values(serverStore.platformData.shortLinks || {})
+    );
+    const existing = allLinks.find(
+      (l) =>
+        l &&
+        l.active !== false &&
+        normalizeShortLinkTargetUrl(l.targetUrl) === normalizedTarget &&
+        (!params.ownerId || l.ownerId === params.ownerId)
+    );
+    if (existing) {
+      serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+      serverStore.platformData.shortLinks[existing.code] = existing;
+      return existing;
+    }
+
+    const code = await generateUniqueShortCode();
+    const now = new Date().toISOString();
+    const record: ServerShortLink = {
+      id: code,
+      code,
+      targetUrl: normalizedTarget,
+      title: String(params.title || normalizedTarget).trim().slice(0, 200),
+      category: params.category,
+      ...(params.resourceId ? { resourceId: params.resourceId.slice(0, 128) } : {}),
+      ownerId: params.ownerId || 'admin-1',
+      ...(params.ownerEmail ? { ownerEmail: params.ownerEmail.slice(0, 254) } : {}),
+      clicks: 0,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    serverStore.platformData.shortLinks = serverStore.platformData.shortLinks || {};
+    serverStore.platformData.shortLinks[record.code] = record;
+    serverStore.persistPlatformData();
+    await syncShortLinkToFirestore(record, params.firebaseIdToken).catch(() => {});
+    return record;
+  }
+
+  app.post('/api/media/upload', async (req, res) => {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      return res.status(401).json({ success: false, error: 'Authentication required to upload images.' });
+    }
+    const rawDataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+    const parsed = parseImageDataUrl(rawDataUrl);
+    if (!parsed) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid or oversized image payload (max ~700KB JPEG/PNG/WebP/GIF).',
+      });
+    }
+
+    const allowedTypes = new Set(['form_cover', 'volunteer_header', 'general']);
+    const resourceType =
+      typeof req.body?.resourceType === 'string' && allowedTypes.has(req.body.resourceType)
+        ? (req.body.resourceType as ServerMediaAsset['resourceType'])
+        : 'general';
+    const resourceId =
+      typeof req.body?.resourceId === 'string' && req.body.resourceId.trim()
+        ? req.body.resourceId.trim().slice(0, 128)
+        : undefined;
+    const ownerId =
+      caller.isUniversalAdmin && typeof req.body?.ownerId === 'string' && req.body.ownerId.trim()
+        ? req.body.ownerId.trim().slice(0, 128)
+        : caller.uid;
+
+    const url = await ensurePersistentImageUrl(parsed.dataUrl, {
+      ownerId,
+      ownerEmail: caller.email,
+      resourceType,
+      resourceId,
+      firebaseIdToken: caller.firebaseIdToken,
+    });
+    const id = url.replace('/api/media/', '');
+    const asset = serverStore.platformData.mediaAssets?.[id];
+
+    return res.status(200).json({
+      success: true,
+      id,
+      url,
+      mimeType: parsed.mimeType,
+      byteLength: parsed.byteLength,
+      asset,
+    });
+  });
+
+  app.get('/api/media/:mediaId', async (req, res) => {
+    const mediaId = decodeURIComponent(String(req.params.mediaId || '')).trim();
+    if (!MEDIA_ID_RE.test(mediaId)) {
+      return res.status(404).send('Image not found');
+    }
+
+    const asset = await readMediaAssetById(mediaId);
+    if (!asset?.dataUrl) {
+      return res.status(404).send('Image not found');
+    }
+
+    const parsed = parseImageDataUrl(asset.dataUrl);
+    if (!parsed) {
+      return res.status(404).send('Invalid image data');
+    }
+    const base64Part = parsed.dataUrl.slice(parsed.dataUrl.indexOf('base64,') + 7);
+    const buffer = Buffer.from(base64Part, 'base64');
+
+    res.setHeader('Content-Type', parsed.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Length', String(buffer.byteLength));
+    return res.status(200).send(buffer);
+  });
 
   async function readShortLinkViaPublicRest(code: string): Promise<ServerShortLink | null> {
     if (!code) return null;
@@ -10229,6 +10789,45 @@ If the question is outside this knowledge base, respond politely and include [FA
         ownerId: itemOwner,
         ownerEmail: caller.email,
       });
+    }
+
+    // Server-known Event Forms & Help Desks (including Universal Admin Firestore overview)
+    const deletedFormIds = serverStore.platformData.deletedFormIds || {};
+    const serverFormsList = Object.values(serverStore.platformData.forms || {}).filter(
+      (f) => f && f.id && !deletedFormIds[f.id] && !serverStore.isFormArchivedOrDeleted(f.id)
+    );
+    for (const f of serverFormsList) {
+      const isMine =
+        f.ownerId === caller.uid || (caller.firebaseUid && f.ownerId === caller.firebaseUid);
+      if (!caller.isUniversalAdmin && !isMine) continue;
+      const slug = f.slug || f.id;
+      const fOwner = f.ownerId || caller.uid;
+      candidates.push({
+        targetUrl: `/#f=${slug}`,
+        title: `Event Form: ${f.title || slug}`,
+        category: 'event_form',
+        resourceId: f.id,
+        ownerId: fOwner,
+        ownerEmail: f.ownerEmail || caller.email,
+      });
+      candidates.push({
+        targetUrl: `/#helpdesk=${slug}`,
+        title: `Help Desk: ${f.title || slug}`,
+        category: 'helpdesk',
+        resourceId: f.id,
+        ownerId: fOwner,
+        ownerEmail: f.ownerEmail || caller.email,
+      });
+      if (f.whatsappLink && /^https?:\/\//i.test(String(f.whatsappLink).trim())) {
+        candidates.push({
+          targetUrl: String(f.whatsappLink).trim(),
+          title: `Event WhatsApp: ${f.title || slug}`,
+          category: 'whatsapp',
+          resourceId: f.id,
+          ownerId: fOwner,
+          ownerEmail: f.ownerEmail || caller.email,
+        });
+      }
     }
 
     // Server-known Volunteer Forms & WhatsApp invite links

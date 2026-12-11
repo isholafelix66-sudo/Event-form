@@ -12,8 +12,9 @@ import {
   UserAccount,
   WebsiteVisitEntry,
   AccountAppeal,
+  ShortLink,
 } from '../types';
-import { dbService, UNIVERSAL_ADMIN_EMAIL, formatShortUrl } from '../services/db';
+import { dbService, UNIVERSAL_ADMIN_EMAIL, formatShortUrl, normalizeShortTargetUrl } from '../services/db';
 import { useToast } from '../context/ToastContext';
 import {
   Users,
@@ -110,23 +111,29 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
   const [notifSaving, setNotifSaving] = useState(false);
   const [notificationToDelete, setNotificationToDelete] = useState<GlobalNotification | null>(null);
 
+  const [shortLinksByTarget, setShortLinksByTarget] = useState<Record<string, ShortLink>>({});
+
   const handleCopyShortFormLink = async (form: EventForm) => {
     const targetUrl = `/#f=${form.slug}`;
-    let linkToCopy = `${window.location.origin}/#f=${form.slug}`;
-    try {
-      const sl = await dbService.getOrCreateShortLink(
-        {
-          targetUrl,
-          title: `Event Form: ${form.title || form.slug}`,
-          category: 'event_form',
-          resourceId: form.id,
-          ownerId: form.ownerId,
-        },
-        true
-      );
-      linkToCopy = formatShortUrl(sl.code);
-    } catch {
-      // fallback cleanly
+    const existing = shortLinksByTarget[targetUrl];
+    let linkToCopy = existing ? formatShortUrl(existing.code) : `${window.location.origin}/#f=${form.slug}`;
+    if (!existing) {
+      try {
+        const sl = await dbService.getOrCreateShortLink(
+          {
+            targetUrl,
+            title: `Event Form: ${form.title || form.slug}`,
+            category: 'event_form',
+            resourceId: form.id,
+            ownerId: form.ownerId,
+          },
+          true
+        );
+        setShortLinksByTarget((prev) => ({ ...prev, [targetUrl]: sl }));
+        linkToCopy = formatShortUrl(sl.code);
+      } catch {
+        // fallback cleanly
+      }
     }
     try {
       await navigator.clipboard.writeText(linkToCopy);
@@ -329,7 +336,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       setLoading(true);
     }
     try {
-      const [overview, allNotifications, archiveData, appealsData, fbStatus, vForms, vRegs] = await Promise.all([
+      const [overview, allNotifications, archiveData, appealsData, fbStatus, vForms, vRegs, existingLinks] = await Promise.all([
         dbService.getAdminOverview(),
         dbService.getGlobalNotifications(true),
         dbService.getAdminArchive().catch(() => null),
@@ -337,6 +344,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
         dbService.getAdminFirebaseStatus().catch(() => null),
         dbService.getVolunteerForms({ isUniversalAdmin: true }).catch(() => []),
         dbService.getVolunteerRegistrations(undefined, true).catch(() => []),
+        dbService.getShortLinks(undefined, true).catch(() => []),
       ]);
       if (seq !== loadAllSeqRef.current) return;
       setUsers(overview.users);
@@ -348,6 +356,35 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       setAccountAppeals(appealsData);
       setVolunteerFormsCount(vForms.length);
       setVolunteerRegsCount(vRegs.length);
+      const initialLinkMap: Record<string, ShortLink> = {};
+      (existingLinks || []).forEach((sl) => {
+        if (sl.active !== false) {
+          initialLinkMap[normalizeShortTargetUrl(sl.targetUrl)] = sl;
+        }
+      });
+      setShortLinksByTarget(initialLinkMap);
+      if (overview.forms.length > 0 || vForms.length > 0) {
+        dbService
+          .ensureFormShortLinks(
+            {
+              eventForms: overview.forms,
+              volunteerForms: vForms,
+              includeHelpdesk: true,
+              existingLinks,
+            },
+            true
+          )
+          .then((synced) => {
+            const refreshed: Record<string, ShortLink> = {};
+            synced.forEach((sl) => {
+              if (sl.active !== false) {
+                refreshed[normalizeShortTargetUrl(sl.targetUrl)] = sl;
+              }
+            });
+            setShortLinksByTarget(refreshed);
+          })
+          .catch(() => {});
+      }
       if (fbStatus) {
         setAdminFbConnected(fbStatus.connected);
       }
@@ -1903,7 +1940,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                       <tr key={f.id} className="hover:bg-lime-50/30 transition">
                         <td className="p-4">
                           <div className="font-bold text-gray-900">{f.title}</div>
-                          <div className="text-[11px] text-gray-500 font-mono">/f/{f.slug}</div>
+                          <div className="text-[11px] text-lime-700 font-mono font-semibold">
+                            {shortLinksByTarget[`/#f=${f.slug}`]
+                              ? `/s/${shortLinksByTarget[`/#f=${f.slug}`].code}`
+                              : `/f/${f.slug}`}
+                          </div>
                         </td>
                         <td className="p-4">
                           <div className="text-xs font-semibold text-gray-800">
@@ -3218,7 +3259,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                         <div>
                           <div className="font-bold text-white">{f.title}</div>
                           <div className="text-[11px] text-zinc-400 font-mono">
-                            /f/{f.slug} • {f.questions?.length || 0} fields • {count} responses
+                            <span className="text-[#A3E635]">
+                              {shortLinksByTarget[`/#f=${f.slug}`]
+                                ? `/s/${shortLinksByTarget[`/#f=${f.slug}`].code}`
+                                : `/f/${f.slug}`}
+                            </span>{' '}
+                            • {f.questions?.length || 0} fields • {count} responses
                           </div>
                         </div>
                         <div className="flex items-center gap-2">

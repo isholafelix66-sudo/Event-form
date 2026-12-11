@@ -91,6 +91,35 @@ export const FormsList: React.FC<FormsListProps> = ({
     };
   }, [ownerId, isUniversalAdmin]);
 
+  useEffect(() => {
+    if (forms.length === 0) return;
+    const hasMissing = forms.some((f) => f.slug && !shortLinksByTarget[`/#f=${f.slug}`]);
+    if (!hasMissing) return;
+    let cancelled = false;
+    dbService
+      .ensureFormShortLinks(
+        {
+          eventForms: forms,
+          includeHelpdesk: true,
+        },
+        isUniversalAdmin
+      )
+      .then((links) => {
+        if (cancelled) return;
+        const nextMap: Record<string, ShortLink> = {};
+        links.forEach((l) => {
+          if (l.active !== false) {
+            nextMap[normalizeShortTargetUrl(l.targetUrl)] = l;
+          }
+        });
+        setShortLinksByTarget(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [forms, isUniversalAdmin, shortLinksByTarget]);
+
   const handleTogglePublish = async (form: EventForm) => {
     const targetStatus: FormStatus = form.status === 'published' ? 'draft' : 'published';
     await dbService.updateFormStatus(form.id, targetStatus, ownerId);

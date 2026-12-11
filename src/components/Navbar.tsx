@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { UserRole, SiteSettings, GlobalNotification } from '../types';
-import { dbService } from '../services/db';
+import { UserRole, SiteSettings, GlobalNotification, ShortLink } from '../types';
+import { dbService, normalizeShortTargetUrl } from '../services/db';
 import {
   Users,
   QrCode,
@@ -80,8 +80,30 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [publicFormsExpanded, setPublicFormsExpanded] = useState(false);
   const [rolesExpanded, setRolesExpanded] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [shortLinksByTarget, setShortLinksByTarget] = useState<Record<string, ShortLink>>({});
   const { isInstalled, isInstallable, isIOS, isEmbedded, promptInstall } = usePWAInstall();
   const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!forms.length || (!isUniversalAdmin && !userEmail)) return;
+    let cancelled = false;
+    dbService
+      .ensureFormShortLinks({ eventForms: forms }, isUniversalAdmin)
+      .then((links) => {
+        if (cancelled) return;
+        const map: Record<string, ShortLink> = {};
+        links.forEach((l) => {
+          if (l.active !== false) {
+            map[normalizeShortTargetUrl(l.targetUrl)] = l;
+          }
+        });
+        setShortLinksByTarget(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [forms, isUniversalAdmin, userEmail]);
 
   const handleInstallClick = async () => {
     const outcome = await promptInstall();
@@ -545,7 +567,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                             className="w-full text-left px-3 py-2 rounded-xl text-xs hover:bg-white/5 hover:text-[#C0FD02] transition flex items-center justify-between gap-2 cursor-pointer"
                           >
                             <span className="font-semibold text-[#E8E8E8] truncate">{f.title}</span>
-                            <span className="text-[10px] text-[#E8E8E8]/55 font-mono shrink-0">/f/{f.slug}</span>
+                            <span className="text-[10px] text-[#C0FD02]/85 font-mono shrink-0">
+                              {shortLinksByTarget[`/#f=${f.slug}`]
+                                ? `/s/${shortLinksByTarget[`/#f=${f.slug}`].code}`
+                                : `/f/${f.slug}`}
+                            </span>
                           </button>
                         ))
                       )}
