@@ -8950,6 +8950,10 @@ If the question is outside this knowledge base, respond politely and include [FA
           ? rawForm.confirmationMessage.trim().slice(0, 2000)
           : existing?.confirmationMessage || '',
       questions,
+      headerImage:
+        typeof rawForm.headerImage === 'string'
+          ? rawForm.headerImage.trim().slice(0, 1500000)
+          : existing?.headerImage || '',
       ownerId: resolvedOwnerId,
       ownerEmail: resolvedOwnerEmail,
       ownerName: resolvedOwnerName,

@@ -558,10 +558,13 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
           </div>
         </form>
 
-        <div className="text-center py-4">
-          <span className="text-[11px] font-bold text-[#E8E8E8]/50 uppercase tracking-widest">
-            Event Form powered by Forgex Network
-          </span>
+        <div className="pt-2 pb-6 text-center">
+          <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#0F1B15] border border-[#C0FD02]/30 shadow-xl">
+            <div className="w-2 h-2 rounded-full bg-[#C0FD02] animate-pulse" />
+            <span className="text-xs font-black uppercase tracking-widest text-white">
+              Event Form powered by <span className="text-[#C0FD02]">Forgex Network</span>
+            </span>
+          </div>
         </div>
       </div>
     </div>
