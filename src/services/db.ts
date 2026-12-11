@@ -72,6 +72,7 @@ const LOCAL_GLOBAL_NOTIFICATIONS_KEY = 'eventform_global_notifications_v1';
 const LOCAL_READ_NOTIFS_PREFIX = 'eventform_read_notifs_';
 const LOCAL_TOMBSTONES_KEY = 'eventform_deleted_tombstones_v1';
 const LOCAL_VOLUNTEER_FORMS_PREFIX = 'ef_volunteer_forms_';
+const PUBLIC_VOLUNTEER_CACHE_PREFIX = 'ef_pub_vform_';
 const LOCAL_VOLUNTEER_REGS_PREFIX = 'ef_volunteer_regs_';
 const LOCAL_VOLUNTEER_SETTINGS_PREFIX = 'ef_volunteer_settings_';
 const SESSION_ADMIN_TOKEN_KEY = 'ef_admin_session_token';
@@ -5747,11 +5748,51 @@ class DatabaseService {
     URL.revokeObjectURL(url);
   }
 
+  getCachedPublicVolunteerForm(slugOrId: string): VolunteerForm | null {
+    const clean = String(slugOrId || '').trim().toLowerCase();
+    if (!clean) return null;
+    try {
+      const raw = sessionStorage.getItem(`${PUBLIC_VOLUNTEER_CACHE_PREFIX}${clean}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as VolunteerForm;
+      return parsed?.id ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private cachePublicVolunteerForm(form: VolunteerForm | null | undefined): void {
+    if (!form?.id) return;
+    try {
+      const serialized = JSON.stringify(form);
+      sessionStorage.setItem(`${PUBLIC_VOLUNTEER_CACHE_PREFIX}${form.id.toLowerCase()}`, serialized);
+      if (form.slug) {
+        sessionStorage.setItem(`${PUBLIC_VOLUNTEER_CACHE_PREFIX}${form.slug.toLowerCase()}`, serialized);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
   async getVolunteerForms(options?: { ownerId?: string; isUniversalAdmin?: boolean }): Promise<VolunteerForm[]> {
     const ownerId = options?.ownerId?.trim();
     const isUniversalAdmin = Boolean(options?.isUniversalAdmin);
     const scope = getScopeKey(isUniversalAdmin ? ownerId || undefined : ownerId || auth.currentUser?.uid);
     const mergedMap = new Map<string, VolunteerForm>();
+
+    const upsertNewest = (f: VolunteerForm | undefined) => {
+      if (!f?.id) return;
+      const existing = mergedMap.get(f.id);
+      if (!existing) {
+        mergedMap.set(f.id, f);
+        return;
+      }
+      const nextTs = new Date(f.updatedAt || f.createdAt || 0).getTime() || 0;
+      const prevTs = new Date(existing.updatedAt || existing.createdAt || 0).getTime() || 0;
+      if (nextTs >= prevTs) {
+        mergedMap.set(f.id, f);
+      }
+    };
 
     // 1. Server API (authoritative multi-tenant volunteer store + Firestore REST merge)
     try {
@@ -5763,31 +5804,33 @@ class DatabaseService {
       });
       if (res.ok) {
         const data = await parseApiJson<{ forms?: VolunteerForm[] }>(res);
-        (data?.forms || []).forEach((f) => {
-          if (f?.id) mergedMap.set(f.id, f);
-        });
+        (data?.forms || []).forEach((f) => upsertNewest(f));
       }
     } catch {
       // Fall back to Firestore / local cache
     }
 
-    // 2. Direct Firestore read when signed into Firebase
+    // 2. Direct Firestore read when signed into Firebase (keep newest updatedAt, bounded wait)
     if (auth.currentUser) {
       try {
-        const snap =
+        const fsPromise =
           !isUniversalAdmin && (ownerId || auth.currentUser.uid)
-            ? await getDocs(
+            ? getDocs(
                 query(collection(db, 'volunteer_forms'), where('ownerId', '==', ownerId || auth.currentUser.uid))
               )
             : isUniversalAdmin && ownerId
-            ? await getDocs(query(collection(db, 'volunteer_forms'), where('ownerId', '==', ownerId)))
-            : await getDocs(collection(db, 'volunteer_forms'));
-        snap.docs.forEach((d) => {
-          const f = { ...(d.data() as VolunteerForm), id: d.id };
-          if (f?.id && !mergedMap.has(f.id)) {
-            mergedMap.set(f.id, f);
-          }
-        });
+            ? getDocs(query(collection(db, 'volunteer_forms'), where('ownerId', '==', ownerId)))
+            : getDocs(collection(db, 'volunteer_forms'));
+        const snap = await Promise.race([
+          fsPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+        ]);
+        if (snap) {
+          snap.docs.forEach((d) => {
+            const f = { ...(d.data() as VolunteerForm), id: d.id };
+            upsertNewest(f);
+          });
+        }
       } catch (err) {
         if (!isPermissionDeniedError(err)) {
           console.warn('Firestore volunteer_forms read notice:', err);
@@ -5812,6 +5855,7 @@ class DatabaseService {
       } catch {
         // ignore quota errors
       }
+      list.forEach((f) => this.cachePublicVolunteerForm(f));
     }
 
     return list.sort(
@@ -5827,55 +5871,86 @@ class DatabaseService {
       return { form: null, error: 'Volunteer form link is invalid.' };
     }
 
-    // 1. Authoritative public backend endpoint
+    // 1. Authoritative public backend endpoint (avoid blocking unauthenticated visitors on token roundtrips)
     let authoritativeError: string | undefined;
     try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(`/api/public/volunteer-forms/${encodeURIComponent(clean)}`, {
-        headers,
-        credentials: 'include',
-      });
-      const data = await parseApiJson<{ success?: boolean; form?: VolunteerForm; error?: string }>(res);
-      if (res.ok && data?.form) {
-        return { form: data.form };
+      let headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (auth.currentUser || userMemoryToken || adminMemoryToken) {
+        headers = await Promise.race([
+          getAuthHeaders(),
+          new Promise<Record<string, string>>((resolve) =>
+            setTimeout(() => resolve({ 'Content-Type': 'application/json' }), 600)
+          ),
+        ]);
       }
-      if (res.status === 403) {
-        return { form: null, error: data?.error || 'Volunteer registration is currently paused platform-wide.' };
-      }
-      if (res.status === 404 && data?.error) {
-        authoritativeError = data.error;
-      }
-    } catch {
-      // Fallback to Firestore
-    }
 
-    // 2. Direct Firestore public fallback (published forms only unless owner/admin signed in)
-    try {
-      const directSnap = await getDoc(doc(db, 'volunteer_forms', clean));
-      if (directSnap.exists()) {
-        const f = { ...(directSnap.data() as VolunteerForm), id: directSnap.id };
-        if (f.status === 'published' || auth.currentUser?.uid === f.ownerId) {
-          return { form: f };
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 3800);
+      try {
+        const res = await fetch(`/api/public/volunteer-forms/${encodeURIComponent(clean)}`, {
+          headers,
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        const data = await parseApiJson<{ success?: boolean; form?: VolunteerForm; error?: string }>(res);
+        if (res.ok && data?.form) {
+          this.cachePublicVolunteerForm(data.form);
+          return { form: data.form };
         }
+        if (res.status === 403) {
+          return { form: null, error: data?.error || 'Volunteer registration is currently paused platform-wide.' };
+        }
+        if (res.status === 404 && data?.error) {
+          authoritativeError = data.error;
+        }
+      } finally {
+        clearTimeout(abortTimer);
       }
     } catch {
-      // ignore direct permission notice; check published slug query
+      // Fallback to bounded Firestore read / cache
     }
 
+    // 2. Direct Firestore public fallback in parallel with strict 2.2s timeout so offline clients never stall
     try {
-      const slugSnap = await getDocs(
+      const directPromise = getDoc(doc(db, 'volunteer_forms', clean))
+        .then((snap) => {
+          if (!snap.exists()) return null;
+          const f = { ...(snap.data() as VolunteerForm), id: snap.id };
+          if (f.status === 'published' || auth.currentUser?.uid === f.ownerId) return f;
+          return null;
+        })
+        .catch(() => null);
+
+      const slugPromise = getDocs(
         query(
           collection(db, 'volunteer_forms'),
           where('slug', '==', clean.toLowerCase()),
           where('status', '==', 'published')
         )
-      );
-      if (!slugSnap.empty) {
-        const d = slugSnap.docs[0];
-        return { form: { ...(d.data() as VolunteerForm), id: d.id } };
+      )
+        .then((slugSnap) => {
+          if (slugSnap.empty) return null;
+          const d = slugSnap.docs[0];
+          return { ...(d.data() as VolunteerForm), id: d.id };
+        })
+        .catch(() => null);
+
+      const fsForm = await Promise.race([
+        Promise.all([directPromise, slugPromise]).then(([directRes, slugRes]) => directRes || slugRes),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2200)),
+      ]);
+
+      if (fsForm) {
+        this.cachePublicVolunteerForm(fsForm);
+        return { form: fsForm };
       }
     } catch {
       // ignore
+    }
+
+    const cached = this.getCachedPublicVolunteerForm(clean);
+    if (cached && (cached.status === 'published' || auth.currentUser?.uid === cached.ownerId)) {
+      return { form: cached };
     }
 
     return { form: null, error: authoritativeError || 'Volunteer registration form not found.' };
@@ -5898,6 +5973,27 @@ class DatabaseService {
     }
 
     const saved = data.form;
+
+    // Immediately sync public session cache & local storage caches so page refreshes reflect edits right away
+    this.cachePublicVolunteerForm(saved);
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(LOCAL_VOLUNTEER_FORMS_PREFIX)) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const exists = parsed.some((item: VolunteerForm) => item?.id === saved.id);
+          const updated = exists
+            ? parsed.map((item: VolunteerForm) => (item?.id === saved.id ? saved : item))
+            : [saved, ...parsed];
+          localStorage.setItem(k, JSON.stringify(updated));
+        }
+      }
+    } catch {
+      // ignore local storage sync failure
+    }
 
     if (auth.currentUser) {
       try {
@@ -5944,6 +6040,12 @@ class DatabaseService {
         const k = localStorage.key(i);
         if (k && k.startsWith(LOCAL_VOLUNTEER_FORMS_PREFIX)) {
           localStorage.removeItem(k);
+        }
+      }
+      for (let i = sessionStorage.length - 1; i >= 0; i--) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith(PUBLIC_VOLUNTEER_CACHE_PREFIX)) {
+          sessionStorage.removeItem(k);
         }
       }
     } catch {

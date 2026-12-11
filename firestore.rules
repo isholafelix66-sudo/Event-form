@@ -435,7 +435,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'slug', 'title', 'status', 'categories', 'whatsappLink', 'ownerId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'slug', 'title', 'description', 'status', 'categories', 'whatsappLink',
-          'confirmationEmailSubject', 'confirmationMessage', 'questions',
+          'confirmationEmailSubject', 'confirmationMessage', 'questions', 'headerImage', 'customQuestionsOnly',
           'ownerId', 'ownerEmail', 'ownerName', 'registrationCount', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -448,6 +448,8 @@ service cloud.firestore {
         && isOptStr(data, 'confirmationEmailSubject', 240)
         && isOptStr(data, 'confirmationMessage', 2000)
         && (!('questions' in data) || data.questions == null || (data.questions is list && data.questions.size() <= 100))
+        && isOptStr(data, 'headerImage', 900000)
+        && isOptBool(data, 'customQuestionsOnly')
         && isValidId(data.ownerId)
         && isOptStr(data, 'ownerEmail', 254)
         && isOptStr(data, 'ownerName', 160)
@@ -473,10 +475,10 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && isOptStr(data, 'ownerEmail', 254)
         && isOptStr(data, 'ownerName', 160)
-        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 200
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.fullName is string && data.fullName.size() <= 200
+        && data.email is string && data.email.size() <= 254
         && isOptStr(data, 'phone', 64)
-        && data.category is string && data.category.size() >= 1 && data.category.size() <= 120
+        && data.category is string && data.category.size() <= 120
         && (!('answers' in data) || data.answers == null || data.answers is map)
         && isOptStr(data, 'whatsappLinkShown', 600)
         && (!('confirmationEmailStatus' in data) || data.confirmationEmailStatus == null || data.confirmationEmailStatus in ['SENT', 'FAILED', 'SKIPPED'])
@@ -1057,7 +1059,7 @@ service cloud.firestore {
             && incoming().createdAt == existing().createdAt
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'slug', 'title', 'description', 'status', 'categories', 'whatsappLink',
-              'confirmationEmailSubject', 'confirmationMessage', 'questions',
+              'confirmationEmailSubject', 'confirmationMessage', 'questions', 'headerImage', 'customQuestionsOnly',
               'ownerEmail', 'ownerName', 'registrationCount', 'updatedAt'
             ])
           )

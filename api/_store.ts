@@ -121,6 +121,7 @@ export interface ServerVolunteerForm {
   confirmationMessage?: string;
   questions: any[];
   headerImage?: string;
+  customQuestionsOnly?: boolean;
   ownerId: string;
   ownerEmail?: string;
   ownerName?: string;

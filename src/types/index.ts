@@ -20,6 +20,7 @@ export interface Question {
   required: boolean;
   options?: string[];
   placeholder?: string;
+  systemRole?: 'full_name' | 'email' | 'phone' | 'category';
 }
 
 export type FormStatus = 'draft' | 'published' | 'closed' | 'archived';
@@ -403,6 +404,7 @@ export interface VolunteerForm {
   confirmationMessage?: string;
   questions: Question[];
   headerImage?: string;
+  customQuestionsOnly?: boolean;
   ownerId: string;
   ownerEmail?: string;
   ownerName?: string;

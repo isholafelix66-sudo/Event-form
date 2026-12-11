@@ -36,7 +36,10 @@ import {
   ShieldCheck,
   FileJson,
   Calendar,
+  Crop,
+  Upload,
 } from 'lucide-react';
+import { ImageCropperModal } from './ImageCropperModal';
 
 interface VolunteerManagerProps {
   ownerId?: string;
@@ -79,6 +82,101 @@ function slugifyTitle(input: string): string {
       .replace(/^-+|-+$/g, '')
       .slice(0, 64) || `volunteer-${Date.now().toString(36)}`
   );
+}
+
+function buildEditableStarterFields(categories: string[]): Question[] {
+  const ts = Date.now();
+  return [
+    {
+      id: `vq-name-${ts}`,
+      type: 'short_answer',
+      title: 'Full Name',
+      placeholder: 'Enter your full name',
+      required: true,
+      systemRole: 'full_name',
+    },
+    {
+      id: `vq-email-${ts + 1}`,
+      type: 'email',
+      title: 'Email Address',
+      placeholder: 'you@example.com',
+      required: true,
+      systemRole: 'email',
+    },
+    {
+      id: `vq-phone-${ts + 2}`,
+      type: 'phone',
+      title: 'Phone / WhatsApp Number',
+      placeholder: '+1 555 000 0000',
+      required: false,
+      systemRole: 'phone',
+    },
+    {
+      id: `vq-cat-${ts + 3}`,
+      type: 'multiple_choice',
+      title: 'Volunteer Category / Team',
+      options: categories.length > 0 ? [...categories] : [...DEFAULT_FALLBACK_CATEGORIES],
+      required: true,
+      systemRole: 'category',
+    },
+  ];
+}
+
+function compressVolunteerImageDataUrl(
+  srcDataUrl: string,
+  maxWidth = 1200,
+  maxHeight = 720,
+  maxChars = 420000
+): Promise<string> {
+  return new Promise((resolve) => {
+    if (!srcDataUrl) {
+      resolve('');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let scale = Math.min(1, maxWidth / Math.max(1, img.width), maxHeight / Math.max(1, img.height));
+        const qualities = [0.84, 0.72, 0.62, 0.5];
+        for (let pass = 0; pass < 3; pass++) {
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.fillStyle = '#0A140F';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          for (const q of qualities) {
+            const candidate = canvas.toDataURL('image/jpeg', q);
+            if (candidate.length <= maxChars) {
+              resolve(candidate);
+              return;
+            }
+          }
+          scale *= 0.78;
+        }
+        const fallbackCanvas = document.createElement('canvas');
+        fallbackCanvas.width = Math.max(1, Math.round(img.width * scale));
+        fallbackCanvas.height = Math.max(1, Math.round(img.height * scale));
+        const fCtx = fallbackCanvas.getContext('2d');
+        if (fCtx) {
+          fCtx.fillStyle = '#0A140F';
+          fCtx.fillRect(0, 0, fallbackCanvas.width, fallbackCanvas.height);
+          fCtx.drawImage(img, 0, 0, fallbackCanvas.width, fallbackCanvas.height);
+          resolve(fallbackCanvas.toDataURL('image/jpeg', 0.45));
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+      resolve(srcDataUrl);
+    };
+    img.onerror = () => resolve(srcDataUrl);
+    img.src = srcDataUrl;
+  });
 }
 
 export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
@@ -133,11 +231,8 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   const [formEmailSubject, setFormEmailSubject] = useState('');
   const [formConfirmationMsg, setFormConfirmationMsg] = useState('');
   const [formHeaderImage, setFormHeaderImage] = useState('');
-  const [cropperOpen, setCropperOpen] = useState(false);
-  const [cropAspect, setCropAspect] = useState<number>(16 / 9);
-  const [cropZoom, setCropZoom] = useState<number>(1);
-  const [cropOffsetX, setCropOffsetX] = useState<number>(0);
-  const [cropOffsetY, setCropOffsetY] = useState<number>(0);
+  const [headerImgPreviewError, setHeaderImgPreviewError] = useState(false);
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
   const [formQuestions, setFormQuestions] = useState<Question[]>([]);
 
   // Delete Modals
@@ -288,6 +383,9 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   }, [registrations]);
 
   const openCreateBuilder = () => {
+    const starterCats = settingsDraft?.defaultCategories?.length
+      ? [...settingsDraft.defaultCategories]
+      : [...DEFAULT_FALLBACK_CATEGORIES];
     setEditingFormId(null);
     setSlugManuallyEdited(false);
     setFormOwnerTargetId(isUniversalAdmin ? ownerId || 'admin-1' : ownerId || '');
@@ -296,28 +394,29 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setFormDescription('');
     setFormStatus('draft');
     setFormWhatsappLink('');
-    setFormCategories(
-      settingsDraft?.defaultCategories?.length
-        ? [...settingsDraft.defaultCategories]
-        : [...DEFAULT_FALLBACK_CATEGORIES]
-    );
+    setFormCategories(starterCats);
     setNewCategoryInput('');
     setFormEmailSubject('');
     setFormConfirmationMsg('');
     setFormHeaderImage('');
-    setFormQuestions([
-      {
-        id: `vq-${Date.now()}-1`,
-        type: 'paragraph',
-        title: 'Tell us about your availability or relevant experience',
-        required: false,
-        placeholder: 'e.g., Available all day, experienced with stage audio or ushering',
-      },
-    ]);
+    setHeaderImgPreviewError(false);
+    setCropImageSrc(null);
+    setFormQuestions(buildEditableStarterFields(starterCats));
     setBuilderOpen(true);
   };
 
   const openEditBuilder = (form: VolunteerForm) => {
+    const existingCats =
+      Array.isArray(form.categories) && form.categories.length > 0
+        ? [...form.categories]
+        : [...DEFAULT_FALLBACK_CATEGORIES];
+    const existingQuestions = Array.isArray(form.questions)
+      ? form.questions.map((q) => ({ ...q }))
+      : [];
+    const usesCustomQuestionsOnly = Boolean(
+      form.customQuestionsOnly || existingQuestions.some((q) => Boolean(q.systemRole))
+    );
+
     setEditingFormId(form.id);
     setSlugManuallyEdited(true);
     setFormOwnerTargetId(form.ownerId || ownerId || 'admin-1');
@@ -326,16 +425,18 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
     setFormDescription(form.description || '');
     setFormStatus(form.status || 'draft');
     setFormWhatsappLink(form.whatsappLink || '');
-    setFormCategories(
-      Array.isArray(form.categories) && form.categories.length > 0
-        ? [...form.categories]
-        : [...DEFAULT_FALLBACK_CATEGORIES]
-    );
+    setFormCategories(existingCats);
     setNewCategoryInput('');
     setFormEmailSubject(form.confirmationEmailSubject || '');
     setFormConfirmationMsg(form.confirmationMessage || '');
     setFormHeaderImage(form.headerImage || '');
-    setFormQuestions(Array.isArray(form.questions) ? form.questions.map((q) => ({ ...q })) : []);
+    setHeaderImgPreviewError(false);
+    setCropImageSrc(null);
+    setFormQuestions(
+      usesCustomQuestionsOnly
+        ? existingQuestions
+        : [...buildEditableStarterFields(existingCats), ...existingQuestions]
+    );
     setBuilderOpen(true);
   };
 
@@ -346,7 +447,11 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
       setNewCategoryInput('');
       return;
     }
-    setFormCategories((prev) => [...prev, clean]);
+    const nextCats = [...formCategories, clean];
+    setFormCategories(nextCats);
+    setFormQuestions((prev) =>
+      prev.map((q) => (q.systemRole === 'category' ? { ...q, options: nextCats } : q))
+    );
     setNewCategoryInput('');
   };
 
@@ -355,16 +460,57 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
       showToast('Keep at least one volunteer category.', 'error');
       return;
     }
-    setFormCategories((prev) => prev.filter((c) => c !== cat));
+    const nextCats = formCategories.filter((c) => c !== cat);
+    setFormCategories(nextCats);
+    setFormQuestions((prev) =>
+      prev.map((q) => (q.systemRole === 'category' ? { ...q, options: nextCats } : q))
+    );
   };
 
-  const handleAddQuestion = () => {
+  const handleAddQuestion = (preset?: 'full_name' | 'email' | 'phone' | 'category') => {
+    const id = `vq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (preset === 'full_name') {
+      setFormQuestions((prev) => [
+        ...prev,
+        { id, type: 'short_answer', title: 'Full Name', placeholder: 'Enter your full name', required: true, systemRole: 'full_name' },
+      ]);
+      return;
+    }
+    if (preset === 'email') {
+      setFormQuestions((prev) => [
+        ...prev,
+        { id, type: 'email', title: 'Email Address', placeholder: 'you@example.com', required: true, systemRole: 'email' },
+      ]);
+      return;
+    }
+    if (preset === 'phone') {
+      setFormQuestions((prev) => [
+        ...prev,
+        { id, type: 'phone', title: 'Phone / WhatsApp Number', placeholder: '+1 555 000 0000', required: false, systemRole: 'phone' },
+      ]);
+      return;
+    }
+    if (preset === 'category') {
+      setFormQuestions((prev) => [
+        ...prev,
+        {
+          id,
+          type: 'multiple_choice',
+          title: 'Volunteer Category / Team',
+          options: formCategories.length > 0 ? [...formCategories] : [...DEFAULT_FALLBACK_CATEGORIES],
+          required: true,
+          systemRole: 'category',
+        },
+      ]);
+      return;
+    }
     setFormQuestions((prev) => [
       ...prev,
       {
-        id: `vq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id,
         type: 'short_answer',
         title: 'New Question',
+        placeholder: '',
         required: false,
         options: ['Option 1', 'Option 2'],
       },
@@ -372,7 +518,16 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
   };
 
   const updateQuestion = (index: number, patch: Partial<Question>) => {
-    setFormQuestions((prev) => prev.map((q, i) => (i === index ? { ...q, ...patch } : q)));
+    setFormQuestions((prev) =>
+      prev.map((q, i) => {
+        if (i !== index) return q;
+        const next = { ...q, ...patch };
+        if (next.systemRole === 'category' && Array.isArray(patch.options) && patch.options.length > 0) {
+          setFormCategories(patch.options);
+        }
+        return next;
+      })
+    );
   };
 
   const moveQuestion = (index: number, delta: -1 | 1) => {
@@ -388,6 +543,36 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
 
   const removeQuestion = (index: number) => {
     setFormQuestions((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleHeaderImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (PNG, JPG, WebP).', 'error');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      showToast('Please choose an image smaller than 15MB.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const rawDataUrl = typeof event.target?.result === 'string' ? event.target.result : '';
+      if (!rawDataUrl) {
+        showToast('Could not read the selected image file.', 'error');
+        return;
+      }
+      const compressed = await compressVolunteerImageDataUrl(rawDataUrl, 1200, 720, 420000);
+      setFormHeaderImage(compressed);
+      setHeaderImgPreviewError(false);
+      setCropImageSrc(compressed);
+    };
+    reader.onerror = () => {
+      showToast('Failed to load the selected image file.', 'error');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSaveForm = async (e: React.FormEvent) => {
@@ -415,6 +600,12 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
         ? users.find((u) => u.uid === formOwnerTargetId)
         : undefined;
 
+      const catQuestion = formQuestions.find((q) => q.systemRole === 'category');
+      const finalCategories =
+        catQuestion && Array.isArray(catQuestion.options) && catQuestion.options.length > 0
+          ? catQuestion.options
+          : formCategories;
+
       const saved = await dbService.saveVolunteerForm(
         {
           id: editingFormId || undefined,
@@ -423,11 +614,12 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
           description: formDescription.trim(),
           status: formStatus,
           whatsappLink: cleanWhatsapp,
-          categories: formCategories,
+          categories: finalCategories,
           confirmationEmailSubject: formEmailSubject.trim(),
           confirmationMessage: formConfirmationMsg.trim(),
           headerImage: formHeaderImage.trim(),
           questions: formQuestions,
+          customQuestionsOnly: true,
           ownerId: isUniversalAdmin ? formOwnerTargetId || 'admin-1' : ownerId,
           ownerEmail: isUniversalAdmin
             ? targetUser?.email || ownerEmail
@@ -802,8 +994,22 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                 return (
                   <div
                     key={form.id}
-                    className="bg-[#0F1B15] rounded-3xl border border-white/10 hover:border-[#C0FD02]/35 p-5 sm:p-6 flex flex-col justify-between gap-4 transition"
+                    className="bg-[#0F1B15] rounded-3xl border border-white/10 hover:border-[#C0FD02]/35 overflow-hidden flex flex-col justify-between transition"
                   >
+                    {form.headerImage && (
+                      <div className="w-full h-28 bg-black/40 overflow-hidden border-b border-white/10">
+                        <img
+                          src={form.headerImage}
+                          alt={form.title}
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            const parent = (e.currentTarget as HTMLElement).parentElement;
+                            if (parent) parent.style.display = 'none';
+                          }}
+                        />
+                      </div>
+                    )}
+                    <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between gap-4">
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0 space-y-1">
@@ -923,6 +1129,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                           <ExternalLink className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                    </div>
                     </div>
                   </div>
                 );
@@ -1592,75 +1799,54 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                     <input
                       type="url"
                       value={formHeaderImage}
-                      onChange={(e) => setFormHeaderImage(e.target.value)}
+                      onChange={(e) => {
+                        setFormHeaderImage(e.target.value);
+                        setHeaderImgPreviewError(false);
+                      }}
                       placeholder="https://example.com/event-banner.jpg or upload from device"
                       className="flex-1 px-4 py-2.5 bg-[#0A140F] border border-white/15 rounded-xl text-xs text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02]"
                     />
-                    <label className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#C0FD02] cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
-                      <span>Upload Image</span>
+                    <label className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-[#C0FD02] cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload from Device</span>
                       <input
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onload = (event) => {
-                              const img = new Image();
-                              img.onload = () => {
-                                const canvas = document.createElement('canvas');
-                                let w = img.width;
-                                let h = img.height;
-                                const maxW = 1200;
-                                if (w > maxW) {
-                                  h = Math.round((h * maxW) / w);
-                                  w = maxW;
-                                }
-                                canvas.width = w;
-                                canvas.height = h;
-                                const ctx = canvas.getContext('2d');
-                                if (ctx) {
-                                  ctx.drawImage(img, 0, 0, w, h);
-                                  const compressed = canvas.toDataURL('image/jpeg', 0.85);
-                                  setFormHeaderImage(compressed);
-                                  showToast('Header banner optimized & loaded!', 'success');
-                                } else {
-                                  setFormHeaderImage(String(event.target?.result || ''));
-                                }
-                              };
-                              img.src = String(event.target?.result || '');
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
+                        onChange={handleHeaderImageFileChange}
                       />
                     </label>
                   </div>
                   {formHeaderImage && (
-                    <div className="relative mt-2 rounded-xl overflow-hidden border border-white/15 h-36 bg-black/40">
-                      <img
-                        src={formHeaderImage}
-                        alt="Header preview"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="relative mt-2 rounded-xl overflow-hidden border border-white/15 h-40 bg-black/40 flex items-center justify-center">
+                      {!headerImgPreviewError ? (
+                        <img
+                          src={formHeaderImage}
+                          alt="Header preview"
+                          className="w-full h-full object-cover"
+                          onError={() => setHeaderImgPreviewError(true)}
+                        />
+                      ) : (
+                        <div className="text-xs text-amber-300 px-4 text-center">
+                          Preview could not load from this URL. Try uploading an image file from your device instead.
+                        </div>
+                      )}
                       <div className="absolute top-2 right-2 flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            setCropZoom(1);
-                            setCropOffsetX(0);
-                            setCropOffsetY(0);
-                            setCropperOpen(true);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-[#C0FD02] text-[#0A140F] text-[11px] font-black transition cursor-pointer shadow-md"
+                          onClick={() => setCropImageSrc(formHeaderImage)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#C0FD02] text-[#0A140F] text-[11px] font-black transition cursor-pointer shadow-md inline-flex items-center gap-1"
                         >
-                          Crop Image
+                          <Crop className="w-3 h-3" />
+                          <span>Crop &amp; Adjust</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setFormHeaderImage('')}
-                          className="px-2.5 py-1 rounded-lg bg-black/75 hover:bg-rose-600 text-white text-[11px] font-bold transition cursor-pointer"
+                          onClick={() => {
+                            setFormHeaderImage('');
+                            setHeaderImgPreviewError(false);
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-black/80 hover:bg-rose-600 text-white text-[11px] font-bold transition cursor-pointer"
                         >
                           Remove
                         </button>
@@ -1695,7 +1881,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                     className="w-full px-4 py-2.5 bg-[#0A140F] border border-[#25D366]/35 rounded-xl text-xs font-mono text-white placeholder-white/30 focus:outline-none focus:border-[#25D366]"
                   />
                   <span className="text-[11px] text-[#E8E8E8]/55 mt-1 block">
-                    Volunteers immediately see a prominent JOIN WHATSAPP GROUP button and receive this link via automated confirmation email.
+                    Volunteers immediately see a prominent Join WhatsApp Group button and receive this link via automated confirmation email.
                   </span>
                 </div>
               </div>
@@ -1773,45 +1959,85 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                 </div>
               </div>
 
-              {/* Dynamic Custom Questions */}
+              {/* All Editable Form Questions */}
               <div className="p-4 rounded-2xl bg-[#0A140F] border border-white/10 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
-                    <div className="text-xs font-black text-white">Custom Registration Questions</div>
+                    <div className="text-xs font-black text-white">Form Questions (All Editable)</div>
                     <div className="text-[11px] text-[#E8E8E8]/55">
-                      Full Name, Email, Phone, and Volunteer Category are always collected automatically.
+                      Every question and field on this form can be renamed, edited, reordered, or deleted. No automatic questions are added.
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAddQuestion}
-                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#C0FD02] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Question</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleAddQuestion()}
+                      className="px-3.5 py-2 rounded-xl bg-[#C0FD02] hover:brightness-95 text-xs font-black text-[#0A140F] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Question</span>
+                    </button>
+                  </div>
                 </div>
 
                 {formQuestions.length === 0 ? (
-                  <div className="text-xs text-[#E8E8E8]/50 py-3 text-center">
-                    No extra custom questions configured.
+                  <div className="text-xs text-[#E8E8E8]/50 py-4 text-center border border-dashed border-white/10 rounded-xl space-y-2">
+                    <p>No questions on this form yet. Add any custom fields below.</p>
+                    <div className="flex flex-wrap justify-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAddQuestion('full_name')}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        + Full Name
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddQuestion('email')}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        + Email Address
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddQuestion('category')}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white cursor-pointer"
+                      >
+                        + Category / Team
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-3">
                     {formQuestions.map((q, idx) => {
                       const needsOptions =
                         q.type === 'multiple_choice' || q.type === 'checkboxes' || q.type === 'dropdown';
+                      const roleBadge =
+                        q.systemRole === 'full_name'
+                          ? 'Name Field'
+                          : q.systemRole === 'email'
+                          ? 'Confirmation Email Field'
+                          : q.systemRole === 'phone'
+                          ? 'Phone Field'
+                          : q.systemRole === 'category'
+                          ? 'Category / Team Field'
+                          : null;
                       return (
                         <div
                           key={q.id}
                           className="p-3.5 rounded-xl bg-[#0F1B15] border border-white/10 space-y-2.5 text-xs"
                         >
+                          {roleBadge && (
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#C0FD02]">
+                              {roleBadge}
+                            </div>
+                          )}
                           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                             <input
                               type="text"
                               value={q.title}
                               onChange={(e) => updateQuestion(idx, { title: e.target.value })}
-                              placeholder="Question prompt"
+                              placeholder="Question label / prompt"
                               className="flex-1 px-3 py-2 bg-[#0A140F] border border-white/15 rounded-lg text-xs text-white font-semibold focus:outline-none focus:border-[#C0FD02]"
                             />
                             <select
@@ -1832,6 +2058,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                                 type="button"
                                 onClick={() => moveQuestion(idx, -1)}
                                 disabled={idx === 0}
+                                title="Move up"
                                 className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
@@ -1840,6 +2067,7 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                                 type="button"
                                 onClick={() => moveQuestion(idx, 1)}
                                 disabled={idx === formQuestions.length - 1}
+                                title="Move down"
                                 className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
@@ -1847,12 +2075,23 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
                               <button
                                 type="button"
                                 onClick={() => removeQuestion(idx)}
+                                title="Delete field"
                                 className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </div>
+
+                          {q.type !== 'section_header' && !needsOptions && q.type !== 'yes_no' && (
+                            <input
+                              type="text"
+                              value={q.placeholder || ''}
+                              onChange={(e) => updateQuestion(idx, { placeholder: e.target.value })}
+                              placeholder="Input placeholder (optional)"
+                              className="w-full px-3 py-1.5 bg-[#0A140F] border border-white/10 rounded-lg text-[11px] text-[#E8E8E8]/85 placeholder-white/30 focus:outline-none focus:border-[#C0FD02]"
+                            />
+                          )}
 
                           {needsOptions && (
                             <div>
@@ -1916,153 +2155,22 @@ export const VolunteerManager: React.FC<VolunteerManagerProps> = ({
         </div>
       )}
 
-      {/* Header Image Cropper Modal */}
-      {cropperOpen && formHeaderImage && (
-        <div className="fixed inset-0 z-50 bg-[#0A140F]/90 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-[#0F1B15] border border-[#C0FD02]/40 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="text-base font-black text-white">Crop Header Banner</h3>
-              <button
-                type="button"
-                onClick={() => setCropperOpen(false)}
-                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[#E8E8E8]/75 font-bold">Aspect Ratio:</span>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setCropAspect(16 / 9)}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 16 / 9 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
-                  >
-                    16:9
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCropAspect(4 / 3)}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 4 / 3 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
-                  >
-                    4:3
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCropAspect(1)}
-                    className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${cropAspect === 1 ? 'bg-[#C0FD02] text-[#0A140F]' : 'bg-white/10 text-white'}`}
-                  >
-                    Square
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between text-[#E8E8E8]/75 font-semibold">
-                  <span>Zoom / Scale ({cropZoom.toFixed(1)}x)</span>
-                </div>
-                <input
-                  type="range"
-                  min="1"
-                  max="3"
-                  step="0.1"
-                  value={cropZoom}
-                  onChange={(e) => setCropZoom(Number(e.target.value))}
-                  className="w-full accent-[#C0FD02]"
-                />
-              </div>
-
-              <div className="relative w-full h-56 bg-black rounded-2xl overflow-hidden border border-white/15 flex items-center justify-center">
-                <img
-                  src={formHeaderImage}
-                  alt="Crop Target"
-                  style={{
-                    transform: `scale(${cropZoom}) translate(${cropOffsetX}px, ${cropOffsetY}px)`,
-                    maxHeight: '100%',
-                    maxWidth: '100%',
-                    objectFit: 'contain',
-                  }}
-                  className="transition-transform duration-75 select-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <span className="text-[10px] text-[#E8E8E8]/60 block mb-1">Pan Horizontal ({cropOffsetX}px)</span>
-                  <input
-                    type="range"
-                    min="-150"
-                    max="150"
-                    value={cropOffsetX}
-                    onChange={(e) => setCropOffsetX(Number(e.target.value))}
-                    className="w-full accent-[#C0FD02]"
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-[#E8E8E8]/60 block mb-1">Pan Vertical ({cropOffsetY}px)</span>
-                  <input
-                    type="range"
-                    min="-150"
-                    max="150"
-                    value={cropOffsetY}
-                    onChange={(e) => setCropOffsetY(Number(e.target.value))}
-                    className="w-full accent-[#C0FD02]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2.5 pt-2 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => setCropperOpen(false)}
-                className="px-4 py-2 rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const img = new Image();
-                  img.crossOrigin = 'anonymous';
-                  img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    const targetWidth = 1200;
-                    const targetHeight = Math.round(targetWidth / cropAspect);
-                    canvas.width = targetWidth;
-                    canvas.height = targetHeight;
-                    const ctx = canvas.getContext('2d');
-                    if (ctx) {
-                      ctx.fillStyle = '#000000';
-                      ctx.fillRect(0, 0, targetWidth, targetHeight);
-                      ctx.save();
-                      ctx.translate(targetWidth / 2 + cropOffsetX * 2, targetHeight / 2 + cropOffsetY * 2);
-                      ctx.scale(cropZoom, cropZoom);
-                      const iw = img.width;
-                      const ih = img.height;
-                      const scale = Math.max(targetWidth / iw, targetHeight / ih);
-                      const nw = iw * scale;
-                      const nh = ih * scale;
-                      ctx.drawImage(img, -nw / 2, -nh / 2, nw, nh);
-                      ctx.restore();
-                      const croppedData = canvas.toDataURL('image/jpeg', 0.9);
-                      setFormHeaderImage(croppedData);
-                      showToast('Header banner cropped successfully!', 'success');
-                    }
-                    setCropperOpen(false);
-                  };
-                  img.src = formHeaderImage;
-                }}
-                className="px-5 py-2 rounded-xl bg-[#C0FD02] text-[#0A140F] text-xs font-black cursor-pointer"
-              >
-                Apply Crop
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ImageCropperModal
+        isOpen={Boolean(cropImageSrc)}
+        imageSrc={cropImageSrc || ''}
+        title="Crop Event Header Picture"
+        defaultAspect="16:9"
+        maxOutputWidth={1200}
+        onCancel={() => setCropImageSrc(null)}
+        onError={(msg) => showToast(msg, 'error')}
+        onApply={async (croppedDataUrl) => {
+          const optimized = await compressVolunteerImageDataUrl(croppedDataUrl, 1200, 720, 420000);
+          setFormHeaderImage(optimized);
+          setHeaderImgPreviewError(false);
+          setCropImageSrc(null);
+          showToast('Header picture cropped and ready!', 'success');
+        }}
+      />
 
       {/* Delete Volunteer Form Confirmation */}
       {formToDelete && (

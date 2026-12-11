@@ -29,6 +29,7 @@ import { HomePage } from './components/HomePage';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardOverview } from './components/DashboardOverview';
 import { PublicForm } from './components/PublicForm';
+import { PublicVolunteerForm } from './components/PublicVolunteerForm';
 
 function isDynamicImportError(err: unknown): boolean {
   const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
@@ -98,7 +99,6 @@ const SupportPage = lazyWithRetry(() => import('./components/SupportPage').then(
 const UserWorkspaceLockModal = lazyWithRetry(() => import('./components/UserWorkspaceLockModal').then((m) => ({ default: m.UserWorkspaceLockModal })), 'UserWorkspaceLockModal');
 const AdminAppLockModal = lazyWithRetry(() => import('./components/AdminAppLockModal').then((m) => ({ default: m.AdminAppLockModal })), 'AdminAppLockModal');
 const VolunteerManager = lazyWithRetry(() => import('./components/VolunteerManager').then((m) => ({ default: m.VolunteerManager })), 'VolunteerManager');
-const PublicVolunteerForm = lazyWithRetry(() => import('./components/PublicVolunteerForm').then((m) => ({ default: m.PublicVolunteerForm })), 'PublicVolunteerForm');
 
 function preloadWorkspaceModules(): void {
   if (typeof window === 'undefined') return;

@@ -6013,10 +6013,7 @@ If the question is outside this knowledge base, respond politely and include [FA
           },
           headers: {
             'X-Auto-Response-Suppress': 'OOF, AutoReply',
-            'X-Priority': '1',
-            'X-MSMail-Priority': 'High',
-            'Importance': 'high',
-            'Feedback-ID': 'volunteer-reg:forgex',
+            'Auto-Submitted': 'auto-generated',
           },
         }),
         16000
@@ -8206,11 +8203,43 @@ If the question is outside this knowledge base, respond politely and include [FA
     }
   }
 
+  function sanitizeVolunteerHeaderImage(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+      return trimmed.length <= 850000 ? trimmed : '';
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      return sanitizeVolunteerHttpUrl(trimmed).slice(0, 2048);
+    }
+    return '';
+  }
+
+  function getDocVersionTimestamp(item: any): number {
+    if (!item || typeof item !== 'object') return 0;
+    const raw = item.updatedAt || item.createdAt || item.timestamp || 0;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   async function readAllVolunteerCollectionDocs<T extends { id: string }>(
     collectionName: 'volunteer_forms' | 'volunteer_registrations' | 'volunteer_settings' | 'volunteer_email_logs',
     firebaseIdToken?: string
   ): Promise<T[]> {
     const map = new Map<string, T>();
+
+    const upsertNewest = (candidate: T | undefined) => {
+      if (!candidate || !candidate.id) return;
+      const existing = map.get(candidate.id);
+      if (!existing) {
+        map.set(candidate.id, candidate);
+        return;
+      }
+      if (getDocVersionTimestamp(candidate) >= getDocVersionTimestamp(existing)) {
+        map.set(candidate.id, candidate);
+      }
+    };
 
     const storeBucket =
       collectionName === 'volunteer_forms'
@@ -8223,7 +8252,7 @@ If the question is outside this knowledge base, respond politely and include [FA
 
     for (const item of Object.values(storeBucket || {})) {
       if (item && (item as any).id) {
-        map.set((item as any).id, item as unknown as T);
+        upsertNewest(item as unknown as T);
       }
     }
 
@@ -8236,10 +8265,7 @@ If the question is outside this knowledge base, respond politely and include [FA
           const data = d.data() as T;
           const id = data?.id || d.id;
           if (id) {
-            const existing = map.get(id);
-            if (!existing) {
-              map.set(id, { ...data, id });
-            }
+            upsertNewest({ ...data, id });
           }
         });
         readRemote = true;
@@ -8251,8 +8277,8 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!readRemote && firebaseIdToken) {
       const restDocs = await firestoreRestListCollection(collectionName, firebaseIdToken).catch(() => []);
       for (const item of restDocs) {
-        if (item.id && !map.has(item.id)) {
-          map.set(item.id, { ...item.data, id: item.id } as T);
+        if (item.id) {
+          upsertNewest({ ...item.data, id: item.id } as T);
         }
       }
     }
@@ -8264,7 +8290,7 @@ If the question is outside this knowledge base, respond politely and include [FA
     if (!slugOrId) return null;
     try {
       const directResp = await fetch(getFirestoreDocUrl('volunteer_forms', slugOrId), {
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(2500),
       });
       if (directResp.ok) {
         const json = (await directResp.json()) as { fields?: Record<string, any> };
@@ -8273,7 +8299,55 @@ If the question is outside this knowledge base, respond politely and include [FA
         }
       }
     } catch {
-      // ignore REST fallback error
+      // ignore direct REST fallback error
+    }
+
+    try {
+      const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+      const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents:runQuery`;
+      const queryResp = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'volunteer_forms' }],
+            where: {
+              compositeFilter: {
+                op: 'AND',
+                filters: [
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'slug' },
+                      op: 'EQUAL',
+                      value: { stringValue: slugOrId.toLowerCase() },
+                    },
+                  },
+                  {
+                    fieldFilter: {
+                      field: { fieldPath: 'status' },
+                      op: 'EQUAL',
+                      value: { stringValue: 'published' },
+                    },
+                  },
+                ],
+              },
+            },
+            limit: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(2500),
+      });
+      if (queryResp.ok) {
+        const rows = (await queryResp.json()) as Array<{ document?: { name?: string; fields?: Record<string, any> } }>;
+        const matched = Array.isArray(rows) ? rows.find((r) => r?.document?.fields) : undefined;
+        if (matched?.document?.fields) {
+          const docName = matched.document.name || '';
+          const parsedId = docName.split('/').pop() || slugOrId;
+          return { ...parseFirestoreFields(matched.document.fields), id: parsedId } as ServerVolunteerForm;
+        }
+      }
+    } catch {
+      // ignore slug REST query error
     }
     return null;
   }
@@ -8325,8 +8399,8 @@ If the question is outside this knowledge base, respond politely and include [FA
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0;">
           <tr>
             <td align="center">
-              <a href="${safeWhatsappDisplay}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#25D366;color:#052e16;font-weight:800;font-size:15px;line-height:1.2;text-decoration:none;padding:15px 30px;border-radius:10px;border:1px solid #16a34a;">
-                JOIN WHATSAPP GROUP
+              <a href="${safeWhatsappDisplay}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#25D366;color:#052e16;font-weight:700;font-size:15px;line-height:1.2;text-decoration:none;padding:14px 28px;border-radius:10px;border:1px solid #16a34a;">
+                Join Volunteer WhatsApp Group
               </a>
             </td>
           </tr>
@@ -8344,39 +8418,47 @@ If the question is outside this knowledge base, respond politely and include [FA
       `
       : '';
 
-    const html = `
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f7f5;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-        <tr>
-          <td align="center">
-            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
-              <tr>
-                <td style="padding:22px 24px;background-color:#0A140F;border-bottom:3px solid #A3E635;">
-                  <p style="margin:0 0 6px 0;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#A3E635;">Volunteer Registration Confirmed</p>
-                  <h2 style="margin:0;font-size:21px;line-height:1.3;font-weight:800;color:#ffffff;">${safeFormTitle}</h2>
-                </td>
-              </tr>
-              <tr>
-                <td style="padding:24px;">
-                  <p style="margin:0 0 12px 0;font-size:15px;color:#0f172a;">Hello <strong>${safeName}</strong>,</p>
-                  <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">${safeIntroHtml}</p>
-                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin:0 0 16px 0;">
-                    <tr>
-                      <td style="padding:14px 16px;">
-                        <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#64748b;">Volunteer Team / Category</p>
-                        <p style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">${safeCategory}</p>
-                      </td>
-                    </tr>
-                  </table>
-                  ${whatsappCtaBlock}
-                  <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 14px 0;" />
-                  <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">${safeFooterHtml}</p>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-      </table>
-    `;
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeFormTitle}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f7f5;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f7f5;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+          <tr>
+            <td style="padding:22px 24px;background-color:#0A140F;border-bottom:3px solid #A3E635;">
+              <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#A3E635;">Volunteer Registration Confirmed</p>
+              <h2 style="margin:0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff;">${safeFormTitle}</h2>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px;">
+              <p style="margin:0 0 12px 0;font-size:15px;color:#0f172a;">Hello <strong>${safeName}</strong>,</p>
+              <p style="margin:0 0 18px 0;font-size:14px;line-height:1.6;color:#334155;">${safeIntroHtml}</p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin:0 0 16px 0;">
+                <tr>
+                  <td style="padding:14px 16px;">
+                    <p style="margin:0 0 4px 0;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#64748b;">Volunteer Team / Category</p>
+                    <p style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">${safeCategory}</p>
+                  </td>
+                </tr>
+              </table>
+              ${whatsappCtaBlock}
+              <hr style="border:none;border-top:1px solid #e2e8f0;margin:20px 0 14px 0;" />
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">${safeFooterHtml}</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 
     const text = [
       `Hello ${registration.fullName},`,
@@ -8511,8 +8593,13 @@ If the question is outside this knowledge base, respond politely and include [FA
       try {
         const resend = new Resend(resendApiKey);
         const fromHeader = `${ownerSettings.emailFromName || 'Volunteer Coordinator'} <${resendFrom}>`;
+        const resendReplyTo =
+          form.ownerEmail && form.ownerEmail.toLowerCase() !== resendFrom.toLowerCase()
+            ? form.ownerEmail
+            : undefined;
         const resp: any = await resend.emails.send({
           from: fromHeader,
+          ...(resendReplyTo ? { replyTo: resendReplyTo } : {}),
           to: [registration.email],
           subject,
           html,
@@ -8557,18 +8644,28 @@ If the question is outside this knowledge base, respond politely and include [FA
       return res.status(400).json({ success: false, error: 'Volunteer form slug or ID is required.' });
     }
 
-    const caller = await verifyCaller(req);
     const globalSettings = getGlobalVolunteerSettings();
+    let form = Object.values(serverStore.platformData.volunteerForms || {}).find(
+      (f) => f && (f.id === slugOrId || f.slug.toLowerCase() === slugOrId.toLowerCase())
+    );
+
+    // Fast path: return immediately from memory for published public forms without blocking on auth checks
+    if (
+      globalSettings.productEnabled !== false &&
+      form &&
+      form.status === 'published' &&
+      !(form.ownerId !== 'admin-1' && serverStore.isUserTombstoned(form.ownerId, form.ownerEmail))
+    ) {
+      return res.status(200).json({ success: true, form });
+    }
+
+    const caller = await verifyCaller(req);
     if (globalSettings.productEnabled === false && !caller?.isUniversalAdmin) {
       return res.status(403).json({
         success: false,
         error: 'Volunteer registration is currently paused platform-wide.',
       });
     }
-
-    let form = Object.values(serverStore.platformData.volunteerForms || {}).find(
-      (f) => f && (f.id === slugOrId || f.slug.toLowerCase() === slugOrId.toLowerCase())
-    );
 
     if (!form) {
       const { adminDb } = await getAdminServices();
@@ -8645,23 +8742,14 @@ If the question is outside this knowledge base, respond politely and include [FA
 
       const body = req.body || {};
       const formId = String(body.formId || '').trim();
-      const fullName = String(body.fullName || '').trim().slice(0, 200);
-      const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
+      const rawFullName = String(body.fullName || '').trim().slice(0, 200);
+      const rawEmail = String(body.email || '').trim().toLowerCase().slice(0, 254);
       const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 64) : '';
-      const category = String(body.category || '').trim().slice(0, 120);
+      const rawCategory = String(body.category || '').trim().slice(0, 120);
       const answers = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
 
       if (!formId || !VOLUNTEER_ID_RE.test(formId)) {
         return res.status(400).json({ success: false, error: 'Valid volunteer form ID is required.' });
-      }
-      if (!fullName) {
-        return res.status(400).json({ success: false, error: 'Full name is required.' });
-      }
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return res.status(400).json({ success: false, error: 'A valid email address is required.' });
-      }
-      if (!category) {
-        return res.status(400).json({ success: false, error: 'Please select a volunteer category.' });
       }
 
       let form = serverStore.platformData.volunteerForms?.[formId];
@@ -8699,14 +8787,49 @@ If the question is outside this knowledge base, respond politely and include [FA
         });
       }
 
-      if (Array.isArray(form.categories) && form.categories.length > 0) {
-        const matchedCategory = form.categories.find((c) => c.toLowerCase() === category.toLowerCase());
-        if (!matchedCategory) {
+      const formQuestions = Array.isArray(form.questions) ? form.questions : [];
+      const isCustomOnly = Boolean(
+        form.customQuestionsOnly || formQuestions.some((q: any) => Boolean(q?.systemRole))
+      );
+
+      if (!isCustomOnly) {
+        if (!rawFullName) {
+          return res.status(400).json({ success: false, error: 'Full name is required.' });
+        }
+        if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+          return res.status(400).json({ success: false, error: 'A valid email address is required.' });
+        }
+        if (!rawCategory) {
+          return res.status(400).json({ success: false, error: 'Please select a volunteer category.' });
+        }
+        if (Array.isArray(form.categories) && form.categories.length > 0) {
+          const matchedCategory = form.categories.find((c) => c.toLowerCase() === rawCategory.toLowerCase());
+          if (!matchedCategory) {
+            return res.status(400).json({ success: false, error: 'Selected volunteer category is not active on this form.' });
+          }
+        }
+      } else {
+        if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+          return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+        }
+        const catQuestion = formQuestions.find((q: any) => q?.systemRole === 'category');
+        if (
+          rawCategory &&
+          catQuestion &&
+          (catQuestion.type === 'multiple_choice' || catQuestion.type === 'dropdown') &&
+          Array.isArray(catQuestion.options) &&
+          catQuestion.options.length > 0 &&
+          !catQuestion.options.some((c: string) => String(c).toLowerCase() === rawCategory.toLowerCase())
+        ) {
           return res.status(400).json({ success: false, error: 'Selected volunteer category is not active on this form.' });
         }
       }
 
-      for (const q of form.questions || []) {
+      const fullName = rawFullName || 'Volunteer';
+      const email = rawEmail || '';
+      const category = rawCategory || form.categories?.[0] || 'General';
+
+      for (const q of formQuestions) {
         if (!q || q.type === 'section_header' || !q.required) continue;
         const val = answers[q.id];
         const missing =
@@ -8756,13 +8879,30 @@ If the question is outside this knowledge base, respond politely and include [FA
       }
       serverStore.persistPlatformData();
 
-      // Automatically send independent Volunteer Confirmation Email containing WhatsApp link
-      const emailLog = await dispatchVolunteerConfirmationEmail({
-        form,
-        registration,
-        whatsappLink: safeWhatsappUrl,
-        callerFirebaseIdToken: caller?.firebaseIdToken,
-      });
+      // Automatically send independent Volunteer Confirmation Email containing WhatsApp link when an email address is provided
+      const hasValidEmail = Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+      const emailLog: ServerVolunteerEmailLog = hasValidEmail
+        ? await dispatchVolunteerConfirmationEmail({
+            form,
+            registration,
+            whatsappLink: safeWhatsappUrl,
+            callerFirebaseIdToken: caller?.firebaseIdToken,
+          })
+        : {
+            id: `vlog-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+            registrationId: registration.id,
+            formId: form.id,
+            formTitle: form.title,
+            ownerId: form.ownerId,
+            recipientEmail: '',
+            recipientName: registration.fullName,
+            category: registration.category,
+            subject: 'Volunteer Confirmation',
+            whatsappLink: safeWhatsappUrl,
+            status: 'SKIPPED',
+            errorMessage: 'No email address field was completed on this volunteer form.',
+            timestamp: now,
+          };
 
       registration.confirmationEmailStatus = emailLog.status;
       registration.confirmationEmailError = emailLog.errorMessage;
@@ -8950,10 +9090,14 @@ If the question is outside this knowledge base, respond politely and include [FA
           ? rawForm.confirmationMessage.trim().slice(0, 2000)
           : existing?.confirmationMessage || '',
       questions,
+      customQuestionsOnly:
+        typeof rawForm.customQuestionsOnly === 'boolean'
+          ? rawForm.customQuestionsOnly
+          : Boolean(existing?.customQuestionsOnly),
       headerImage:
-        typeof rawForm.headerImage === 'string'
-          ? rawForm.headerImage.trim().slice(0, 1500000)
-          : existing?.headerImage || '',
+        'headerImage' in rawForm
+          ? sanitizeVolunteerHeaderImage(rawForm.headerImage)
+          : sanitizeVolunteerHeaderImage(existing?.headerImage),
       ownerId: resolvedOwnerId,
       ownerEmail: resolvedOwnerEmail,
       ownerName: resolvedOwnerName,

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { VolunteerForm, VolunteerRegistration, Question } from '../types';
 import { dbService } from '../services/db';
+import { BrandLogo } from './BrandLogo';
 import {
   CheckCircle2,
   ExternalLink,
@@ -18,9 +19,14 @@ interface PublicVolunteerFormProps {
 }
 
 export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOrId }) => {
-  const [form, setForm] = useState<VolunteerForm | null>(null);
+  const [form, setForm] = useState<VolunteerForm | null>(() =>
+    dbService.getCachedPublicVolunteerForm(slugOrId)
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(
+    () => !dbService.getCachedPublicVolunteerForm(slugOrId)
+  );
+  const [headerImgFailed, setHeaderImgFailed] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,9 +46,15 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const cached = dbService.getCachedPublicVolunteerForm(slugOrId);
+    setForm(cached);
+    setLoading(!cached);
     setLoadError(null);
     setSubmittedResult(null);
+    setHeaderImgFailed(false);
+    if (cached && Array.isArray(cached.categories) && cached.categories.length > 0) {
+      setCategory(cached.categories[0]);
+    }
 
     dbService
       .getPublicVolunteerForm(slugOrId)
@@ -54,15 +66,18 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
           return;
         }
         setForm(fetched);
+        setHeaderImgFailed(false);
         const cats = Array.isArray(fetched.categories) ? fetched.categories : [];
         if (cats.length > 0) {
-          setCategory(cats[0]);
+          setCategory((prev) => prev || cats[0]);
         }
       })
       .catch((err: any) => {
         if (!active) return;
-        setForm(null);
-        setLoadError(err?.message || 'Unable to load volunteer registration form.');
+        if (!cached) {
+          setForm(null);
+          setLoadError(err?.message || 'Unable to load volunteer registration form.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -84,30 +99,77 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
     });
   };
 
+  const renderBrandFooter = () => (
+    <div className="pt-4 pb-6 flex flex-col items-center justify-center gap-2 text-xs text-[#E8E8E8]/60">
+      <BrandLogo variant="dark" size="sm" />
+      <p className="text-[#E8E8E8]/55">Event Form powered by Forgex Network</p>
+    </div>
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
     setSubmitError(null);
 
-    const cleanName = fullName.trim();
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPhone = phone.trim();
-    const cleanCategory = category.trim();
+    const formQuestions = Array.isArray(form.questions) ? form.questions : [];
+    const usesCustomOnly = Boolean(
+      form.customQuestionsOnly || formQuestions.some((q) => Boolean(q?.systemRole))
+    );
 
-    if (!cleanName) {
-      setSubmitError('Please enter your full name.');
-      return;
-    }
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setSubmitError('Please enter a valid email address.');
-      return;
-    }
-    if (!cleanCategory) {
-      setSubmitError('Please choose a volunteer category or team.');
-      return;
+    let cleanName = fullName.trim();
+    let cleanEmail = email.trim().toLowerCase();
+    let cleanPhone = phone.trim();
+    let cleanCategory = category.trim();
+
+    if (usesCustomOnly) {
+      const valAsString = (val: any): string =>
+        Array.isArray(val) ? val.map(String).join(', ').trim() : String(val ?? '').trim();
+
+      const nameQ = formQuestions.find((q) => q.systemRole === 'full_name');
+      const emailQ =
+        formQuestions.find((q) => q.systemRole === 'email') ||
+        formQuestions.find((q) => q.type === 'email');
+      const phoneQ =
+        formQuestions.find((q) => q.systemRole === 'phone') ||
+        formQuestions.find((q) => q.type === 'phone');
+      const catQ = formQuestions.find((q) => q.systemRole === 'category');
+
+      cleanName = nameQ ? valAsString(answers[nameQ.id]) : '';
+      cleanEmail = emailQ ? valAsString(answers[emailQ.id]).toLowerCase() : '';
+      cleanPhone = phoneQ ? valAsString(answers[phoneQ.id]) : '';
+      cleanCategory = catQ ? valAsString(answers[catQ.id]) : '';
+
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setSubmitError('Please enter a valid email address.');
+        return;
+      }
+
+      if (!cleanName) {
+        const firstTextQ = formQuestions.find(
+          (q) => q.type !== 'section_header' && q.id !== emailQ?.id && q.id !== phoneQ?.id && q.id !== catQ?.id
+        );
+        const fallbackName = firstTextQ ? valAsString(answers[firstTextQ.id]) : '';
+        cleanName = fallbackName || 'Volunteer';
+      }
+      if (!cleanCategory) {
+        cleanCategory = (Array.isArray(form.categories) && form.categories[0]) || 'General';
+      }
+    } else {
+      if (!cleanName) {
+        setSubmitError('Please enter your full name.');
+        return;
+      }
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setSubmitError('Please enter a valid email address.');
+        return;
+      }
+      if (!cleanCategory) {
+        setSubmitError('Please choose a volunteer category or team.');
+        return;
+      }
     }
 
-    for (const q of form.questions || []) {
+    for (const q of formQuestions) {
       if (!q || q.type === 'section_header' || !q.required) continue;
       const val = answers[q.id];
       const empty =
@@ -308,9 +370,10 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
   if (submittedResult) {
     const safeWhatsapp = dbService.sanitizeVolunteerHttpUrl(submittedResult.whatsappLink);
     const emailStatus = submittedResult.emailDelivery?.status;
+    const regEmail = submittedResult.registration.email;
 
     return (
-      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-10 px-4 sm:px-6 flex items-center justify-center">
+      <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-10 px-4 sm:px-6 flex flex-col items-center justify-center gap-4">
         <div className="max-w-xl w-full bg-[#0F1B15] border border-[#C0FD02]/35 rounded-[32px] p-6 sm:p-10 shadow-2xl space-y-6">
           <div className="text-center space-y-3">
             <div className="w-16 h-16 rounded-full bg-[#C0FD02]/15 border-2 border-[#C0FD02] text-[#C0FD02] flex items-center justify-center mx-auto shadow-[0_0_30px_rgba(192,253,2,0.3)]">
@@ -340,12 +403,12 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
               <span className="text-[#E8E8E8]/55">Team / Category</span>
               <span className="font-bold text-[#C0FD02] text-right">{submittedResult.registration.category}</span>
             </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-[#E8E8E8]/55">Email</span>
-              <span className="font-mono text-[#E8E8E8] text-right truncate">
-                {submittedResult.registration.email}
-              </span>
-            </div>
+            {regEmail && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[#E8E8E8]/55">Email</span>
+                <span className="font-mono text-[#E8E8E8] text-right truncate">{regEmail}</span>
+              </div>
+            )}
           </div>
 
           {safeWhatsapp ? (
@@ -357,7 +420,7 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
                 className="w-full min-h-[56px] py-4 px-6 bg-[#25D366] hover:bg-[#20BD5A] text-[#052E16] rounded-2xl text-sm sm:text-base font-black tracking-wide uppercase flex items-center justify-center gap-2.5 shadow-xl shadow-[#25D366]/20 transition active:scale-[0.99]"
               >
                 <MessageCircle className="w-5 h-5 stroke-[2.5]" />
-                <span>JOIN WHATSAPP GROUP</span>
+                <span>Join Volunteer WhatsApp Group</span>
                 <ExternalLink className="w-4 h-4 stroke-[2.5]" />
               </a>
 
@@ -389,25 +452,27 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
             </div>
           )}
 
-          <div className="p-3.5 rounded-2xl bg-[#0A140F] border border-white/10 flex items-start gap-2.5 text-xs">
-            <Mail className="w-4 h-4 text-[#C0FD02] shrink-0 mt-0.5" />
-            <div className="text-[#E8E8E8]/80 leading-relaxed">
-              {emailStatus === 'SENT' ? (
-                <span>
-                  A confirmation email containing the WhatsApp group invitation link has been sent to{' '}
-                  <strong className="text-white">{submittedResult.registration.email}</strong>.
-                </span>
-              ) : (
-                <span>
-                  Your volunteer record has been saved to{' '}
-                  <strong className="text-white">{submittedResult.registration.email}</strong>.
-                  {submittedResult.emailDelivery?.error
-                    ? ` Automatic confirmation email note: ${submittedResult.emailDelivery.error}`
-                    : ''}
-                </span>
-              )}
+          {regEmail && (
+            <div className="p-3.5 rounded-2xl bg-[#0A140F] border border-white/10 flex items-start gap-2.5 text-xs">
+              <Mail className="w-4 h-4 text-[#C0FD02] shrink-0 mt-0.5" />
+              <div className="text-[#E8E8E8]/80 leading-relaxed">
+                {emailStatus === 'SENT' ? (
+                  <span>
+                    A confirmation email containing the WhatsApp group invitation link has been sent to{' '}
+                    <strong className="text-white">{regEmail}</strong>.
+                  </span>
+                ) : (
+                  <span>
+                    Your volunteer record has been saved for{' '}
+                    <strong className="text-white">{regEmail}</strong>.
+                    {submittedResult.emailDelivery?.error
+                      ? ` Automatic confirmation email note: ${submittedResult.emailDelivery.error}`
+                      : ''}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="text-center pt-1">
             <button
@@ -425,25 +490,29 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
             </button>
           </div>
         </div>
+
+        {renderBrandFooter()}
       </div>
     );
   }
 
   const categories = Array.isArray(form.categories) && form.categories.length > 0 ? form.categories : ['General Volunteer'];
+  const formQuestions = Array.isArray(form.questions) ? form.questions : [];
+  const usesCustomQuestionsOnly = Boolean(
+    form.customQuestionsOnly || formQuestions.some((q) => Boolean(q?.systemRole))
+  );
 
   return (
     <div className="min-h-screen bg-[#0A140F] text-[#E8E8E8] py-8 sm:py-12 px-4 sm:px-6 flex flex-col justify-between">
       <div className="max-w-2xl mx-auto w-full space-y-6">
         <div className="bg-[#0F1B15] border border-white/10 rounded-[28px] overflow-hidden shadow-2xl">
-          {form.headerImage && (
+          {form.headerImage && !headerImgFailed && (
             <div className="w-full h-48 sm:h-64 bg-black/40 overflow-hidden relative border-b border-white/10">
               <img
                 src={form.headerImage}
                 alt={form.title}
                 className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
+                onError={() => setHeaderImgFailed(true)}
               />
             </div>
           )}
@@ -474,78 +543,82 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-2 sm:col-span-2">
-              <label className="block text-xs font-bold text-[#E8E8E8]">
-                Full Name <span className="text-[#C0FD02]">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Enter your full name"
-                className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
-              />
-            </div>
+          {!usesCustomQuestionsOnly && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2 sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#E8E8E8]">
+                    Full Name <span className="text-[#C0FD02]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
+                  />
+                </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-[#E8E8E8]">
-                Email Address <span className="text-[#C0FD02]">*</span>
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
-              />
-            </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#E8E8E8]">
+                    Email Address <span className="text-[#C0FD02]">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
+                  />
+                </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-[#E8E8E8]">
-                Phone / WhatsApp Number
-              </label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+1 555 000 0000"
-                className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
-              />
-            </div>
-          </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-[#E8E8E8]">
+                    Phone / WhatsApp Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+1 555 000 0000"
+                    className="w-full min-h-[44px] bg-[#0A140F] border border-white/15 rounded-xl px-4 py-2.5 text-sm text-white placeholder-white/30 focus:outline-none focus:border-[#C0FD02] focus:ring-2 focus:ring-[#C0FD02]/25 transition"
+                  />
+                </div>
+              </div>
 
-          <div className="space-y-2.5 pt-1">
-            <label className="block text-xs font-bold text-[#E8E8E8]">
-              Select Volunteer Category / Team <span className="text-[#C0FD02]">*</span>
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {categories.map((cat) => {
-                const selected = category === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategory(cat)}
-                    className={`text-left px-4 py-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-between gap-2 ${
-                      selected
-                        ? 'bg-[#C0FD02]/15 border-[#C0FD02] text-[#C0FD02]'
-                        : 'bg-[#0A140F] border-white/15 text-[#E8E8E8] hover:border-white/35'
-                    }`}
-                  >
-                    <span className="truncate">{cat}</span>
-                    {selected && <Check className="w-4 h-4 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+              <div className="space-y-2.5 pt-1">
+                <label className="block text-xs font-bold text-[#E8E8E8]">
+                  Select Volunteer Category / Team <span className="text-[#C0FD02]">*</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {categories.map((cat) => {
+                    const selected = category === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategory(cat)}
+                        className={`text-left px-4 py-3 rounded-xl border text-xs font-bold transition cursor-pointer flex items-center justify-between gap-2 ${
+                          selected
+                            ? 'bg-[#C0FD02]/15 border-[#C0FD02] text-[#C0FD02]'
+                            : 'bg-[#0A140F] border-white/15 text-[#E8E8E8] hover:border-white/35'
+                        }`}
+                      >
+                        <span className="truncate">{cat}</span>
+                        {selected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
 
-          {(form.questions || []).length > 0 && (
-            <div className="space-y-5 pt-3 border-t border-white/10">
-              {(form.questions || []).map((q) => renderQuestionField(q))}
+          {formQuestions.length > 0 && (
+            <div className={`space-y-5 ${!usesCustomQuestionsOnly ? 'pt-3 border-t border-white/10' : ''}`}>
+              {formQuestions.map((q) => renderQuestionField(q))}
             </div>
           )}
 
@@ -561,15 +634,9 @@ export const PublicVolunteerForm: React.FC<PublicVolunteerFormProps> = ({ slugOr
           </div>
         </form>
 
-        <div className="pt-2 pb-6 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#0F1B15] border border-[#C0FD02]/30 shadow-xl">
-            <div className="w-2 h-2 rounded-full bg-[#C0FD02] animate-pulse" />
-            <span className="text-xs font-black uppercase tracking-widest text-white">
-              Event Form powered by <span className="text-[#C0FD02]">Forgex Network</span>
-            </span>
-          </div>
-        </div>
+        {renderBrandFooter()}
       </div>
     </div>
   );
 };
+
