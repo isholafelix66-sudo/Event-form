@@ -403,8 +403,8 @@ export interface VolunteerForm {
   confirmationEmailSubject?: string;
   confirmationMessage?: string;
   questions: Question[];
-  headerImage?: string;
   customQuestionsOnly?: boolean;
+  headerImage?: string;
   ownerId: string;
   ownerEmail?: string;
   ownerName?: string;

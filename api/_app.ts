@@ -9199,16 +9199,6 @@ If the question is outside this knowledge base, respond politely and include [FA
     const questions = Array.isArray(rawForm.questions) ? rawForm.questions.slice(0, 100) : existing?.questions || [];
     const now = new Date().toISOString();
 
-    const rawHeaderImg =
-      'headerImage' in rawForm ? rawForm.headerImage : existing?.headerImage;
-    const headerImage = await ensurePersistentImageUrl(rawHeaderImg, {
-      ownerId: resolvedOwnerId,
-      ownerEmail: resolvedOwnerEmail,
-      resourceType: 'volunteer_header',
-      resourceId: formId,
-      firebaseIdToken: caller.firebaseIdToken,
-    });
-
     const savedForm: ServerVolunteerForm = {
       id: formId,
       slug,
@@ -9230,7 +9220,6 @@ If the question is outside this knowledge base, respond politely and include [FA
         typeof rawForm.customQuestionsOnly === 'boolean'
           ? rawForm.customQuestionsOnly
           : Boolean(existing?.customQuestionsOnly),
-      headerImage,
       ownerId: resolvedOwnerId,
       ownerEmail: resolvedOwnerEmail,
       ownerName: resolvedOwnerName,

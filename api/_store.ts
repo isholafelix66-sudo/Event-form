@@ -120,7 +120,6 @@ export interface ServerVolunteerForm {
   confirmationEmailSubject?: string;
   confirmationMessage?: string;
   questions: any[];
-  headerImage?: string;
   customQuestionsOnly?: boolean;
   ownerId: string;
   ownerEmail?: string;
